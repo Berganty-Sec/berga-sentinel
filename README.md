@@ -76,6 +76,31 @@ The workflow is modular: **Scanner → Inventory → Evidence → Rules → Risk
 
 Collectors should produce evidence; independent rules interpret that evidence. The application should not perform automatic remediation.
 
+## Local Sentinel Agent MVP
+
+An independent read-only Windows collector is available with a versioned snapshot
+contract and an outbound transport interface. It exports local JSON; an explicit
+validated Core adapter supports operator-approved endpoint associations.
+Remote transport, agent authentication and replay protection remain future work.
+
+```powershell
+python -m berga_sentinel.agent --authorized --identity-file .\sentinel-agent-id.txt --output .\agent-snapshot.json
+```
+
+Use a protected existing directory and a new output filename. The random identity
+file is reused between runs. Collection failures are recorded per field and do
+not become security findings. This command does not start the scanner or desktop UI.
+See [Agent architecture, contract, coverage and limitations](docs/SENTINEL_AGENT.md).
+
+Run `python -m berga_sentinel.agent doctor` for read-only local diagnostics with
+collector status/timings and sanitized errors, without displaying inventory values
+or creating a persistent identity/full inventory snapshot. See the [technical review and local validation](docs/SENTINEL_AGENT_REVIEW.md).
+
+For manual validation on another authorized endpoint, use
+`python -m berga_sentinel.agent doctor --output .\sentinel-diagnostics.json`.
+This exclusively exports a sanitized diagnostic, without inventory values or a
+persistent identity. See the [Windows compatibility matrix and deployment readiness](docs/AGENT_WINDOWS_READINESS.md).
+
 ## Windows checks
 
 Firewall, Microsoft Defender, Windows Update, and UAC are checked only on the Windows computer running Sentinel. The current version does not request credentials or query remote Windows configuration. Use an authorized endpoint-management or local collection process for client computers, and validate imported results with the responsible technical contact. An available update is not automatically a vulnerability, and third-party antivirus software may explain a reported Defender state.

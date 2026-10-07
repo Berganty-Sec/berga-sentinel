@@ -20,6 +20,19 @@ htmlcov/
 .tox/
 .nox/
 berga-sentinel.toml
+# Local Agent collection/diagnostic artifacts (at any directory depth).
+agent-snapshot*.json
+*agent-id*.txt
+sentinel-diagnostics*.json
+*doctor*.json
+software-source-audit*.json
+*.log
+.test-tmp/
+*.temp
+*.bak
+# Keep arbitrary local collection output in these ignored directories.
+diagnostics/
+local-artifacts/
 *.tmp
 .idea/
 .vscode/

@@ -54,6 +54,9 @@ class Device:
     findings: list[Finding] = field(default_factory=list)
     collected_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     attribute_provenance: dict[str, dict[str, str | float]] = field(default_factory=dict)
+    # Explicit approved endpoint association; never inferred from IP or hostname.
+    endpoint_id: str = ""
+    agent_id: str = ""
 
 @dataclass
 class AuditResult:
