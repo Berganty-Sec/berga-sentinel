@@ -104,6 +104,14 @@ sequenceDiagram
 | Legacy table in that test | Zero records in `snapshots`, as reported; this is not a system requirement |
 | Offline suite for the Phase 2B implementation | Previously recorded run of 213 tests: 212 passed and 1 skipped |
 
+**Publication scope:** Phase 2B laboratory results refer to a local implementation that is not included in the published source code.
+
+The 213-test result belongs to the expanded local development environment,
+including the unpublished backend and laboratory components. The earlier agent
+foundation validation comprised 127 tests: 126 passed and 1 skipped, as recorded
+in the [agent technical review](SENTINEL_AGENT_REVIEW.md). These counts describe
+different development stages and should not be treated as equivalent test suites.
+
 The real database was not queried, and this suite was not rerun during portfolio
 integration. The skipped test is the live network scan integration test. Offline
 tests use synthetic data, in-memory TLS, and mocked native APIs; they do not replace
