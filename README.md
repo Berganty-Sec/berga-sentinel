@@ -4,6 +4,44 @@ Berga Sentinel is a Python desktop tool for **authorized network inventory and s
 
 > Use the tool only on networks and systems for which you have explicit authorization. The current version is read-only: it does not exploit vulnerabilities or apply changes.
 
+## Technical portfolio and project evolution
+
+The project also forms part of **Berga CyberSec's** technical portfolio: an evolution
+from local inventory and endpoint security diagnostics to authenticated communication
+between Windows and Ubuntu. The current state is a **laboratory prototype**, not
+ready for client deployment or continuous security monitoring in production.
+
+The operator-provided portfolio material records manual validation of HTTPS with
+mutual TLS (mTLS) and delivery of a **synthetic snapshot**, with an acknowledgment
+(ACK) and SQLite persistence. These are reported laboratory results; they were not
+reproduced during this documentation review and do not demonstrate automated
+collection of real endpoint data integrated with the server.
+
+```mermaid
+flowchart LR
+    W["Windows: laboratory client"] -->|"HTTPS with mTLS"| N["NGINX"]
+    N -->|"Verified identity over a protected Unix socket"| B["FastAPI"]
+    B -->|"Validation and commit"| S[("SQLite")]
+    B -->|"ACK"| N
+    N -->|"HTTPS response"| W
+```
+
+| Milestone | Scope and evidence |
+| --- | --- |
+| Foundation and local agent | Inventory, evidence, rules, risk assessment, reporting, and snapshot contract implemented |
+| Phase 1 | Offline ingestion of synthetic data, transactional persistence, and idempotency |
+| Phase 2A | HTTPS/mTLS probe validated in the laboratory, as reported by the operator |
+| Phase 2B | Authenticated fixture delivery, ACK, and persistence reported by the operator; recorded result of 212 offline tests passed and 1 skipped |
+| Phase 2C | Proposed next phase: explicit integration of authorized collection with transport and delivery resilience |
+
+ACK validation is already implemented; an offline queue and automatic retries are
+still planned. Certificates are disposable laboratory credentials and must not be
+used in production. The local code for these phases remains subject to separate
+review and version control; this integration adds portfolio documentation only.
+
+See the [development journey, design decisions, and evidence limitations](docs/DEVELOPMENT_JOURNEY.md).
+The existing operational instructions remain in the sections below.
+
 ## Features
 
 - Host discovery using ICMP, catalogued TCP ports, and the local neighbor table.
