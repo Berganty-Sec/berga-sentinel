@@ -13,20 +13,35 @@ from .models import canonical_uuid, iter_collected_fields, check_value, decode, 
 
 
 def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collectors=None,
-                     diagnostics: dict | None = None) -> AgentSnapshot:
+                     diagnostics: dict | None = None, *, policy=None) -> AgentSnapshot:
     """The caller supplies a locally persisted random UUID, never a hardware identifier."""
     canonical_uuid(agent_id)
     config = config or AgentConfig()
-    collectors = collectors if collectors is not None else {name: WindowsCollector(name) for name in QUERIES}
-    if set(collectors) != set(QUERIES):
+    from .policy import CollectionPolicy
+    if policy is not None and not isinstance(policy, CollectionPolicy):
+        raise ValueError('Invalid collection policy')
+    selected = policy.groups if policy is not None else set(QUERIES)
+    collectors = collectors if collectors is not None else {
+        name: WindowsCollector(name, minimized_identity=policy is not None and name == 'identity')
+        for name in QUERIES if name in selected}
+    if set(collectors) != set(selected):
         raise ValueError('All known collectors must be provided')
+    if policy is not None and any(getattr(collector, 'query', None) != policy.query(name)
+                                  for name, collector in collectors.items()):
+        raise ValueError('Collector does not match authorized query')
     started = now()
     collected = {}
     for name in QUERIES:
+        if name not in selected:
+            collected[name] = policy.omitted(name, started)
+            if diagnostics is not None:
+                diagnostics[name] = {'status': 'unknown', 'available': False,
+                                     'duration_seconds': 0, 'errors': [], 'omitted_by_policy': True}
+            continue
         tick = monotonic()
         try:
             data = collectors[name].collect(config)
-            query = QUERIES[name]
+            query = policy.query(name) if policy is not None else QUERIES[name]
             expected = {'status', 'items'} if query.list_type else set(query.fields)
             if not isinstance(data, dict) or set(data) != expected:
                 raise ValueError('Invalid collector result')
@@ -51,8 +66,13 @@ def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collector
             else:
                 for key, item in data.items():
                     check_value(decode(CollectedField, encode(item)), TYPES[key])
+            if policy is not None and name == 'identity':
+                data = {**policy.omitted(name, started), **data}
             collected[name] = data
         except Exception:
+            if policy is not None:
+                # Unexpected injected/collector contracts must not reach delivery.
+                raise ValueError('Invalid authorized collector result') from None
             # A programming/API failure in one collector must not abort other queries.
             collection_status(name, 'collection_failed')
             collected[name] = WindowsCollector(name).unavailable(Status.COLLECTION_FAILED, 'collector_failed')

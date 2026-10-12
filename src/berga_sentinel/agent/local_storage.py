@@ -26,6 +26,18 @@ def publish_exclusive(path: Path, content: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def load_existing_identity(path: Path) -> str:
+    """Read only: never create, replace, or recover an installation identity."""
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('Identity cannot be a symlink')
+    with path.open('rb') as stream:
+        content = stream.read(37)
+    if len(content) != 36:
+        raise ValueError('Invalid identity file length')
+    return canonical_uuid(content.decode('ascii'))
+
+
 def load_or_create_identity(path: Path) -> str:
     path = Path(path)
     if path.is_symlink():

@@ -1,0 +1,29 @@
+{
+  "automatic_deployment": false,
+  "backend_schema_change": false,
+  "canonical_source": "src/",
+  "dependencies": "pyproject.toml",
+  "features": [
+    "persistent_snapshot_queue",
+    "retry-queue",
+    "bounded_exponential_backoff",
+    "persistent_attempt_budget",
+    "authenticated_ack_validation"
+  ],
+  "installation": "manual_after_authorization",
+  "lab_ack_injector": "lab/mtls/ack-loss-lab.py",
+  "lab_injector_activation": "explicit_fictitious_only",
+  "local_queue_schema_after_retry_activation": 2,
+  "network_homologation": "pending",
+  "phase": "2C.3",
+  "purpose": "local_homologation_candidate",
+  "queue_contract": "docs/PHASE_2C_3_BACKOFF.md",
+  "queue_downgrade": "unsupported",
+  "queue_schemas_read": [
+    1,
+    2
+  ],
+  "requires_python": ">=3.10",
+  "syntax_checked_minimum": "3.10",
+  "ubuntu_validation": "pending"
+}

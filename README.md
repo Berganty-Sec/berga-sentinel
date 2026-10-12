@@ -32,19 +32,32 @@ flowchart LR
 | Phase 1 | Offline ingestion of synthetic data, transactional persistence, and idempotency |
 | Phase 2A | HTTPS/mTLS probe validated in the laboratory, as reported by the operator |
 | Phase 2B | Authenticated fixture delivery, ACK, and persistence reported by the operator; recorded result of 212 offline tests passed and 1 skipped |
-| Phase 2C | Proposed next phase: explicit integration of authorized collection with transport and delivery resilience |
+| Phase 2C.1 | Baseline reconciliation and integration contract; separate offline contract tests, with no operational collection/send integration |
+| Phase 2C.2 | Local explicit minimized collection/send implementation; offline fixtures/mocks, with server integration and real deployment validation still pending |
+| Subsequent Phase 2C | Proposed bounded queuing, retries, per-client capacity controls, and operational recovery |
 
 ACK validation is already implemented; an offline queue and automatic retries are
 still planned. Certificates are disposable laboratory credentials and must not be
 used in production. The local code for these phases remains subject to separate
-review and version control; this integration adds portfolio documentation only.
+review and version control. Phase 2C.1 adds documentation and separate offline
+contract tests; it does not activate collection, delivery, queuing, or retries.
+
+See the [Phase 2C.1 baseline, contract, proposed limits, and acceptance criteria](docs/PHASE_2C_1.md).
+
+The [Phase 2C.2 explicit collection and delivery](docs/PHASE_2C_2.md) adds
+`python -m berga_sentinel.agent collect-send` with separate operator declarations
+for collection and transmission, existing identity, explicitly selected basic
+groups, one POST, and the existing authenticated ACK validation. Local declarations
+are not proof of customer consent. The server/gateway must be updated and verified
+for expected client/endpoint checks; no queue, retry or operational certification
+is introduced. Existing local export and the Phase 2A probe remain available.
 
 See the [development journey, design decisions, and evidence limitations](docs/DEVELOPMENT_JOURNEY.md).
 The existing operational instructions remain in the sections below.
 
 ## Features
 
-- Host discovery using ICMP, catalogued TCP ports, and the local neighbor table.
+- Host discovery using ICMP, cataloged TCP ports, and the local neighbor table.
 - Asset inventory with IP address, available hostname, observed ports and services, and MAC address/vendor when available.
 - Probabilistic classification of computers, mobile devices, printers, and network equipment.
 - Unauthenticated protocol checks that provide context about exposed services.
@@ -119,7 +132,9 @@ Collectors should produce evidence; independent rules interpret that evidence. T
 An independent read-only Windows collector is available with a versioned snapshot
 contract and an outbound transport interface. It exports local JSON; an explicit
 validated Core adapter supports operator-approved endpoint associations.
-Remote transport, agent authentication and replay protection remain future work.
+This paragraph describes the original agent foundation. Later local phases add
+authenticated transport, idempotency and bounded retries; see the Phase 2C.3
+acceptance record below for the validated candidate and scope.
 
 ```powershell
 python -m berga_sentinel.agent --authorized --identity-file .\sentinel-agent-id.txt --output .\agent-snapshot.json
@@ -139,7 +154,28 @@ For manual validation on another authorized endpoint, use
 This exclusively exports a sanitized diagnostic, without inventory values or a
 persistent identity. See the [Windows compatibility matrix and deployment readiness](docs/AGENT_WINDOWS_READINESS.md).
 
+## Offline central backend foundation
+
+Phase 2B adds explicit authenticated ingestion behind the trusted NGINX Unix-socket
+boundary and CNG/WinHTTP delivery. See [controlled deployment and rollback](docs/PHASE_2B.md).
+No service, collection, certificate change or network test starts automatically.
+
+The optional FastAPI/SQLite backend is separate from the desktop and Agent.
+It validates snapshots with the existing contract, persists them transactionally,
+and detects duplicates and conflicting content. Tests use fictitious snapshots
+and in-process ASGI requests; no server starts and no scan is triggered.
+
+Install `.[backend-test]` to run `python -m unittest discover -s tests -p "test_backend*.py" -v`.
+Authentication and TLS are absent: do not expose or deploy this API. Declared
+Agent UUIDs are not trusted identities. See [backend architecture and limitations](docs/BACKEND_INGESTION.md).
+
 ## Windows checks
+
+For the separate Ubuntu NGINX + Windows CNG/WinHTTP proof of concept, see
+[VirtualBox host-only setup on a Windows PC](docs/VIRTUALBOX_LAB.md) and
+[Phase 2A mTLS lab setup and acceptance tests](docs/MTLS_LAB.md). It exposes only
+an isolated fictitious probe when started manually; it never starts snapshot
+ingestion or scans. Generated certificate/key artifacts must remain outside Git.
 
 Firewall, Microsoft Defender, Windows Update, and UAC are checked only on the Windows computer running Sentinel. The current version does not request credentials or query remote Windows configuration. Use an authorized endpoint-management or local collection process for client computers, and validate imported results with the responsible technical contact. An available update is not automatically a vulnerability, and third-party antivirus software may explain a reported Defender state.
 
@@ -147,7 +183,7 @@ Firewall, Microsoft Defender, Windows Update, and UAC are checked only on the Wi
 
 - IPv4 only, with an explicit CIDR and a maximum of 256 addresses per audit.
 - Only TCP ports in the current catalog are checked; there is no UDP scan, exploitation, brute force, or login attempt against network services.
-- Silent devices, filtered ICMP, firewalls, uncatalogued ports, and randomized MAC addresses may limit discovery. The local neighbor table may also contain stale entries.
+- Silent devices, filtered ICMP, firewalls, uncataloged ports, and randomized MAC addresses may limit discovery. The local neighbor table may also contain stale entries.
 - Vendor, device type, and operating system are inferences, not guaranteed identifications. The bundled OUI database is partial and queried locally.
 - The update count comes from the Windows Update Agent and does not establish severity, age, applicability, or CVE presence.
 - An open port demonstrates observed exposure, not an automatic vulnerability. For example, TCP/445 produces an SMBv1 finding only when protocol negotiation confirms support for the legacy protocol.
@@ -182,3 +218,22 @@ Remove-Item Env:BERGA_SENTINEL_EXPECTED_HOSTS
 ```
 
 Without all three environment variables, the live test is skipped and sends no packets. Comparing against known addresses helps identify false negatives, but devices that block all configured probes may remain invisible. The addresses above use the documentation-only range `192.0.2.0/24`; replace them with values from the explicitly authorized client scope before running the test.
+
+## Agent persistent queue — Phase 2C.3
+
+The opt-in `collect-queue` command reserves capacity before minimized collection
+and persists snapshots in a private local SQLite queue. Optional `--send-once`
+requires separate transmission authorization and confirms delivery only after
+the existing authenticated ACK validation. Default `collect-send`, local exports
+and the Phase 2A probe retain their behavior. Separately authorized retry-queue
+adds bounded backoff and persistent attempt budgets in a foreground worker;
+there is no installed scheduler or background service.
+
+The queue verifies Windows ACLs and serializes processes with a bounded lock
+timeout; it does not encrypt data at rest or automatically discard pending items.
+See [the queue contract, authorization and limitations](docs/PHASE_2C_3.md).
+Technical Windows–Ubuntu homologation was accepted on 2026-10-12 for the sealed
+2C.3 candidate and tested matrix. Commercial deployment remains outside that
+approval. See [the acceptance and formal closure record](docs/PHASE_2C_3_CLOSEOUT.md).
+Future source exports may include this extension; the historical Phase 2C.2
+review release remains unchanged.

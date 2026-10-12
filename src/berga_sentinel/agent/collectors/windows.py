@@ -6,7 +6,7 @@ import platform
 import subprocess
 import threading
 
-from .queries import QUERIES
+from .queries import QUERIES, MINIMIZED_IDENTITY_QUERY
 from ..config import AgentConfig
 from ..logging import collection_status
 from ..models import CollectedField, CollectionStatus as Status, MAX_ITEMS, TYPES, check_value, now, timestamp
@@ -20,9 +20,9 @@ class CollectionError(Exception):
         super().__init__(code)
 
 
-def build_command(name: str, config: AgentConfig) -> list[str]:
+def build_command(name: str, config: AgentConfig, *, minimized_identity=False) -> list[str]:
     """Preserve zero/one/many rows across PowerShell pipeline enumeration."""
-    query = QUERIES[name]
+    query = selected_query(name, minimized_identity)
     system_root = Path(os.environ.get('SystemRoot', r'C:\Windows'))
     executable = system_root / 'System32' / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'
     expression = ('@(& {' + query.expression + '})' if query.list_type and not query.envelope else '& {' + query.expression + '}')
@@ -39,10 +39,16 @@ def build_command(name: str, config: AgentConfig) -> list[str]:
     return [str(executable), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]
 
 
-def run_query(name: str, config: AgentConfig):
+def selected_query(name, minimized_identity=False):
+    if type(minimized_identity) is not bool or (minimized_identity and name != 'identity'):
+        raise ValueError('Invalid query selection')
+    return MINIMIZED_IDENTITY_QUERY if minimized_identity else QUERIES[name]
+
+
+def run_query(name: str, config: AgentConfig, *, minimized_identity=False):
     """Only a known query ID can reach PowerShell. Bound both output streams in memory."""
-    query = QUERIES[name]
-    command = build_command(name, config)
+    query = selected_query(name, minimized_identity)
+    command = build_command(name, config, minimized_identity=minimized_identity)
     buffers = [bytearray(), bytearray()]
     overflow = threading.Event()
     read_failed = threading.Event()
@@ -98,16 +104,17 @@ def field(value, source, observed_at, expected):
 
 class WindowsCollector:
     """One independently isolated query. Runner injection keeps tests offline."""
-    def __init__(self, name, runner=run_query, system=platform.system):
+    def __init__(self, name, runner=run_query, system=platform.system, *, minimized_identity=False):
         if name not in QUERIES:
             raise ValueError('Unknown collector')
         self.name = name
-        self.runner = runner
+        self.query = selected_query(name, minimized_identity)
+        self.runner = (lambda name, config: run_query(name, config, minimized_identity=True)) if minimized_identity and runner is run_query else runner
         self.system = system
         self.source_diagnostics = None
 
     def unavailable(self, status, code=None):
-        query = QUERIES[self.name]
+        query = self.query
         observed_at = now()
         item = CollectedField(None, observed_at, query.source, status, code)
         if query.list_type:
@@ -118,7 +125,7 @@ class WindowsCollector:
         self.source_diagnostics = None
         if self.system().lower() != 'windows':
             return self.unavailable(Status.NOT_APPLICABLE)
-        query = QUERIES[self.name]
+        query = self.query
         try:
             raw = self.runner(self.name, config)
             if self.name == 'software' and isinstance(raw, dict):

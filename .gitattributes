@@ -1,0 +1,4 @@
+lab/mtls/*.sh text eol=lf
+lab/mtls/*.template text eol=lf
+lab/mtls/*.service text eol=lf
+lab/mtls/*.conf text eol=lf

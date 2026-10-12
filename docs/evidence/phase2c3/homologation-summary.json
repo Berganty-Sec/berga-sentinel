@@ -1,0 +1,187 @@
+{
+  "phase": "2C.3",
+  "status": "technical_approval_accepted_formal_closure_proposed",
+  "accepted_on": "2026-10-12",
+  "timezone": "America/Sao_Paulo",
+  "project_version": "0.1.0",
+  "base_commit": "c35f31276d588a5f2ca12e3e4706ad9288f05829",
+  "homologated_source_commit": null,
+  "source_commit_note": "Candidate includes working-tree changes; base commit alone does not contain homologated implementation.",
+  "candidate": {
+    "filename": "berga-sentinel-phase2c3-20261010-homologation-v1.zip",
+    "sha256": "737890fba17dc723e19f10358bd6ceb9b817ac4c82f53d73793b005eaff4cf9a",
+    "manifest_sha256": "78b2893fd95a61b74fe72fa6304369ff3fef8fcd1a259a2a57c3ee5d49999f18",
+    "manifest_entries": 107
+  },
+  "matrix": [
+    {
+      "os": "Windows 11",
+      "python": "3.14.7",
+      "sqlite": "3.50.4",
+      "transport": "WinHTTP/Schannel/RSA CNG"
+    },
+    {
+      "os": "Ubuntu 24.04.5 LTS x86_64",
+      "python": "3.12.3",
+      "sqlite": "3.45.1"
+    }
+  ],
+  "backend_versions": {
+    "cryptography": "50.0.2",
+    "fastapi": "0.142.4",
+    "httpx": "0.28.1",
+    "uvicorn": "0.54.0",
+    "reportlab": "5.0.1"
+  },
+  "sealed_gates": {
+    "windows_tests": 51,
+    "ubuntu_tests": 51,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "counts_are_overlapping": true
+  },
+  "scenarios": {
+    "ackloss": {
+      "acknowledged": 1,
+      "attempts": 2,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 0,
+      "statuses": [
+        201,
+        200
+      ],
+      "stopped": 0
+    },
+    "bad-credential": {
+      "acknowledged": 0,
+      "attempts": 1,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 0,
+      "statuses": [
+        403
+      ],
+      "stopped": 1
+    },
+    "cooldown": {
+      "acknowledged": 2,
+      "attempts": 4,
+      "passed": true,
+      "payloads_verified": 2,
+      "persisted_delay_checks": 2,
+      "statuses": [
+        "ProbeError",
+        "ProbeError",
+        201,
+        201
+      ],
+      "stopped": 0
+    },
+    "exhaustion": {
+      "acknowledged": 0,
+      "attempts": 3,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 2,
+      "statuses": [
+        "ProbeError",
+        "ProbeError",
+        "ProbeError"
+      ],
+      "stopped": 1
+    },
+    "healthy": {
+      "acknowledged": 1,
+      "attempts": 1,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 0,
+      "statuses": [
+        201
+      ],
+      "stopped": 0
+    },
+    "invalid-ack": {
+      "acknowledged": 0,
+      "attempts": 1,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 0,
+      "statuses": [
+        201
+      ],
+      "stopped": 1
+    },
+    "reconnect": {
+      "acknowledged": 1,
+      "attempts": 2,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 0,
+      "statuses": [
+        "ProbeError",
+        201
+      ],
+      "stopped": 0
+    },
+    "restart2": {
+      "acknowledged": 1,
+      "attempts": 2,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 1,
+      "statuses": [
+        "ProbeError",
+        201
+      ],
+      "stopped": 0
+    },
+    "wrong-binding": {
+      "acknowledged": 0,
+      "attempts": 1,
+      "passed": true,
+      "payloads_verified": 1,
+      "persisted_delay_checks": 0,
+      "statuses": [
+        403
+      ],
+      "stopped": 1
+    }
+  },
+  "negative_tls": {
+    "passed": true,
+    "status": 400
+  },
+  "backend_fixture_rows": 8,
+  "preliminary_inconclusive_restart_rows": 1,
+  "backup_restore": {
+    "passed": true,
+    "restore_transmitted": false,
+    "old_reader_rejected_v2": true
+  },
+  "limitations": [
+    "VM/Windows physical reboot and power loss not tested",
+    "Server-side TCP loss after commit not injected",
+    "ACK loss tested as client-side discard after validation",
+    "Python 3.10 actual runtime and other platform/volume versions not tested",
+    "Not commercial deployment approval; no automatic central Core pipeline, production enrollment/retention/backups"
+  ],
+  "known_issues": [
+    "Historical 2C.2 exporter misses retry.py; two broad-suite failures remain",
+    "CSR public PEM needed blank-line normalization; repository helper unchanged",
+    "First restart experiment had harness deadline error, preserved and excluded from restart approval"
+  ],
+  "private_evidence_attestations": {
+    "RELATORIO_FINAL.md": "0b2dd1611a2f6cba38d0ef2370c54402f1ea23109e99f14fc90aca84e6a6f1b6",
+    "verification.json": "de0ef2ed9e93555cb1e4c488c983cb8d92bcc552f71ce8cb27ff619bde13677f",
+    "backend-metadata.json": "97642337794cfaf6c5bb098da264ec9526b98d3d8c22a5acf0335fd38eca7a1a",
+    "backup-restore-result.json": "f1a9e7192d779669041919bfa71fa727803e6885d121dd9f0bed5f80d800a6f6",
+    "restart2-process-evidence.json": "a064d3e81b9af88f81ba3bdb6eb0909f15114b90caa67e9313ef6d115821d641",
+    "negative-tls-result.json": "af92a3630c2f8556ebb36bde594c2b44946d968b883064de3b7d2de2c73b1db2",
+    "ubuntu-gates.log": "f21cbdc9e84cd22efe6dd7a6802fc0af5614e6ce8bec328c161195eb7f4890ec",
+    "windows-final-state.json": "7e71c2b21817f6cfa17c9f52f449344c0c6927c86d833c77b56e4d82fad80483"
+  },
+  "privacy": "Raw administrative identifiers, certificates, keys, tokens, databases, operational paths and raw logs are not included."
+}

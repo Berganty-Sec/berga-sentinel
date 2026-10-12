@@ -1,0 +1,27 @@
+[Unit]
+Description=Berga isolated mTLS laboratory probe (no ingestion)
+After=network.target
+
+[Service]
+Type=simple
+User=berga-lab
+Group=www-data
+WorkingDirectory=/opt/berga-mtls-lab
+Environment=BERGA_MTLS_LAB_ALLOWLIST=/etc/berga-mtls-lab/allowed-clients.json
+ExecStart=/opt/berga-mtls-lab/.venv/bin/python -m uvicorn berga_sentinel.mtls_lab.api:factory --factory --uds /run/berga-mtls-lab/api.sock --no-access-log --log-level critical
+RuntimeDirectory=berga-mtls-lab
+RuntimeDirectoryMode=0750
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/run/berga-mtls-lab
+
+[Install]
+WantedBy=multi-user.target

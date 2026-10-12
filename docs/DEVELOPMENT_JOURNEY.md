@@ -152,7 +152,29 @@ fingerprints, tokens, usernames, personal paths, client data, and unnecessary
 configuration details. Never publish private keys, PFX files, secrets, real
 databases, or operational logs.
 
-## 5. Proposed next phase: Phase 2C
+## 5. Phase 2C.1: baseline and integration contract
+
+Phase 2C.1 was authorized on 2026-10-09 for documentation and separate offline
+contract tests. Its [baseline and integration contract](PHASE_2C_1.md) distinguish
+existing local code, historical test results, operator-reported laboratory
+validation, and functionality that remains unverified or unimplemented.
+
+The [Phase 2B baseline](PHASE_2B.md) now records the same operator-reported POST/ACK
+and persistence described above; it no longer marks that report as pending.
+No real endpoint, certificate store, or laboratory database was accessed for 2C.1.
+The historical 213-test run is not a result of this delivery.
+
+The canonical Python source is `src/`; the lab exporter selects it explicitly.
+The older independent `lab/mtls/mtls_lab/windows_probe.py` copy is preserved,
+while the canonical probe delegates to the shared WinHTTP transport. This does
+not establish which package is currently installed in either VM.
+
+Queue, retry, retention, per-client quotas, and the minimized collection profile
+remain proposals requiring separate operational approval. No collection/send
+integration, service, scheduler, database migration, or new network behavior is
+introduced by 2C.1.
+
+### Proposed subsequent Phase 2C implementation
 
 Objective: explicitly integrate local collectors with authenticated transport,
 only on authorized endpoints and within approved scopes, with delivery resilience
@@ -169,6 +191,22 @@ Suggested acceptance criteria:
 Completing this phase does not automatically establish readiness for commercial
 deployment, continuous security monitoring, or comprehensive vulnerability detection.
 
+### Phase 2C.3 — initial explicit persistent queue (historical record)
+
+The local checkout adds a private SQLite queue with transactional capacity
+reservations before minimized collection, stable snapshot identity, exclusive OS
+locks with acquisition timeout, Windows ACL verification and interrupted-operation
+recovery. The opt-in collect-queue command can perform one explicitly authorized
+send after persistence; it preserves collect-send, exports and the existing mTLS
+transport. There is no retry, scheduler, service or commercial authorization.
+
+The [2C.3 contract](PHASE_2C_3.md) separates synthetic offline test evidence from
+operational validation and documents the absence of encryption at rest. Its test
+results are recorded separately from the historical 247-test 2C.2 release.
+The exporter allowlist gains only the three queue modules; the earlier ZIP,
+manifest, checksums and report remain untouched. No new release or Ubuntu changes
+are performed by this development phase.
+
 ## 6. Presenting the project in interviews
 
 > I develop Berga Sentinel, a Python prototype for inventory and endpoint security
@@ -184,3 +222,22 @@ available sanitized evidence, without extending claims beyond the test scope.
 [Back to README](../README.md)
 
 **Berga CyberSec | Berga Sentinel**
+
+
+## Phase 2C.3 — technical homologation accepted, 2026-10-12
+
+The responsible operator accepted technical homologation for the sealed 2C.3
+candidate and the tested Windows 11/Python 3.14.7 → Ubuntu 24.04.5/Python 3.12.3
+matrix. This supersedes earlier operational-pending statements for that scope.
+The 51 sealed gates passed on each selected platform; overlapping runs are not
+distinct test counts. Real mTLS, authenticated ACK, reconnection, worker restart,
+bounded retry/exhaustion, shared cooldown and idempotency passed with empty fixtures.
+Backup/restore and old-reader rejection preserved the queues. ACK loss was the
+reviewed client-side discard after validation. Physical reboot/power loss,
+server-side post-commit TCP injection, other runtimes and commercial operation
+remain outside the approval. The historical 2C.2 export inconsistency remains recorded.
+
+See [the closure record](PHASE_2C_3_CLOSEOUT.md) and its sanitized evidence indexes.
+The candidate came from uncommitted working-tree sources; its base commit alone
+must not be identified as the homologated implementation. Exact artifact hashes
+and the source inventory establish the tested identity without rewriting the ZIP.

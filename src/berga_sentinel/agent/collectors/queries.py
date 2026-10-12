@@ -14,6 +14,15 @@ class Query:
     envelope: bool = False
 
 
+# A separate fixed query prevents obtaining hostname/uptime even temporarily.
+MINIMIZED_IDENTITY_QUERY = Query(
+    "$o=Get-CimInstance Win32_OperatingSystem -Property Caption,Version,BuildNumber,OSArchitecture; "
+    "[pscustomobject]@{windows_edition=$o.Caption; windows_version=$o.Version; "
+    "windows_build=$o.BuildNumber; architecture=$o.OSArchitecture}",
+    'CIM/Win32_OperatingSystem',
+    ('windows_edition', 'windows_version', 'windows_build', 'architecture'))
+
+
 QUERIES = {
     'identity': Query("$o=Get-CimInstance Win32_OperatingSystem; [pscustomobject]@{hostname=[Environment]::MachineName; windows_edition=$o.Caption; windows_version=$o.Version; windows_build=$o.BuildNumber; architecture=$o.OSArchitecture; uptime_seconds=[long]((Get-Date).ToUniversalTime()-$o.LastBootUpTime.ToUniversalTime()).TotalSeconds}", 'CIM/Win32_OperatingSystem', ('hostname', 'windows_edition', 'windows_version', 'windows_build', 'architecture', 'uptime_seconds')),
     'cpu': Query("@{cpu=((Get-CimInstance Win32_Processor | Select-Object -First 64 -ExpandProperty Name) -join '; ')}", 'CIM/Win32_Processor', ('cpu',)),
