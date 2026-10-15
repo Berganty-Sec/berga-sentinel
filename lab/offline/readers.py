@@ -62,7 +62,7 @@ class Archive:
     def __init__(self,tool,image,kind):
         self.tool=Path(tool);self.image=Path(image);self.kind=kind
         if kind not in ('NTFS','Ext'):raise ValueError('format_not_allowed')
-        self.cache={};self.calls=0;self.ext=None;self.fast_reads=0;self.fast_compared=0
+        self.cache={};self.calls=0;self.ext=None;self.fast_reads=0;self.fast_compared=0;self.metadata=None;self.metadata_alias_reads=0
     def _run(self,args,maximum):
         self.calls+=1
         with subprocess.Popen([str(self.tool),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
@@ -120,6 +120,22 @@ class Archive:
                 self.fast_compared+=1
             return out
         return self._extract(name,maximum)
+    def read_unit_alias(self,name,maximum=1048576):
+        """Read a public unit alias using actual dirents and independent inode binding."""
+        if self.kind!='Ext' or self.metadata is None:
+            raise ValueError('ext4_dirent_reader_not_enabled')
+        entry=self.cache.get(safe_member(name))
+        if not entry or not entry.get('Symbolic Link') or not re.fullmatch('[0-9]{1,12}',entry.get('iNode','')):
+            raise ValueError('metadata_archive_link_required')
+        number=int(entry['iNode'])
+        actual=self.metadata.bind_archive_entry(name,number)
+        target=self.metadata.payload(number,0xa000,4096).decode('utf-8',errors='strict')
+        if target!=entry['Symbolic Link']:
+            raise ValueError('metadata_archive_link_mismatch')
+        member,data=self.metadata.read_public(actual,maximum)
+        self.metadata_alias_reads+=1
+        return data
+
     def _extract(self,name,maximum):
         size=int(self.cache[name].get('Size','-1'))
         out=self._run(['e','-so','-bso0','-bsp0','-bd','-spd','-t'+self.kind,'--',str(self.image),name],maximum)

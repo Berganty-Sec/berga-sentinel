@@ -65,3 +65,23 @@ Coverage also includes WOW6432Node machine Run/RunOnce and explicit shell login
 profiles. Dynamic scripts, opaque shortcuts, IFEO/AppInit injection, binary
 contents and application-specific restart plugins are not comprehensively
 attested; absence of text matches never authorizes boot by itself.
+
+## Opt-in ext4 directory metadata
+
+For an independently verified disposable ext4 image, add `--ext4-dirents` to the
+Ext command above. This reads directory entries and fast/extent symlinks directly
+from the same read-only file handle. It does not mount a filesystem or use a kernel
+driver. The default path is unchanged; NTFS rejects this flag before creating output.
+
+Archive names with literal backslashes are bound through an actual directory name
+whose inode uniquely matches the independent archive listing. The raw link target
+must also agree. No guessed underscore reversal is accepted. Public startup source
+and target namespaces, extent budgets, directory sizes, link counts, private-target
+refusals and image bounds fail closed. Encrypted/inline/casefold formats are refused.
+Directory and inode filesystem checksums are not independently authenticated here:
+reference image SHA-256, clean-volume status and writer exclusion remain mandatory.
+
+Validation distinguishes synthetic fixtures, offline metadata from disposable copies,
+and operational execution. Resolving a unit does not authenticate its binary or
+make it safe to execute. Missing members and unsupported formats remain evidence
+limitations; no masks, repairs, credential reads or boot occur in this mode.

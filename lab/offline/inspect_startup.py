@@ -159,11 +159,15 @@ def linux(archive):
             a.count('aliases_symlinks');a.finding(kind+'_alias',name,name+' '+link,{'masked':link=='/dev/null'})
             if kind=='systemd':
                 try:
-                    target=archive.resolve(name)
-                    if target:
-                        if not re.search(r'\.(?:service|socket|path|timer|target|slice|mount|automount|scope|conf)$',target):raise ValueError('unit_alias_target_not_public_unit')
-                        content=archive.read(target,1048576).decode('utf-8-sig',errors='strict');a.count('alias_targets_read');a.finding('systemd_alias_target',name,content);a.wrap(content,'systemd')
-                except (ValueError,FileNotFoundError,UnicodeError) as exc:a.gap('systemd_alias_target',name,exc)
+                    if getattr(archive,'metadata',None) is not None:
+                        data=archive.read_unit_alias(name,1048576)
+                    else:
+                        target=archive.resolve(name)
+                        if target and not re.search(r'\.(?:service|socket|path|timer|target|slice|mount|automount|scope|conf)$',target):raise ValueError('unit_alias_target_not_public_unit')
+                        data=archive.read(target,1048576) if target else None
+                    if data is not None:
+                        content=data.decode('utf-8-sig',errors='strict');a.count('alias_targets_read');a.finding('systemd_alias_target',name,content);a.wrap(content,'systemd')
+                except (ValueError,FileNotFoundError,UnicodeError,PermissionError) as exc:a.gap('systemd_alias_target',name,exc)
             continue
         if 'docker/containers/' in name:
             a.gaps.append('docker_restart_policy_requires_separate_review');continue
@@ -177,8 +181,11 @@ def linux(archive):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--tool',required=True,type=Path);p.add_argument('--image',required=True,type=Path);p.add_argument('--kind',choices=('NTFS','Ext'),required=True);p.add_argument('--expected-sha256',required=True);p.add_argument('--out',required=True,type=Path)
-    args=p.parse_args();args.out.mkdir(parents=True,exist_ok=False)
-    hashes={n:hashlib.sha256(Path(__file__).with_name(n).read_bytes()).hexdigest() for n in ('inspect_startup.py','readers.py','extents.py','public_registry.py')}
+    p.add_argument('--ext4-dirents',action='store_true',help='Opt-in bounded ext4 directory metadata; no mount or writes')
+    args=p.parse_args()
+    if args.ext4_dirents and args.kind!='Ext':p.error('--ext4-dirents requires --kind Ext')
+    args.out.mkdir(parents=True,exist_ok=False)
+    hashes={n:hashlib.sha256(Path(__file__).with_name(n).read_bytes()).hexdigest() for n in ('inspect_startup.py','readers.py','extents.py','public_registry.py','ext4_metadata.py')}
     (args.out/'SOURCE_HASHES.json').write_text(json.dumps(hashes,indent=2),encoding='utf-8')
     with ReadGuard(args.image) as guard:
         before=guard.sha256()
@@ -188,11 +195,14 @@ def main():
         if args.kind=='Ext':
             from extents import ExtReader
             archive.ext=ExtReader(guard.file,volume['offset'])
+            if args.ext4_dirents:
+                from ext4_metadata import MetadataNavigator
+                archive.metadata=MetadataNavigator(guard.file,volume['offset'])
         audit=windows(archive) if args.kind=='NTFS' else linux(archive)
         after=guard.sha256()
         if before!=after:raise ValueError('input_hash_changed')
         summary=audit.summary();summary.update(volume=volume,input_sha256_before=before,input_sha256_after=after)
-        summary.update(ext4_fast_reads=archive.fast_reads,ext4_independent_comparisons=archive.fast_compared)
+        summary.update(ext4_fast_reads=archive.fast_reads,ext4_independent_comparisons=archive.fast_compared,ext4_dirents=args.ext4_dirents,metadata_alias_reads=archive.metadata_alias_reads)
         (args.out/'SUMMARY.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
         # Exact matched identifiers are private evidence, never repository inputs.
         (args.out/'MATCHED_IDENTIFIERS_PRIVATE.json').write_text(json.dumps(audit.private,indent=2),encoding='utf-8')

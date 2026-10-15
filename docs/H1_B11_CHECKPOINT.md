@@ -27,8 +27,9 @@ pwsh -NoProfile -NonInteractive -File tests/h1_registration/preflight.tests.ps1 
 python -B tests/h1_registration/process_recovery.py --area NEW_PRIVATE_RECOVERY_AREA --powershell APPROVED_PWSH_PATH
 ```
 
-These placeholders require reviewed local paths. PowerShell policy tests run in
-PowerShell 7 in the development harness; the native adapter requires Windows
+These placeholders require reviewed local paths. PowerShell policy and transaction tests run in
+Windows PowerShell 5.1 x64 and PowerShell 7 in the synthetic development harness;
+the native adapter requires Windows
 PowerShell 5.1 x64 and .NET Framework >=4.6. It is not invoked by those tests.
 
 ## Offline startup inspection
