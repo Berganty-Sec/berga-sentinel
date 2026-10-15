@@ -1,0 +1,1 @@
+{"database":"/opt/berga-sentinel/state/backend.sqlite3","api_socket":"/opt/berga-sentinel/run/ingestion.sock","proxy_secret_file":"/opt/berga-sentinel/state/ingestion-proxy.private"}

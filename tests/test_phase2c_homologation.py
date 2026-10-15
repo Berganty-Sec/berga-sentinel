@@ -148,9 +148,8 @@ class HomologationTests(unittest.TestCase):
             self.assertEqual(self.records(queue), original)
 
     def test_preserved_legacy_source_refuses_v2_before_recovery(self):
-        legacy = Path(__file__).resolve().parents[1] / 'local-artifacts/phase2c3-nightly-worktree/src/berga_sentinel/agent/queue.py'
-        if not legacy.is_file():
-            self.skipTest('Optional preserved v1 source unavailable; frozen contract is tested separately')
+        legacy = Path(__file__).resolve().parent / 'fixtures/legacy_queue_v1.py'
+        self.assertTrue(legacy.is_file(), 'Required hash-pinned historical v1 fixture missing')
         self.assertEqual(hashlib.sha256(legacy.read_bytes()).hexdigest(),
                          'd1bf5eef36a4d04838c2b58108be602c770f2f7d6d7800c449050c3d47e605f8')
         spec = importlib.util.spec_from_file_location('berga_sentinel.agent._homologation_legacy_queue', legacy)

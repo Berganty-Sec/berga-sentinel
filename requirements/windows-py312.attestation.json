@@ -1,0 +1,13 @@
+{
+  "profile": "windows-py312",
+  "approved": true,
+  "validated_clean_checkout": true,
+  "lock_sha256": "11fe0b526b54a40b530d5c5073aff1a4997d9e3d49862fa0333190ede786d3d9",
+  "approval_basis": "Autonomous technical validation authorized by project owner; NOT human final review",
+  "human_review": "pending",
+  "python_tested": "3.12.14",
+  "packages": 50,
+  "scope": "runtime + dev + build",
+  "provenance": "Each selected artifact matched PyPI HTTPS SHA-256; private wheel verified separately",
+  "evidence": "C0.6 isolated run 2026-10-13: source/wheel regressions, pip check, Windows package audit and Linux real UDS"
+}

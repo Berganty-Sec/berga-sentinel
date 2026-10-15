@@ -87,7 +87,7 @@ def _application(repository, max_snapshot_bytes, proxy=None):
     return app
 
 
-def create_authenticated_app(database_path, proxy_secret, probe_allowlist, *, max_snapshot_bytes=MAX_SNAPSHOT_BYTES,
+def create_authenticated_app(database_path, proxy_secret, probe_allowlist=None, *, max_snapshot_bytes=MAX_SNAPSHOT_BYTES,
                              storage_limits=None):
     from .authenticated_storage import AuthenticatedSnapshotRepository
     from .authentication import TrustedProxy
@@ -100,7 +100,8 @@ def create_authenticated_app(database_path, proxy_secret, probe_allowlist, *, ma
     proxy = TrustedProxy(proxy_secret, AgentRegistry(repository))
     app = _application(repository, max_snapshot_bytes, proxy)
     # Same process, same UDS, unchanged 2A probe implementation and response.
-    app.router.routes.extend(create_lab_app(probe_allowlist).router.routes)
+    if probe_allowlist is not None:
+        app.router.routes.extend(create_lab_app(probe_allowlist).router.routes)
     return app
 
 
