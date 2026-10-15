@@ -1,3 +1,13 @@
+> **H1-B publication candidate: 0.2.0rc1, pending operational approval.**
+> This branch adds the integrated agent, backend and dashboard candidate. See
+> [current candidate capabilities and installation prerequisites](docs/H1_B_CANDIDATE.md)
+> and [H1-B safety gates](docs/H1_B11_CHECKPOINT.md).
+> The README below is preserved in full from the official Phase 2C.3 main;
+> its 0.1.0 milestone limits and requirements are historical, not a claim that
+> the H1-B candidate is operationally or commercially homologated.
+
+---
+
 # Berga Sentinel
 
 Berga Sentinel is a Python desktop tool for **authorized network inventory and security assessment**, developed by Berga CyberSec. It discovers observable assets, collects service and local Windows configuration evidence, applies contextual risk rules, and creates reports for technical review and client presentation.
@@ -242,4 +252,3 @@ in commit [`a2e545f`](https://github.com/Berganty-Sec/berga-sentinel/commit/a2e5
 Commercial deployment remains outside that approval. See [the acceptance and closure record](docs/PHASE_2C_3_CLOSEOUT.md).
 Future source exports may include this extension; the historical Phase 2C.2
 review release remains unchanged.
-

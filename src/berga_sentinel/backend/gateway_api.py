@@ -23,7 +23,7 @@ from .operator_storage import resolve_operator, UnauthorizedOperator
 SESSION_COOKIE = '__Host-berga_session'
 FLOW_COOKIE = '__Host-berga_oidc'
 SCHEMA = 'gateway.v1'
-ROUTE = re.compile(r'/dashboard/v1/clients/([0-9a-f-]{36})/(endpoints|worker|endpoints/([0-9a-f-]{36})/(inventory|analyses))')
+ROUTE = re.compile(r'/dashboard/v1/clients/([0-9a-f-]{36})/(endpoints|worker|endpoints/([0-9a-f-]{36})/(inventory|analyses(?:/current)?))')
 
 
 def cookie(request, name):

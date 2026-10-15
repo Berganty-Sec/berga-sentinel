@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "berga-sentinel"
-version = "0.1.0"
+version = "0.2.0rc1"
 description = "Ferramenta autorizada de auditoria de segurança de rede da Berga CyberSec"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,8 +14,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# cryptography 50.0.2 validated offline on Windows/Python 3.14.7.
-# Ubuntu/runtime compatibility remains pending; release constraints pin exact versions.
+# cryptography 50.0.2 was exercised in Windows 3.14 and Ubuntu 3.12 synthetic labs.
+# Fresh-install/platform matrix and artifact-locked reproducibility remain unverified.
 backend-mtls = [
     "fastapi>=0.115,<1",
     "cryptography>=50.0.2,<51",
@@ -68,4 +68,3 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 berga_sentinel = ["data/*.csv", "backend/web/*.html", "backend/web/*.js", "backend/web/*.css"]
-

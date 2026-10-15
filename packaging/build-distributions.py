@@ -1,0 +1,76 @@
+"""Build actual offline lab distributions from verified local inputs only."""
+import argparse,hashlib,json,os
+from pathlib import Path
+import shutil,subprocess,sys,tarfile,zipfile
+
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--python-base',type=Path,required=True);p.add_argument('--linux-wheelhouse',type=Path,required=True)
+    args=p.parse_args();root=Path(__file__).resolve().parents[1];out=args.out.resolve();out.mkdir(parents=True,exist_ok=False)
+    version='0.2.0rc1';env=os.environ.copy();env.update(PYTHONDONTWRITEBYTECODE='1',SOURCE_DATE_EPOCH='1791849600')
+    subprocess.run([sys.executable,'-B',str(root/'ci/build-wheel.py'),'--out',str(out/'wheels')],env=env,check=True)
+    wheel=next((out/'wheels').glob('*.whl'))
+    windows=out/'windows-payload';windows.mkdir();runtime=windows/'runtime';runtime.mkdir()
+    for name in ('python.exe','python312.dll','python3.dll','vcruntime140.dll','vcruntime140_1.dll','LICENSE.txt'):
+        shutil.copyfile(args.python_base/name,runtime/name)
+    shutil.copytree(args.python_base/'DLLs',runtime/'DLLs',ignore=shutil.ignore_patterns('__pycache__'))
+    excluded={'site-packages','__pycache__','test','tests','idlelib','tkinter','ensurepip'}
+    for f in (args.python_base/'Lib').rglob('*'):
+        rel=f.relative_to(args.python_base/'Lib')
+        if f.is_file() and not excluded.intersection(rel.parts):
+            dest=runtime/'Lib'/rel;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dest)
+    (runtime/'python312._pth').write_text('Lib\nDLLs\n../app\nimport site\n',encoding='ascii')
+    with zipfile.ZipFile(wheel) as z:z.extractall(windows/'app')
+    for name in ('install.py','Register-AgentService.ps1','ServiceTransaction.ps1','NativeBackend.ps1','PreflightPolicy.ps1'):shutil.copyfile(root/'packaging'/name,windows/name)
+    shutil.copyfile(root/'deploy/agent.json.example',windows/'agent.json.example')
+    csc=Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')
+    subprocess.run([str(csc),'/nologo','/target:exe','/platform:x64','/reference:System.ServiceProcess.dll',
+        '/reference:System.Web.Extensions.dll','/out:'+str(windows/'SentinelAgentService.exe'),
+        str(root/'packaging/AgentService.cs')],check=True)
+    subprocess.run([str(csc),'/nologo','/target:library','/platform:x64','/out:'+str(windows/'NativeService.dll'),str(root/'packaging/NativeService.cs')],check=True)
+    shutil.copyfile(root/'docs/INSTALLATION_OPERATIONS.md',windows/'INSTALLATION.md')
+    manifest(windows,version,'windows-agent',{'runtime':'existing CPython 3.12.14; LICENSE bundled','redistribution_rights':'NOT_VERIFIED; private lab candidate only'})
+    archive=out/'windows-payload.zip'
+    with zipfile.ZipFile(archive,'x',compression=zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(windows.rglob('*')):
+            if f.is_file():z.write(f,f.relative_to(windows).as_posix())
+    source=(root/'packaging/WindowsSetup.cs').read_text(encoding='utf-8').replace('@@HASH@@',sha(archive))
+    (out/'WindowsSetup.generated.cs').write_text(source,encoding='utf-8')
+    exe=out/('BergaSentinel-Agent-'+version+'-x64.exe')
+    subprocess.run([str(csc),'/nologo','/target:exe','/platform:x64','/reference:System.Windows.Forms.dll',
+        '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',
+        '/resource:'+str(archive)+',payload.zip','/out:'+str(exe),str(out/'WindowsSetup.generated.cs')],check=True)
+    linux=out/'ubuntu-payload';linux.mkdir();shutil.copyfile(wheel,linux/wheel.name)
+    shutil.copyfile(root/'packaging/install.py',linux/'install.py')
+    shutil.copyfile(root/'packaging/launch.py',linux/'launch.py')
+    shutil.copyfile(root/'packaging/configure-server-services.py',linux/'configure-server-services.py')
+    (linux/'requirements').mkdir();shutil.copyfile(root/'requirements/linux-py312.lock.txt',linux/'requirements/linux-py312.lock.txt')
+    (linux/'wheelhouse').mkdir()
+    artifacts=json.loads((root/'requirements/linux-py312.artifacts.json').read_text(encoding='utf-8'))
+    records=artifacts if isinstance(artifacts,list) else artifacts.get('artifacts',artifacts.get('packages',[]))
+    if not records:raise ValueError('Unknown artifact index')
+    for record in records:
+        name=record.get('filename',record.get('wheel'));expected=record['sha256']
+        f=args.linux_wheelhouse/name
+        if not f.is_file() or sha(f)!=expected:raise ValueError('Verified Linux wheel missing: '+str(name))
+        shutil.copyfile(f,linux/'wheelhouse'/name)
+    (linux/'install.sh').write_text('#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec /usr/bin/python3 "$base/install.py" "$@"\n',encoding='utf-8')
+    (linux/'install.sh').chmod(0o755)
+    if (root/'deploy').is_dir():shutil.copytree(root/'deploy',linux/'deploy')
+    shutil.copyfile(root/'docs/INSTALLATION_OPERATIONS.md',linux/'INSTALLATION.md')
+    manifest(linux,version,'ubuntu-server',{'runtime':'Ubuntu amd64 Python 3.12 existing; venv required','dependencies':'offline SHA-256 locked wheels'})
+    tgz=out/('BergaSentinel-Ubuntu-'+version+'-amd64.tar.gz')
+    with tarfile.open(tgz,'x:gz') as tar:tar.add(linux,arcname='berga-sentinel')
+    files=[exe,tgz,wheel]
+    (out/'SHA256SUMS.txt').write_text(''.join(sha(f)+'  '+f.relative_to(out).as_posix()+'\n' for f in files),encoding='ascii')
+    (out/'DISTRIBUTION.json').write_text(json.dumps({'version':version,'status':'BUILT_NOT_OPERATIONALLY_HOMOLOGATED',
+        'files':{f.relative_to(out).as_posix():sha(f) for f in files},'windows_installer':'managed .NET Framework executable, unsigned',
+        'embedded_python':True,'compiled_dashboard':True,'services_installed_by_build':False},indent=2),encoding='utf-8')
+    print(json.dumps({'distribution':str(out),'exe':sha(exe),'ubuntu':sha(tgz)}))
+def manifest(root,version,role,provenance):
+    data={'format':1,'product':'berga-sentinel','version':version,'role':role,'provenance':provenance,
+          'files':{f.relative_to(root).as_posix():sha(f) for f in sorted(root.rglob('*')) if f.is_file()}}
+    (root/'manifest.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+if __name__=='__main__':main()
+

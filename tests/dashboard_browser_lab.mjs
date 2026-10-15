@@ -42,7 +42,27 @@ try {
  check(!(await page.locator('main').innerText()).includes('active_leases'));
  check(await page.getByText('Consulta recente ≠ coleta recente · CPU e RAM são descritivos',{exact:true}).count()===1);
  await page.locator('nav').getByRole('button',{name:'Dispositivos'}).click();
+ check(await page.locator('#client').count()===1);
+ for(const [name,width,height] of [['desktop',1440,1000],['mobile',390,844]]) {
+  await page.setViewportSize({width,height});
+  check(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  if(output){await mkdir(output,{recursive:true});await page.screenshot({path:output+'/devices-'+name+'.png',fullPage:true});}
+ }
+ await page.setViewportSize({width:1440,height:1000});
  let states=await page.locator('main').innerText();
+ // Controlled expired-response injection after real authenticated reads.
+ // Server expiry/signature distinction is independently tested against SQLite.
+ let expiryReplies=0;
+ await page.route('**/dashboard/v1/clients/*/endpoints?*',route=>{
+  const url=new URL(route.request().url());
+  if(url.searchParams.has('cursor')&&expiryReplies===0){expiryReplies++;return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({schema_version:'dashboard.v1',error:{code:'pagination_expired'}})});}
+  return route.continue();
+ });
+ await page.getByRole('button',{name:'Próxima página',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ check(expiryReplies===1&&await page.locator('tbody tr').count()===8);
+ check(await page.getByRole('alert').count()===0);
+ await page.unroute('**/dashboard/v1/clients/*/endpoints?*');
  await page.getByRole('button',{name:'Próxima página',exact:true}).click();
  await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
  check(await page.locator('tbody tr').count()===2);
@@ -51,6 +71,18 @@ try {
  await page.getByRole('button',{name:'Anterior',exact:true}).click();
  await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
  check(await page.locator('tbody tr').count()===8);
+ // Polling must preserve focused text, selection, and anonymous controls.
+ await page.locator('#search').fill('TEST');
+ await page.locator('#search').evaluate(n=>{n.focus();n.setSelectionRange(1,3);});
+ await page.evaluate(()=>document.querySelector('.status-line button').click());
+ await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ check(await page.locator('#search').evaluate(n=>n===document.activeElement&&n.value==='TEST'&&n.selectionStart===1&&n.selectionEnd===3));
+ await page.locator('#search').fill('');
+ const firstDevice=page.locator('tbody tr button').first();await firstDevice.focus();
+ const focusKey=await firstDevice.getAttribute('data-interaction-key');
+ await page.evaluate(()=>document.querySelector('.status-line button').click());
+ await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ check(await page.evaluate(key=>document.activeElement.dataset.interactionKey===key,focusKey));
  await page.locator('#search').fill('no-such-synthetic-endpoint');
  check(await page.getByText('Nenhum endpoint disponível nesta página ou filtro.').count()===1);
  await page.locator('#search').fill('');
@@ -69,9 +101,27 @@ try {
  await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
  check(await page.getByText('Postura Windows',{exact:true}).count()===1);
  check(await page.locator('.finding').count()===2);
+ const currentSelection=await page.evaluate(async ({primary,endpoint})=>{
+  const root='/dashboard/v1/clients/'+primary+'/endpoints/'+endpoint+'/analyses';
+  const history=await (await fetch(root+'?limit=50')).json();
+  const current=await (await fetch(root+'/current')).json();
+  return history.items.length===50&&!!history.page.next_cursor&&current.items.length===1&&!history.items.some(a=>a.snapshot_id===current.items[0].snapshot_id);
+ },{primary,endpoint});check(currentSelection);
+ const detail=page.locator('main details').first();await detail.locator('summary').click();await detail.locator('pre').evaluate(n=>{n.scrollTop=50;});
+ await page.evaluate(()=>document.querySelector('.status-line button').click());
+ await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ check(await page.locator('main details').first().evaluate(n=>n.open));
+ check(await page.locator('main details pre').first().evaluate(n=>n.scrollTop===50));
  check((await page.locator('main').innerText()).includes('mecanismo:'));
  await page.locator('nav').getByRole('button',{name:'Histórico'}).click();
- check(await page.getByText('Análise persistida',{exact:true}).count()===1);
+ check(await page.getByRole('heading',{name:/^Análise persistida/}).count()===5);
+ check(await page.getByRole('button',{name:'Mais análises',exact:true}).isEnabled());
+ check(await page.locator('#client').count()===1);
+ await page.locator('#history-state').selectOption('failed');
+ check(await page.getByRole('heading',{name:/^Análise persistida/}).count()===0);
+ await page.locator('#history-state').selectOption('');
+ check(await page.getByRole('heading',{name:/^Análise persistida/}).count()===5);
+ if(output)await page.screenshot({path:output+'/history-desktop.png',fullPage:true});
  await selectClient(secondary);
  await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
  check(!(await page.locator('main').innerText()).includes(endpoint));

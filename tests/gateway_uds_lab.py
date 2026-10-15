@@ -33,7 +33,7 @@ from berga_sentinel.backend.dashboard_api import create_dashboard_app
 from berga_sentinel.backend.gateway_api import create_gateway_app, SESSION_COOKIE, FLOW_COOKIE
 from berga_sentinel.backend.gateway_config import GatewayConfig, load_config, protected_socket
 from berga_sentinel.backend.gateway_oidc import OIDCClient
-from berga_sentinel.backend.gateway_runtime import bind_private_uds, tls_files
+from berga_sentinel.backend.gateway_runtime import bind_private_uds, tls_files, exclusive_uds_runtime, recover_stale_socket
 from berga_sentinel.backend.gateway_storage import initialize_gateway, GatewayState
 from berga_sentinel.backend.operator_storage import OperatorRegistry, initialize_operators, PERMISSIONS
 from berga_sentinel.backend.worker_storage import initialize_worker
@@ -94,6 +94,12 @@ async def proof(*, browser_seconds=0, gateway_port=0, idp_port=0):
         initialize_operators(fixture.repository)
         initialize_gateway(fixture.repository)
         fixtures.AnalysisTests.unsafe(fixture)
+        if browser_seconds:
+            fixture.item = replace(fixture.item, snapshot_id=str(UUID(int=(1 << 128)-1)))
+            for index in range(1, 52):
+                older = replace(fixture.item, snapshot_id=str(UUID(int=index)))
+                fixture.persist(older)
+                SnapshotWorker(fixture.repository).run_batch(fixture.principal)
         fixture.persist()
         SnapshotWorker(fixture.repository).run_batch(fixture.principal)
         os.chmod(fixture.database, 0o600)
@@ -143,7 +149,18 @@ async def proof(*, browser_seconds=0, gateway_port=0, idp_port=0):
             completed_checks += 1
         finally:
             os.chmod(cfg_file, 0o600)
+        stale=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        stale.bind(str(config.api_socket));os.chmod(config.api_socket,0o600);stale.close()
+        with exclusive_uds_runtime(config.api_socket):
+            check(recover_stale_socket(config.api_socket),'Owned refused UDS recovered')
+            check(not recover_stale_socket(config.api_socket),'Absent UDS recovery is idempotent')
         uds_sock = bind_private_uds(config.api_socket)
+        with exclusive_uds_runtime(config.api_socket):
+            try:
+                recover_stale_socket(config.api_socket)
+                raise AssertionError('Active UDS removed')
+            except ValueError:
+                check(config.api_socket.exists(),'Active UDS retained')
         listeners.append(uds_sock)
         protected_socket(config.api_socket)
         api = create_dashboard_app(fixture.database, gateway_secret=config.gateway_secret, issuer=issuer,
@@ -188,7 +205,8 @@ async def proof(*, browser_seconds=0, gateway_port=0, idp_port=0):
                 check(response.status_code == 200, 'Actual gateway -> UDS -> API -> SQLite')
                 check(len(response.json()['items'][0]['findings']) == 2, 'Real Core findings retained')
                 check(response.json()['page']['limit'] == 1, 'Pagination retained')
-                check(response.json()['items'][0]['currentness'] == 'current', 'Freshness retained')
+                current = await browser.get(public + path + '/current')
+                check(current.json()['items'][0]['currentness'] == 'current', 'Freshness retained through current selection')
                 check((await browser.get(public + '/')).status_code == 200, 'Authenticated dashboard HTML')
                 check((await browser.get(public + '/assets/app.js')).status_code == 200, 'Production JavaScript over HTTPS')
                 check((await browser.get(public + '/ui/session')).json()['schema_version'] == 'gateway-ui.v1', 'Session contract')
@@ -258,8 +276,12 @@ async def proof(*, browser_seconds=0, gateway_port=0, idp_port=0):
                 await asyncio.sleep(1.1)
                 await login()
                 check(lab.jwks_reads == before_rotation + 1, 'Real JWKS rotation/refresh')
+                current = await browser.get(public + path + '/current')
+                check(current.status_code == 200 and len(current.json()['items']) == 1, 'Current analysis over real HTTPS/UDS')
+                check(current.json()['items'][0]['analysis_id'] == fixture.analyzer.analysis_id, 'Current contract identity')
                 registry.revoke(operator_id, p.client_id, 'analyses:read')
                 check((await browser.get(public + path)).status_code == 404, 'Live permission revocation')
+                check((await browser.get(public + path + '/current')).status_code == 404, 'Current analysis revocation')
                 registry.grant(operator_id, p.client_id, frozenset({'analyses:read'}))
                 lab.subject = 'fixture-no-permissions'
                 registry.register(str(uuid4()), issuer, lab.subject)

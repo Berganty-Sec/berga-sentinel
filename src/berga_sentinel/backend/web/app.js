@@ -1,7 +1,7 @@
-import {label,date,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,APIError,readJSON,pagePath,Poller} from './core.js';
+import {label,date,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
 
 const root=document.getElementById('app');
-const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,query:'',filter:'',priorityFilter:'all',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
+const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
 const views={overview:'Visão geral',devices:'Dispositivos',security:'Segurança',history:'Histórico',session:'Clientes e sessão'};
 function el(tag,attrs={},...children) {
   const node=document.createElement(tag);
@@ -14,7 +14,7 @@ function el(tag,attrs={},...children) {
   for (const child of children.flat(Infinity)) if (child!=null) node.append(child instanceof Node?child:document.createTextNode(String(child)));
   return node;
 }
-const badge=(value)=>el('span',{class:`badge ${['partial','failed','stale','not_analyzable','unknown'].includes(value)?'warning':''}`},label(value));
+const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown'].includes(value)?'warning':''}`},label(value));
 const button=(text,action,disabled=false)=>el('button',{type:'button',onclick:action,disabled},text);
 const perms=()=>s.clients.find(c=>c.client_id===s.client)?.permissions ?? [];
 const base=()=>`/dashboard/v1/clients/${s.client}`;
@@ -22,7 +22,7 @@ const detailsBase=()=>`${base()}/endpoints/${s.detail}`;
 function expired() { poller.stop(); root.replaceChildren(el('p',{class:'loading'},'Sessão expirada. Autenticando…')); location.assign('/auth/login'); }
 function handle(error) {
   if (error instanceof APIError && error.status===401) return expired();
-  if (error instanceof APIError && [403,404].includes(error.status)) { s.records=[];s.page=null;s.worker=null;s.inventory=null;s.analyses=null; }
+  if (error instanceof APIError && [403,404].includes(error.status)) { s.records=[];s.page=null;s.worker=null;s.inventory=null;s.analyses=null;s.currentDetail=null; }
   s.busy=false;
   s.error=error.status===400?'Cursor inválido ou expirado. Volte à primeira página.':'Consulta indisponível. Os dados mantidos podem estar desatualizados; acesso ou permissões podem ter mudado.';
   render();
@@ -44,6 +44,13 @@ async function optional(path,permission,signal) {
   catch(error) { if (error instanceof APIError && error.status===404) return null; throw error; }
 }
 async function refresh(signal) {
+  return recoverPagination(refreshOnce,()=>{
+    if(!s.cursor&&!s.inventoryCursor&&!s.analysisCursor)return false;
+    s.cursor=null;s.back=[];s.inventoryCursor=null;s.analysisCursor=null;
+    return true;
+  },signal);
+}
+async function refreshOnce(signal) {
   const session=await readJSON('/ui/session',signal);
   const allowedPage=await clients(signal);
   const allowed=allowedPage.items;
@@ -51,7 +58,7 @@ async function refresh(signal) {
   s.session=session;s.clients=allowed;s.total=allowedPage.total;
   if (!allowed.some(c=>c.client_id===s.client)) {
     s.client=allowed[0]?.client_id ?? null;s.cursor=null;s.back=[];s.detail=null;
-    s.records=[];s.page=null;s.worker=null;s.inventory=null;s.analyses=null;s.last=null;
+    s.records=[];s.page=null;s.worker=null;s.inventory=null;s.analyses=null;s.currentDetail=null;s.last=null;
   }
   if (!s.client) { s.busy=false;s.error=null;s.last=new Date();render();return; }
   const page=await optional(pagePath(`${base()}/endpoints`,s.cursor), 'endpoints:read',signal);
@@ -59,34 +66,35 @@ async function refresh(signal) {
   for (const endpoint of page?.items ?? []) {
     const path=`${base()}/endpoints/${endpoint.endpoint_id}`;
     const inventory=await optional(pagePath(`${path}/inventory`,null,50),'inventory:read',signal);
-    const analysis=await optional(pagePath(`${path}/analyses`,null,50),'analyses:read',signal);
+    const analysis=await optional(`${path}/analyses/current`,'analyses:read',signal);
     const name=inventory?.items.find(o=>o.field==='identity.hostname' && o.status==='ok')?.value;
     records.push({...endpoint,name:typeof name==='string'?name:null,inventory,analysis:currentAnalysis(analysis?.items ?? []),analysisHasMore:!!analysis?.page.next_cursor});
   }
   const worker=await optional(`${base()}/worker`,'worker:read',signal);
-  let inventory=null,analyses=null;
+  let inventory=null,analyses=null,currentDetail=null;
   if(s.detail) {
+    currentDetail=records.find(row=>row.endpoint_id===s.detail)?.analysis??null;
     inventory=await optional(pagePath(`${detailsBase()}/inventory`,s.inventoryCursor,20),'inventory:read',signal);
     analyses=await optional(pagePath(`${detailsBase()}/analyses`,s.analysisCursor,5),'analyses:read',signal);
   }
   if (signal.aborted) return;
-  Object.assign(s,{page,records,worker,inventory,analyses,last:new Date(),error:null,busy:false});render();
+  Object.assign(s,{page,records,worker,inventory,analyses,currentDetail,last:new Date(),error:null,busy:false});render();
 }
 const poller=new Poller(refresh,handle);
 function restart({clear=false}={}) {
   poller.stop();s.busy=true;s.error=null;
-  if(clear) Object.assign(s,{records:[],page:null,worker:null,inventory:null,analyses:null,last:null});
+  if(clear) Object.assign(s,{records:[],page:null,worker:null,inventory:null,analyses:null,currentDetail:null,last:null});
   render();poller.start();
 }
 function selectClient(value) {
   if(value===s.client){s.scopeOpen=false;render();}
   else {s.client=value;s.cursor=null;s.back=[];s.detail=null;s.inventoryCursor=null;s.analysisCursor=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
-  if(s.view==='overview')document.getElementById('scope-toggle')?.focus();
+  document.getElementById('scope-toggle')?.focus();
 }
-function selectDetail(value,view=s.view) { s.detail=value;s.view=view;s.inventoryCursor=null;s.analysisCursor=null;s.inventory=null;s.analyses=null;restart(); }
+function selectDetail(value,view=s.view) { s.detail=value;s.view=view;s.inventoryCursor=null;s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart(); }
 function nav(view) { s.view=view; render(); }
 const card=(title,body)=>el('section',{class:'card'},el('h2',{},title),body);
-function table(headers,rows) { return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
+function table(headers,rows) { for(const row of rows)for(const [index,cell] of [...row.children].entries())cell.dataset.label=headers[index]??''; return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
 function timestamps(meta,analysis) {
   return el('dl',{class:'facts'},...[
     ['Última coleta',meta?.completed_at],['Último recebimento',meta?.received_at],['Última projeção',meta?.projected_at],['Última análise',analysis?.analyzed_at]
@@ -94,7 +102,7 @@ function timestamps(meta,analysis) {
 }
 const stateNames={completed:'Completa e atual',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha de processamento',unknown:'Não verificada'};
 const stateTones={completed:'blue',partial:'amber',not_analyzable:'slate',failed:'red',unknown:'dim'};
-const chartColors={blue:'#79a7f7',amber:'#d8b077',slate:'#8799b2',red:'#e68d94',dim:'#394963'};
+const chartColors={blue:'#79cdb7',amber:'#d8b077',slate:'#8799b2',red:'#e68d94',dim:'#394963'};
 const clientName=()=>{const c=s.clients.find(c=>c.client_id===s.client);return c?.name??c?.display_name??(s.client?'Cliente '+shortId(s.client):'Nenhum cliente autorizado');};
 function overview() {
   const data=overviewMetrics(s.records),available=!!s.page,value=n=>available?n:'—';
@@ -167,7 +175,7 @@ function overview() {
     el('dl',{class:'facts'},Object.entries(workerNames).map(([key,title])=>el('div',{},el('dt',{},title),el('dd',{},s.worker.metrics[key]??'Não disponível'))))):null;
   return [metrics,el('section',{class:'analytics','aria-label':'Distribuições da página'},evidence,posture),attention,
     el('footer',{class:'page-footer'},worker??el('span',{},'Métricas do processamento ausentes ou não autorizadas'),el('span',{},'Consulta recente ≠ coleta recente · CPU e RAM são descritivos')),
-    s.records.some(r=>r.analysisHasMore)?el('p',{class:'history-note'},'Há históricos com outras páginas. Um resultado atual pode ainda não estar visível; consulte Segurança.'):null,
+    s.records.some(r=>r.analysisHasMore)?el('p',{class:'history-note'},'Históricos podem ter outras páginas. A avaliação atual é consultada separadamente.'):null,
     el('div',{class:'overview-pager'},pager())];
 }
 function shortId(value) { return value?value.slice(0,8)+'…'+value.slice(-4):'não selecionado'; }
@@ -204,33 +212,53 @@ function pager() {
 }
 function devices() {
   const rows=filterRecords(s.records,s.query,s.filter).map(r=>el('tr',{},
-    el('td',{},button(r.name??r.endpoint_id,()=>selectDetail(r.endpoint_id)),el('small',{},r.endpoint_id)),
+    el('td',{},button(r.name??r.endpoint_id,()=>selectDetail(r.endpoint_id)),el('small',{class:'mono'},r.endpoint_id),el('small',{},r.enabled?'Registro ativo · disponibilidade não verificada':'Registro desativado')),
     el('td',{},r.client_id),el('td',{},badge(r.analysis?.effective_state??'unknown'),el('small',{},`Inventário: ${label(r.inventory?.metadata.collection_state)}`)),
     el('td',{},badge(r.inventory?.metadata.freshness??'unknown')),el('td',{},date(r.inventory?.metadata.completed_at)),el('td',{},date(r.inventory?.metadata.received_at)),el('td',{},date(r.inventory?.metadata.projected_at)),el('td',{},date(r.analysis?.analyzed_at))));
-  return [el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
+  return [el('section',{class:'scope-strip','aria-label':'Escopo de dispositivos'},
+    el('div',{},el('strong',{},s.page?.metadata.total??'—'),el('span',{},'Endpoints registrados · cliente')),
+    el('div',{},el('strong',{},s.records.length),el('span',{},'Consultados · página')),
+    el('div',{},el('strong',{},overviewMetrics(s.records).attention.length),el('span',{},'Exigem revisão · página'))),
+    el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
     el('label',{},'Estado na página',el('select',{id:'status',onchange:e=>{s.filter=e.target.value;render();}},...['','completed','partial','not_analyzable','failed','unknown'].map(value=>el('option',{value,selected:s.filter===value},value?label(value):'Todos'))))),
     card('Endpoints autorizados',rows.length?table(['Dispositivo','Cliente','Análise','Frescor','Coleta','Recebimento','Projeção','Análise realizada'],rows):el('p',{class:'muted'},'Nenhum endpoint disponível nesta página ou filtro.')),pager(),s.detail?inventoryDetail():null];
 }
 function inventoryDetail() {
   const meta=s.inventory?.metadata;
-  return card('Inventário do endpoint',el('div',{},el('p',{class:'mono'},s.detail),meta?el('div',{},badge(meta.collection_state),' ',badge(meta.freshness),timestamps(meta,currentAnalysis(s.analyses?.items??[])),
+  return card('Inventário do endpoint',el('div',{},el('p',{class:'mono'},s.detail),meta?el('div',{},badge(meta.collection_state),' ',badge(meta.freshness),timestamps(meta,s.currentDetail),
     el('p',{class:'muted'},`Snapshot ${meta.snapshot_id} · ${meta.is_latest_received_snapshot?'último snapshot recebido':'há um recebimento posterior'}`),
     table(['Observação','Valor','Coleta','Procedência','Observado em','Frescor'],s.inventory.items.map(o=>el('tr',{},el('td',{},o.field),el('td',{},JSON.stringify(o.value)),el('td',{},badge(o.status),o.collection_error?el('small',{},JSON.stringify(o.collection_error)):null),el('td',{},JSON.stringify(o.source)),el('td',{},date(o.observed_at)),el('td',{},badge(o.freshness)))))):el('p',{class:'notice'},'Inventário ausente ou não autorizado. Não representa configuração segura.'),
     button('Mais observações',()=>{s.inventoryCursor=s.inventory.page.next_cursor;restart();},!s.inventory?.page.next_cursor||s.busy),button('Início do inventário',()=>{s.inventoryCursor=null;restart();},s.busy),button('Ver segurança',()=>selectDetail(s.detail,'security'))));
 }
 function security(history=false) {
   const chooser=el('label',{},'Endpoint da página',el('select',{id:'endpoint',onchange:e=>selectDetail(e.target.value||null,s.view)},el('option',{value:''},'Selecione um endpoint'),s.records.map(r=>el('option',{value:r.endpoint_id,selected:s.detail===r.endpoint_id},r.name??r.endpoint_id))));
-  const analyses=s.analyses?.items??[];
-  return [chooser,el('p',{class:'muted'},history?'Histórico persistido por snapshot e versão. Ordenação por identificadores; não é uma série temporal nem uma tendência estimada.':'Achados e avaliações do Core. Resultados parciais, antigos ou não analisáveis não comprovam segurança.'),
-    !s.detail?card('Selecione um dispositivo',el('p',{class:'muted'},'Abra um endpoint para consultar análises autorizadas.')):!analyses.length?card('Sem análise disponível',el('p',{class:'notice'},'Não há resultado nesta página, ou a consulta não é autorizada. Ausência de evidência não é ausência de risco.')):analyses.map(a=>card(history?'Análise persistida':'Postura Windows',el('div',{},
+  const analyses=history?historyPage(s.analyses?.items??[],s.historyState,s.historyAfter):s.currentDetail?[s.currentDetail]:[];
+  const filters=history?el('div',{class:'toolbar'},el('label',{},'Estado persistido nesta página',el('select',{id:'history-state',onchange:e=>{s.historyState=e.target.value;render();}},['','completed','partial','failed','not_analyzable'].map(value=>el('option',{value,selected:s.historyState===value},value?label(value):'Todos')))),el('label',{},'Analisado desde · UTC',el('input',{id:'history-after',type:'date',value:s.historyAfter,onchange:e=>{s.historyAfter=e.target.value;render();}}))):null;
+  return [chooser,filters,el('p',{class:'muted'},history?'Linha do tempo desta página, por data registrada da análise. Paginação por identificadores; filtros locais não cobrem todo o histórico. Não é uma tendência estimada.':'Achados e avaliações do Core. Resultados parciais, antigos ou não analisáveis não comprovam segurança.'),
+    !s.detail?(history?card('Selecione um dispositivo',el('p',{class:'muted'},'Abra um endpoint para consultar análises autorizadas.')):securityPriorities()):!analyses.length?card('Sem análise disponível',el('p',{class:'notice'},'Não há resultado nesta página, ou a consulta não é autorizada. Ausência de evidência não é ausência de risco.')):analyses.map(a=>{const section=card(history?'Análise persistida':'Postura Windows',el('div',{},
       el('div',{class:'toolbar'},badge(a.effective_state),badge(a.freshness),badge(a.currentness)),el('p',{class:'mono'},`Análise ${a.analysis_id} · snapshot ${a.snapshot_id}`),
       el('p',{},`Estado persistido: ${label(a.state)} · regras: ${a.rules_version} · mecanismo: ${a.engine_version}`),timestamps(a,a),
       a.error_code?el('p',{class:'notice'},`Erro: ${a.error_code}`):null,
-      ...a.findings.map(f=>el('article',{class:'finding'},el('div',{class:'toolbar'},badge(f.severity),el('strong',{},f.title)),el('p',{},`${f.rule_id} · ${f.evaluation_state}`),el('p',{},f.justification),el('p',{},f.risk_justification),el('p',{},f.recommendation),el('pre',{},JSON.stringify(f.evidence,null,2)))),
+      ...a.findings.map(f=>el('article',{class:'finding '+(f.severity==='Crítica'?'severity-critical':f.severity==='Alta'?'severity-high':'')},el('div',{class:'toolbar'},badge(f.severity),el('strong',{},f.title)),el('p',{},`${f.rule_id} · ${f.evaluation_state}`),el('p',{},f.justification),el('p',{},f.risk_justification),el('p',{},f.recommendation),el('pre',{},JSON.stringify(f.evidence,null,2)))),
       !a.findings.length?el('p',{class:'notice'},a.effective_state==='completed'?'Nenhum achado nas regras avaliadas deste snapshot. A conclusão se limita aos controles suportados.':'Sem achados publicáveis; a análise não permite uma conclusão segura.'):null,
-      el('details',{},el('summary',{},'Avaliações, status de coleta e procedência'),el('pre',{},JSON.stringify(a.evaluations,null,2)))))),
-    s.detail?el('div',{class:'pager'},button('Início do histórico',()=>{s.analysisCursor=null;restart();},s.busy),button('Mais análises',()=>{s.analysisCursor=s.analyses.page.next_cursor;restart();},!s.analyses?.page.next_cursor||s.busy)):null];
+      el('details',{},el('summary',{},'Avaliações, status de coleta e procedência'),el('pre',{},JSON.stringify(a.evaluations,null,2)))));
+      if(history){section.classList.add('timeline-entry');section.querySelector('h2').append(el('time',{class:'timeline-date',datetime:a.analyzed_at},date(a.analyzed_at)));}return section;}),
+    s.detail&&history?el('div',{class:'pager'},button('Início do histórico',()=>{s.analysisCursor=null;restart();},s.busy),button('Mais análises',()=>{s.analysisCursor=s.analyses.page.next_cursor;restart();},!s.analyses?.page.next_cursor||s.busy)):null];
 }
+function securityPriorities() {
+  const items=s.records.flatMap(row=>row.analysis?.currentness==='current'&&row.analysis?.freshness==='fresh'?
+    row.analysis.findings.map(f=>({row,f})):[]);
+  items.sort((a,b)=>severityOrder.indexOf(a.f.severity)-severityOrder.indexOf(b.f.severity)||a.row.endpoint_id.localeCompare(b.row.endpoint_id));
+  return card('Priorização de segurança · página consultada',el('div',{},
+    el('p',{class:'muted'},'Somente achados atuais dos endpoints desta página. Lacunas continuam na Visão Geral; zero achados não comprova segurança.'),
+    items.length?items.map(({row,f})=>el('article',{class:'finding '+(f.severity==='Crítica'?'severity-critical':f.severity==='Alta'?'severity-high':'')},
+      el('div',{class:'toolbar'},badge(f.severity),el('strong',{},f.title)),
+      el('p',{},row.name??row.endpoint_id),el('p',{},f.justification),
+      button('Ver postura do endpoint',()=>selectDetail(row.endpoint_id,'security')),
+      button('Ver inventário',()=>selectDetail(row.endpoint_id,'devices')))):
+      el('p',{class:'notice'},'Nenhum achado atual disponível nesta página; verifique cobertura e lacunas.')));
+}
+
 function sessionView() {
   return [card('Sessão do operador',el('div',{},el('p',{class:'mono'},s.session?.operator_id),el('p',{},`Expira em ${date(s.session?new Date(s.session.expires_at*1000).toISOString():null)}`),el('p',{class:'muted'},'Autenticação OIDC no gateway. Credenciais e tokens não são enviados ao JavaScript.'),logout())),
     card('Clientes autorizados',table(['Cliente','Permissões de leitura'],s.clients.map(c=>el('tr',{},el('td',{},button(c.client_id,()=>selectClient(c.client_id))),el('td',{},c.permissions.join(', ')))))),
@@ -250,17 +278,14 @@ function logout() {
   }},el('input',{type:'hidden',name:'csrf',value:s.session?.csrf??''}),el('button',{type:'submit',class:'logout',disabled:s.busy},'Encerrar sessão'));
 }
 function render() {
-  const active=document.activeElement?.id;const position=document.activeElement?.selectionStart;
-  const disclosures=[...root.querySelectorAll('details[data-disclosure][open]')].map(node=>node.dataset.disclosure);
-  const main=el('main',{},...(s.view==='overview'?overviewHeader():[el('header',{},el('div',{},el('p',{class:'eyebrow'},'BERGA CYBERSEC / SENTINEL'),el('h1',{},views[s.view]),el('p',{class:'muted'},'Inventário e postura de segurança · evidências centralizadas')),
-    el('label',{},'Cliente autorizado',el('select',{id:'client',onchange:e=>selectClient(e.target.value),'aria-label':'Cliente autorizado'},s.clients.map(c=>el('option',{value:c.client_id,selected:c.client_id===s.client},c.client_id))))),
+  const interaction=captureInteraction(root);
+  const main=el('main',{},...(s.view==='overview'?overviewHeader():[el('header',{},el('div',{},el('p',{class:'eyebrow'},'BERGA CYBERSEC / SENTINEL'),el('h1',{},views[s.view]),el('p',{class:'muted'},'Inventário e postura de segurança · evidências centralizadas'),el('p',{class:'client-caption'},clientName()))),
     el('div',{class:'status-line'},el('span',{},s.busy?'Consultando…':`Última consulta bem-sucedida: ${s.last?date(s.last.toISOString()):'nenhuma'}`),el('span',{class:'muted'},'Consulta recente ≠ coleta recente'),button('Atualizar',()=>restart(),s.busy))]),
     s.error?el('div',{role:'alert',class:'notice'},s.error):null,
     !s.clients.length&&!s.busy?card('Sem clientes autorizados',el('p',{class:'muted'},'Solicite concessões ao administrador. Nenhum cliente é enumerado sem permissão.')):null,
     ...(s.view==='overview'?overview():s.view==='devices'?devices():s.view==='security'?security():s.view==='history'?security(true):sessionView()));
-  root.replaceChildren(s.view==='overview'?el('div',{class:'overview-shell'+(s.busy&&!s.last?' is-loading':''),'aria-busy':String(s.busy)},overviewTopbar(),main):el('div',{class:'shell'},el('aside',{},el('a',{class:'brand',href:'/'},el('span',{class:'mark'},'B'),el('span',{},'BERGA',el('small',{},'SENTINEL'))),el('p',{class:'eyebrow'},'OPERAÇÕES'),el('nav',{'aria-label':'Navegação principal'},Object.entries(views).map(([id,name],index)=>el('button',{id:`nav-${id}`,'aria-current':s.view===id?'page':null,onclick:()=>nav(id)},s.view==='overview'?icon(['coverage','devices','shield','history','scope'][index]):el('span',{class:'nav-number'},`0${index+1}`),name))),el('div',{class:'aside-footer'},el('p',{class:'muted'},'Acesso de operador'),el('small',{class:'mono'},s.session?.operator_id??'Verificando sessão'),logout())),main));
-  for(const node of root.querySelectorAll('details[data-disclosure]'))if(disclosures.includes(node.dataset.disclosure))node.open=true;
-  if(active) { const node=document.getElementById(active);node?.focus();if(position!=null&&node?.type==='search')node.setSelectionRange(position,position); }
+  root.replaceChildren(el('div',{class:'overview-shell'+(s.view==='overview'?'':' technical-shell')+(s.busy&&!s.last?' is-loading':''),'aria-busy':String(s.busy)},overviewTopbar(),main));
+  restoreInteraction(root,interaction);
 }
 window.addEventListener('pagehide',()=>poller.stop());
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&s.scopeOpen){s.scopeOpen=false;render();document.getElementById('scope-toggle')?.focus();}});

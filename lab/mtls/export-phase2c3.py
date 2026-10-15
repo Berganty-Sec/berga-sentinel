@@ -172,7 +172,7 @@ SPRINT6_INFO = {**SPRINT5_INFO, 'candidate_revision': 3,
     'operator_authentication': 'oidc_code_pkce_form_post_rs256_external_idp_not_homologated',
     'features': SPRINT5_INFO['features'] + ['oidc_operator_gateway', 'encrypted_server_sessions'],
     'gateway_contract': 'docs/OIDC_GATEWAY.md'}
-FILES = SPRINT6_FILES + (
+SPRINT7_FILES = SPRINT6_FILES + (
     'frontend/package.json', 'frontend/build.mjs', 'frontend/core.test.mjs',
     'frontend/index.html', 'frontend/app.js', 'frontend/core.js', 'frontend/style.css',
     'src/berga_sentinel/backend/web/index.html', 'src/berga_sentinel/backend/web/app.js',
@@ -180,9 +180,20 @@ FILES = SPRINT6_FILES + (
     'tests/test_backend_dashboard_web.py', 'tests/dashboard_browser_lab.mjs',
     'docs/DASHBOARD_WEB.md',
 )
-INFO = {**SPRINT6_INFO, 'candidate_revision': 4,
+SPRINT7_INFO = {**SPRINT6_INFO, 'candidate_revision': 4,
     'features': SPRINT6_INFO['features'] + ['authenticated_web_dashboard'],
     'dashboard_contract': 'docs/DASHBOARD_WEB.md'}
+FILES = SPRINT7_FILES + (
+    'src/berga_sentinel/agent/runner.py',
+    'src/berga_sentinel/backend/admin.py',
+    'src/berga_sentinel/backend/ingestion_runtime.py',
+    'tests/test_agent_runner.py', 'tests/test_gateway_recovery.py',
+    'tests/test_backend_ingestion_runtime.py',
+)
+INFO = {**SPRINT7_INFO, 'candidate_revision': 5,
+    'features': SPRINT7_INFO['features'] + ['foreground_agent_scheduler', 'explicit_uds_recovery'],
+    'operational_homologation': False}
+
 
 
 def sha256(path):
@@ -204,6 +215,8 @@ def verify(path, *, expected_sha256=None):
         actual_names = {m.filename for m in members}
         if actual_names == set(FILES) | {'RELEASE_INFO.json', 'SOURCE_MANIFEST.json'}:
             names, expected_info = actual_names, INFO
+        elif actual_names == set(SPRINT7_FILES) | {'RELEASE_INFO.json', 'SOURCE_MANIFEST.json'}:
+            names, expected_info = actual_names, SPRINT7_INFO
         elif actual_names == set(SPRINT6_FILES) | {'RELEASE_INFO.json', 'SOURCE_MANIFEST.json'}:
             names, expected_info = actual_names, SPRINT6_INFO
         elif actual_names == set(SPRINT5_FILES) | {'RELEASE_INFO.json', 'SOURCE_MANIFEST.json'}:
@@ -230,6 +243,8 @@ def verify(path, *, expected_sha256=None):
                 raise ValueError('Content SHA-256 mismatch')
             if name.endswith('.py'):
                 ast.parse(content.decode('utf-8-sig'), filename=name, feature_version=(3, 10))
+        if expected_info == INFO:
+            legacy.require_import_closure({name: archive.read(name) for name in manifest})
         info = json.loads(archive.read('RELEASE_INFO.json'), object_pairs_hook=legacy._strict_mapping)
         if info != expected_info:
             raise ValueError('Release metadata mismatch')

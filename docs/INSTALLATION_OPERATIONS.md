@@ -1,0 +1,121 @@
+# Instalação, atualização e operação — laboratório autorizado
+
+## Windows: sem instalação manual de Python
+Confira SHA256SUMS.txt antes de executar o EXE. O runtime está embutido.
+.NET Framework e Windows amd64 são pré-requisitos; instalador não assinado.
+
+    BergaSentinel-Agent-0.2.0rc1-x64.exe install --target DESTINO_EXCLUSIVO --config CONFIG_APROVADA.json
+    BergaSentinel-Agent-0.2.0rc1-x64.exe update --target MESMO_DESTINO
+    BergaSentinel-Agent-0.2.0rc1-x64.exe rollback --target MESMO_DESTINO
+    BergaSentinel-Agent-0.2.0rc1-x64.exe status --target MESMO_DESTINO
+    BergaSentinel-Agent-0.2.0rc1-x64.exe uninstall --target MESMO_DESTINO
+
+Sem argumentos abre seleção de destino/configuração. Não usar diretório com
+arquivos preexistentes não gerenciados. Instalação sem configuração permanece
+inativa. Configuração exige client_id, endpoint_id, URL HTTPS:443 /v1/snapshots,
+thumbprint de certificado existente, grupos explícitos, referência/responsável/
+propósito/expiração e três declarações separadas authorized_collection,
+authorized_storage e authorized_transmission. Não colocar chaves ou senhas nela.
+
+Na primeira instalação é gerado UUID aleatório persistente em state/agent-id.txt.
+O administrador deve registrar esse UUID com cliente/endpoint/certificado no
+backend; não ocorre cadastro silencioso. Atualização preserva config/UUID/fila;
+identidade ausente em instalação existente exige recuperação administrativa.
+Não substituir configuração por uma nova durante upgrade: renovação de autorização
+é operação local explícita, com vínculo mantido e processo parado.
+
+O service host da release aceita --root DESTINO --check sem coletar/transmitir.
+Registro H1-B.0: usar Windows PowerShell 5.1 x64 Desktop, .NET Framework4.6+
+e conta dedicada local não administradora. O registrador novo exige -Root,
+-Journal fora do root, -Account, -Thumbprint, -ApprovedServiceHostSha256,
+-Apply e -ApprovedH1Environment. Sem -Apply apenas preview, sem acessar SCM,
+credenciais ou certificados. Get-Credential solicita segredo em memória apenas
+na aplicação explicitamente autorizada. Nunca usar senha em argv/arquivo.
+Não usar o procedimento antigo LocalSystem/CertificateContextConfirmed.
+Pré-criar perfil, direito SERVICE, contexto CNG não exportável, diretório privado
+ROOT.registration-admin e validar ACLs sob autorização operacional. O pacote
+precria spool/control/control.runtime e locks, sem registrar/iniciar serviços.
+Recuperação transacional: -Operation Recover com o mesmo root/journal e os
+parâmetros públicos do contexto. SCM/CNG reais ainda NÃO HOMOLOGADOS.
+Host usa state/control/service.stop; runner também respeita marcador legado.
+Journals nativos existentes bloqueiam update/rollback/uninstall até revisão
+administrativa do serviço. Não apagar journals para contornar essa proteção.
+Remoção nativa automatizada não está implementada nesta candidata: planejar
+remoção explicitamente autorizada antes de desativação/upgrade registrado.
+Depois de validar conta, certificado e consentimento, Start-Service inicia o
+runner; Stop-Service pede parada e aguarda operação limitada. Esse passo requer
+autorização operacional específica.
+
+Desinstalação padrão desativa pointer/launcher e pede parada; preserva estado,
+configuração, identidade e archives de releases. É deliberadamente conservadora:
+não remove dados nem um serviço permanente. Remoção de serviço exige procedimento administrativo separado e autorizado. Não apagar state para “resolver” falhas.
+
+## Ubuntu: pacote offline
+
+    sha256sum -c SHA256SUMS.txt
+    tar -xzf BergaSentinel-Ubuntu-0.2.0rc1-amd64.tar.gz
+    ./berga-sentinel/install.sh install --target DESTINO_EXCLUSIVO
+    ./berga-sentinel/install.sh update --target MESMO_DESTINO
+    ./berga-sentinel/install.sh rollback --target MESMO_DESTINO
+
+Requer Ubuntu amd64, /usr/bin/python3 3.12 e venv disponíveis. Sem apt, downloads
+ou instalação global. Instala 25 dependências aprovadas por hashes e wheel em
+venv privado. Cria apenas banco NOVO com schemas aditivos; banco existente é
+validado, não reconstruído. Estado/backend.sqlite3 fica fora das releases.
+
+As quatro unidades de ingestão, worker, API interna e gateway são escritas em
+DESTINO/units; não são aplicadas ao sistema. O launcher escolhe release corrente,
+assim rollback não depende de reescrever a base. Operação local:
+
+    /usr/bin/python3 DESTINO/launch.py status
+    /usr/bin/python3 DESTINO/launch.py worker
+
+Worker é foreground e não expõe porta pública. Parar com SIGTERM/Ctrl-C.
+Gateway/ingestão exigem configurações revisadas e arquivos privados, não inclusos
+no pacote. Ver deploy/gateway.json.example e deploy/ingestion.json.example.
+Secrets devem ser distintos, arquivos privados do executor, diretório 0700.
+Nunca colocar segredos, certificados privados ou bancos na distribuição.
+
+configure-server-services.py --root DESTINO é preview. --apply exige root e
+configurações existentes; instala somente unidades ausentes/iguais e faz
+daemon-reload, sem iniciar. --enable é opção explícita adicional. Arquivos
+diferentes são preservados para revisão. Não foi aplicado à VM nesta rodada.
+
+Gateway HTTPS liga em loopback; proxy/TLS externo e IdP devem ser homologados.
+Ingestão só aceita UDS, segredo dedicado e asserção mTLS verificada pelo proxy.
+Não servir create_app(local_test_only=True) nem aceitar headers do navegador.
+NGINX e conta de execução precisam de plano de permissões consistente com UDS
+privado; não mudar usuário/ACL/certificado automaticamente no servidor existente.
+
+## Onboarding
+1. Aprovar cliente, endpoint, finalidade, grupos, retenção e prazo.
+2. Instalar agente inativo e obter seu UUID local; preservar esse arquivo.
+3. Provisionar certificado CNG não exportável no contexto aprovado.
+4. Registrar public certificate/UUID/cliente/endpoint pela CLI backend.registry
+   com --apply e confirmação APPLY REGISTRY; nunca transmitir chave privada.
+5. Registrar operador OIDC pelo backend.admin register-operator; grant-read
+   concede explicitamente apenas permissões necessárias ao cliente.
+6. Confirmar gates HTTPS/mTLS/OIDC/UDS e então autorizar execução periódica.
+
+## Falhas e recuperação
+- Fila cheia: não aumentar limites sem avaliar retenção; coletor não deve burlar reserva.
+- ACK ausente: payload fica pendente; retry consome tentativa durável/backoff.
+- Identidade divergente: parar e recuperar arquivo/vínculo; nunca gerar novo UUID.
+- UDS residual: opção --recover-stale-socket requer lock, owner, mesmo inode e
+  ECONNREFUSED. Socket ativo/ambíguo não é removido.
+- Atualização: parar processos, preservar state e instalar release nova por hashes.
+- Rollback: release anterior intacta, mesmo estado. Antes de rollback com mudança
+  de schema futura, rever compatibilidade; não há downgrade destrutivo automático.
+- Uninstall Ubuntu com services-applied.json exige remoção administrativa prévia;
+  nenhum registro global ou base operacional é removido pelo comando padrão.
+
+
+## Limites do instalador
+O EXE é x64, não assinado, requer .NET Framework 4.6+ e inclui CPython.
+Não usa Python global nem provisiona certificados. O tar exige Python 3.12/venv
+existentes. Builds têm manifestos verificáveis; igualdade bit a bit de builds
+repetidos não é garantida. Direitos de redistribuição ainda exigem revisão.
+Pare os processos antes de atualização/desativação. Reaplique o registro do
+serviço Windows após atualização, para selecionar o host da release corrente.
+Desativação Ubuntu não encerra processos já iniciados; encerre-os explicitamente
+antes. Não há remoção automática de dados ou serviços permanentes.

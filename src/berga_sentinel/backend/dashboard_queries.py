@@ -25,6 +25,10 @@ class InvalidDashboardRequest(Exception):
     pass
 
 
+class ExpiredDashboardCursor(InvalidDashboardRequest):
+    pass
+
+
 class DashboardResponseLimit(Exception):
     pass
 
@@ -66,8 +70,10 @@ class CursorCodec:
             if (set(raw) != {'v', 'scope', 'last', 'snapshot', 'expires'} or type(raw['v']) is not int
                     or raw['v'] != 1 or raw['scope'] != scope
                     or type(raw['expires']) not in (int, float) or not math.isfinite(raw['expires'])
-                    or raw['expires'] <= reference.timestamp() or not isinstance(raw['last'], list)):
+                    or not isinstance(raw['last'], list)):
                 raise ValueError('Invalid cursor contract')
+            if raw['expires'] <= reference.timestamp():
+                raise ExpiredDashboardCursor('Pagination expired')
             return raw
         except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
             raise InvalidDashboardRequest('Invalid pagination cursor') from None
@@ -240,7 +246,16 @@ class DashboardReader:
                 metadata['freshness'] = 'future'
             return self._page(entries, scope, projection.snapshot_id, limit, reference, metadata=metadata)
 
-    def analyses(self, context, client_id, endpoint_id, *, limit=20, cursor=None, reference_time=None):
+    def current_analysis(self, context, client_id, endpoint_id, *, reference_time=None):
+        """One active-contract result for the latest processed AND received source.
+
+        Empty items means unavailable, never a safe conclusion. Reuse the same
+        authorization, integrity, freshness, sanitization and response budget.
+        """
+        return self.analyses(context, client_id, endpoint_id, limit=1,
+                             reference_time=reference_time, _current=True)
+
+    def analyses(self, context, client_id, endpoint_id, *, limit=20, cursor=None, reference_time=None, _current=False):
         self._limit(limit)
         reference = _reference(reference_time)
         with self.repository._connection() as db:
@@ -258,6 +273,12 @@ class DashboardReader:
             # Fetch bounded keys first; never load a page of raw analysis BLOBs at once.
             query = 'SELECT client_id,agent_id,snapshot_id,analysis_id FROM risk_analyses WHERE client_id=? AND agent_id=? AND endpoint_id=?'
             args = [client_id, endpoint.agent_id, endpoint_id]
+            if _current:
+                # Bind exactly; no history scan or fallback to an older success.
+                query += ' AND snapshot_id=? AND analysis_id=?'
+                snapshot = (latest_projection.snapshot_id if latest_projection and latest_source
+                            and latest_projection.snapshot_id == latest_source[0] else '')
+                args.extend((snapshot, self.analyzer.analysis_id))
             if decoded:
                 try:
                     if len(decoded['last']) != 2 or decoded['snapshot'] is not None:
@@ -320,7 +341,7 @@ class DashboardReader:
                     'scope': 'supported_windows_posture_controls'}
                 entries.append(([result.snapshot_id, result.analysis_id], value))
             return self._page(entries, scope, None, limit, reference,
-                              metadata={'order': 'snapshot_id:asc,analysis_id:asc', 'history': True})
+                              metadata={'order': 'snapshot_id:asc,analysis_id:asc', 'history': not _current, 'selection': 'current' if _current else 'history'})
 
     def worker(self, context, client_id, *, reference_time=None):
         reference = _reference(reference_time)

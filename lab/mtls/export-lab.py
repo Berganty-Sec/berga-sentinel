@@ -155,27 +155,72 @@ def _export_phase2c2(root: Path, output: Path):
 
 
 def require_import_closure(entries):
-    files = {name: content for name, content in entries.items()
+    """Fail closed for static internal imports, including from-package aliases.
+
+    Requires regular packages; implicit namespaces and unresolved wildcard exports
+    are outside this archive contract. Dynamic imports require separate review.
+    """
+    files = {name[4:-3].replace('/', '.'): content for name, content in entries.items()
              if name.startswith('src/') and name.endswith('.py')}
-    modules = {name[4:-3].replace('/', '.') for name in files}
-    modules |= {name[:-9] for name in tuple(modules) if name.endswith('.__init__')}
+    modules = {}; symbols = {}
     for name, content in files.items():
-        module = name[4:-3].replace('/', '.')
-        package = module[:-9] if module.endswith('.__init__') else module.rsplit('.', 1)[0]
+        module = name[:-9] if name.endswith('.__init__') else name
         try:
             tree = ast.parse(content.decode('utf-8-sig'), feature_version=(3, 10))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    targets = [importlib.util.resolve_name('.' * node.level + (node.module or ''), package)
-                               if node.level else node.module]
-                elif isinstance(node, ast.Import):
-                    targets = [alias.name for alias in node.names]
-                else:
-                    continue
-                if any(target and target.startswith('berga_sentinel') and target not in modules for target in targets):
-                    raise ValueError('Source imports exceed the versioned allowlist')
-        except (SyntaxError, UnicodeError, ImportError):
+        except (SyntaxError, UnicodeError):
             raise ValueError('Source is incompatible with the versioned contract') from None
+        modules[module] = (tree, name.endswith('.__init__'))
+        declared = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                declared.add(node.name)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    declared.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+            elif isinstance(node, ast.Import):
+                declared.update(a.asname or a.name.split('.')[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                package = module if name.endswith('.__init__') else module.rsplit('.', 1)[0]
+                try:
+                    target = importlib.util.resolve_name('.' * node.level + (node.module or ''), package) if node.level else node.module
+                except (ImportError, ValueError):
+                    raise ValueError('Invalid relative import in versioned source') from None
+                # An import from this same package does not prove the alias exists.
+                if target != module:
+                    declared.update(a.asname or a.name for a in node.names if a.name != '*')
+        symbols[module] = declared
+    def require(target):
+        if target not in modules:
+            raise ValueError('Source imports exceed the versioned allowlist; Internal module absent from versioned allowlist: ' + target)
+        parts = target.split('.')
+        for i in range(1, len(parts)):
+            parent = '.'.join(parts[:i])
+            if parent not in modules or not modules[parent][1]:
+                raise ValueError('Source imports exceed the versioned allowlist; Internal package absent from versioned allowlist: ' + parent)
+    for module, (tree, is_package) in modules.items():
+        require(module)
+        package = module if is_package else module.rsplit('.', 1)[0]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == 'berga_sentinel' or alias.name.startswith('berga_sentinel.'):
+                        require(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                try:
+                    target = importlib.util.resolve_name('.' * node.level + (node.module or ''), package) if node.level else node.module
+                except (ImportError, ValueError):
+                    raise ValueError('Invalid relative import in versioned source') from None
+                if target and (target == 'berga_sentinel' or target.startswith('berga_sentinel.')):
+                    require(target)
+                    for alias in node.names:
+                        if alias.name == '*':
+                            raise ValueError('Wildcard internal imports require explicit reviewed exports')
+                        child = target + '.' + alias.name
+                        if child in modules:
+                            require(child)
+                        elif alias.name not in symbols[target]:
+                            raise ValueError('Source imports exceed the versioned allowlist; Internal submodule or symbol absent from versioned allowlist: ' + child)
 
 
 def _strict_mapping(pairs):

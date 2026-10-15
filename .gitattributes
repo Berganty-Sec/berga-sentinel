@@ -1,4 +1,31 @@
+# C0 byte-preserving policy. Existing historical shell rules retained.
 lab/mtls/*.sh text eol=lf
 lab/mtls/*.template text eol=lf
 lab/mtls/*.service text eol=lf
 lab/mtls/*.conf text eol=lf
+# No implicit normalization; rule/engine bytes are part of persisted versions.
+src/berga_sentinel/** -text
+# Exact exceptions document the four rule version inputs.
+src/berga_sentinel/rules.py -text
+src/berga_sentinel/risk.py -text
+src/berga_sentinel/rule_engine.py -text
+src/berga_sentinel/agent_evidence.py -text
+*.png -text
+*.jpg -text
+*.pdf -text
+*.zip -text
+*.whl -text
+
+# Frozen historical queue fixture is validated by exact bytes.
+tests/fixtures/legacy_queue_v1.py -text
+# Build input/output hashes must survive Windows autocrlf checkouts.
+frontend/** -text
+
+# Locks/attestations are checked by their raw byte hashes.
+requirements/*.lock.txt -text
+requirements/*.hashed.txt -text
+requirements/*.attestation.json -text
+requirements/*.artifacts.json -text
+
+# Frozen analysis compatibility manifest.
+tests/fixtures/historical_analysis_versions.json -text

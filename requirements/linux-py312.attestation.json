@@ -1,0 +1,13 @@
+{
+  "profile": "linux-py312",
+  "approved": true,
+  "validated_clean_checkout": true,
+  "lock_sha256": "026254d41d3d5489346820c7c02d10a68afc6024a05dda7872f541967ac09bad",
+  "approval_basis": "Autonomous technical validation authorized by project owner; NOT human final review",
+  "human_review": "pending",
+  "python_tested": "3.12.3",
+  "packages": 25,
+  "scope": "runtime + build; dev/audit outside this Linux profile",
+  "provenance": "Each selected artifact matched PyPI HTTPS SHA-256; private wheel verified separately",
+  "evidence": "C0.6 isolated run 2026-10-13: source/wheel regressions, pip check, Windows package audit and Linux real UDS"
+}

@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
+from identity_file_io_guard import identity_dll_gate
 from test_agent import FIXTURES
 from test_phase2c_contract import AGENT, ENDPOINT, OTHER, URL
 from berga_sentinel.agent.collectors.windows import WindowsCollector
@@ -55,8 +56,9 @@ class WindowsBackendFlowTests(unittest.TestCase):
         self.addCleanup(self.loop.close)
         for target in ('socket.create_connection', 'socket.socket.connect',
                        'socket.socket.connect_ex', 'socket.socket.sendto', 'socket.getaddrinfo',
-                       'subprocess.Popen', 'ctypes.WinDLL'):
+                       'subprocess.Popen'):
             self.stack.enter_context(patch(target, side_effect=AssertionError('Real I/O forbidden')))
+        self.stack.enter_context(patch('ctypes.WinDLL', side_effect=identity_dll_gate(self.root / 'identity.txt'), create=True))
         self.stack.enter_context(patch('berga_sentinel.agent.delivery.platform.system', return_value='Windows'))
         identity = self.root / 'identity.txt'
         identity.write_text(AGENT, encoding='ascii')

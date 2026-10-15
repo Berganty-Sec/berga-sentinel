@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Poller,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries} from './core.js';
+import {Poller,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -72,4 +72,35 @@ test('priority filters separate findings from gaps, preserving their overlap',()
  assert.equal(priorityEntries(rows,m).length,4);
  assert.equal(priorityEntries(rows,m).find(e=>e.record.endpoint_id==='d').hasGaps,false);
  assert.equal(priorityEntries(rows,m).find(e=>e.record.endpoint_id==='c').highest,null);
+});
+
+test('expired cursor recovers exactly once and keeps invalid cursors visible',async()=>{
+ const signal=new AbortController().signal;let calls=0,resets=0;
+ await recoverPagination(async()=>{calls++;if(calls===1)throw new APIError(400,'pagination_expired');return 'ok';},()=>{resets++;return true;},signal);
+ assert.equal(calls,2);assert.equal(resets,1);
+ calls=0;resets=0;
+ await assert.rejects(recoverPagination(async()=>{calls++;throw new APIError(400,'pagination_expired');},()=>{resets++;return true;},signal),APIError);
+ assert.equal(calls,2);assert.equal(resets,1);
+ calls=0;resets=0;
+ await assert.rejects(recoverPagination(async()=>{calls++;throw new APIError(400);},()=>{resets++;return true;},signal),APIError);
+ assert.equal(calls,1);assert.equal(resets,0);
+});
+test('aborted tenant and missing cursor do not recover',async()=>{
+ const c=new AbortController();c.abort();let resets=0;
+ await assert.rejects(recoverPagination(async()=>{throw new APIError(400,'pagination_expired');},()=>{resets++;return true;},c.signal),APIError);
+ assert.equal(resets,0);
+ await assert.rejects(recoverPagination(async()=>{throw new APIError(400,'pagination_expired');},()=>false,new AbortController().signal),APIError);
+});
+test('only the authenticated pagination-expired error enables recovery',async()=>{
+ const signal=new AbortController().signal;
+ await assert.rejects(readJSON('/test',signal,async()=>new Response(JSON.stringify({schema_version:'dashboard.v1',error:{code:'pagination_expired'}}),{status:400,headers:{'content-type':'application/json'}})),e=>e.code==='pagination_expired');
+ await assert.rejects(readJSON('/test',signal,async()=>new Response(JSON.stringify({schema_version:'other',error:{code:'pagination_expired'}}),{status:400,headers:{'content-type':'application/json'}})),e=>e.code===null);
+});
+
+test('history uses recorded times within the loaded page and preserves API input',()=>{
+ const a={state:'completed',analyzed_at:'2026-10-10T12:00:00Z',snapshot_id:'b',analysis_id:'x'};
+ const b={state:'failed',analyzed_at:'2026-10-12T12:00:00Z',snapshot_id:'a',analysis_id:'y'};
+ const input=[a,b];assert.deepEqual(historyPage(input),[b,a]);assert.deepEqual(input,[a,b]);
+ assert.deepEqual(historyPage(input,'failed'),[b]);assert.deepEqual(historyPage(input,'','2026-10-11'),[b]);
+ assert.deepEqual(historyPage(input,'','invalid'),[]);
 });

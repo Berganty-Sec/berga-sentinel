@@ -1,0 +1,85 @@
+# PROPOSAL ONLY. Not active; intended for the completed baseline C0-C9.
+# Requires approved, hash-locked platform profiles and an authorized CI wheelhouse.
+# Existing Windows versions/tests and pip-audit are retained; no continue-on-error.
+name: Python quality
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python-version: "3.10", profile: windows-py310}
+          - {python-version: "3.11", profile: windows-py311}
+          - {python-version: "3.12", profile: windows-py312}
+          - {python-version: "3.13", profile: windows-py313}
+          - {python-version: "3.14", profile: windows-py314}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Admit only an approved lock
+        run: python ci/require-approved-lock.py ${{ matrix.profile }}
+      - name: Install only approved cached artifacts
+        run: python -m pip install --no-index --find-links .ci-wheelhouse --require-hashes -r requirements/${{ matrix.profile }}.lock.txt
+      - name: Install reviewed project without dependency resolution
+        run: python -m pip install --no-index --no-deps --no-build-isolation -e ".[dev,dashboard-gateway]"
+      - name: Build local wheel without downloads or dependency installation
+        run: python -m pip wheel --no-index --no-deps --no-build-isolation . --wheel-dir .test-tmp/c0-wheels
+      - name: Verify packaged resources
+        run: python -B ci/verify-wheel.py .test-tmp/c0-wheels
+      - name: Validate installed dependency consistency
+        run: python -m pip check
+      - name: Preserve full unittest discovery with offline I/O guards
+        run: python -B tests/run_offline.py
+      - name: Audit dependencies (external advisory access requires approval)
+        env:
+          BERGA_AUTHORIZED_ADVISORY_ACCESS: ${{ vars.BERGA_AUTHORIZED_ADVISORY_ACCESS }}
+        run: |
+          python -c "import os; assert os.environ.get('BERGA_AUTHORIZED_ADVISORY_ACCESS') == 'true', 'Advisory access must be authorized'"
+          pip-audit
+
+  frontend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.19.0"
+      - name: Production asset build (no npm install)
+        run: node frontend/build.mjs
+      - name: Frontend contracts and lifecycle
+        run: node --test frontend/core.test.mjs
+      - name: Generated assets must match committed assets
+        run: git --no-optional-locks diff --exit-code -- src/berga_sentinel/backend/web
+
+  linux-uds:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python ci/require-approved-lock.py linux-py312
+      - run: python -m pip install --no-index --find-links .ci-wheelhouse --require-hashes -r requirements/linux-py312.lock.txt
+      - run: python -m pip install --no-index --no-deps --no-build-isolation -e ".[dev,dashboard-gateway]"
+      - name: Build local wheel without downloads or dependency installation
+        run: python -m pip wheel --no-index --no-deps --no-build-isolation . --wheel-dir .test-tmp/c0-wheels
+      - name: Verify packaged resources
+        run: python -B ci/verify-wheel.py .test-tmp/c0-wheels
+      - name: Validate installed dependency consistency
+        run: python -m pip check
+      - name: Linux backend regressions with offline guards
+        run: python -B tests/run_offline.py --pattern "test_backend*.py"
+      - name: Real temporary HTTPS and private UDS, synthetic OIDC only
+        run: python -B tests/gateway_uds_lab.py
+

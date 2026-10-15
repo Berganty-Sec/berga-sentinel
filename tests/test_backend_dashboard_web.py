@@ -102,10 +102,22 @@ class DashboardWebTests(unittest.IsolatedAsyncioTestCase):
     def test_production_assets_match_reviewed_source_and_avoid_html_injection(self):
         root=Path(__file__).resolve().parents[1]
         for name in ('index.html','app.js','core.js','style.css'):
-            self.assertEqual((root/'frontend'/name).read_bytes(),(root/'src/berga_sentinel/backend/web'/name).read_bytes())
+            self.assertEqual((root/'frontend'/name).read_bytes(),__import__('importlib.resources',fromlist=['files']).files('berga_sentinel.backend').joinpath('web',name).read_bytes())
         source=(root/'frontend/app.js').read_text(encoding='utf-8')
         for forbidden in ('innerHTML','localStorage','sessionStorage','eval('):
             self.assertNotIn(forbidden,source)
+
+    async def test_current_analysis_uses_real_gateway_identity_and_live_permissions(self):
+        path = self.path() + '/current'
+        self.assertEqual((await self.browser.get(path)).status_code, 401)
+        await self.login()
+        response = await self.browser.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()['items']), 1)
+        self.assertEqual(response.json()['items'][0]['analysis_id'], self.analyzer.analysis_id)
+        self.assertEqual((await self.browser.get(path+'?limit=1')).status_code, 400)
+        self.registry.revoke(self.opid, self.principal.client_id, 'analyses:read')
+        self.assertEqual((await self.browser.get(path)).status_code, 404)
 
 
 if __name__ == '__main__':
