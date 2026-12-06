@@ -11,11 +11,7 @@ from local inventory and endpoint security diagnostics to authenticated communic
 between Windows and Ubuntu. The current state is a **laboratory prototype**, not
 ready for client deployment or continuous security monitoring in production.
 
-The operator-provided portfolio material records manual validation of HTTPS with
-mutual TLS (mTLS) and delivery of a **synthetic snapshot**, with an acknowledgment
-(ACK) and SQLite persistence. These are reported laboratory results; they were not
-reproduced during this documentation review and do not demonstrate automated
-collection of real endpoint data integrated with the server.
+**Phase 2C.3 technical homologation was accepted on October 12, 2026** for the sealed laboratory candidate and tested Windows 11 / Ubuntu 24.04.5 matrix. The evidence covers authenticated HTTPS/mTLS delivery, persistent local queuing, bounded retries, reconnect, worker restart, cooldown, exhausted-attempt behavior, ACK handling, and backend idempotency. These were controlled tests using synthetic fixtures, **not a production deployment or proof of continuous monitoring of customer endpoints**.
 
 ```mermaid
 flowchart LR
@@ -34,13 +30,9 @@ flowchart LR
 | Phase 2B | Authenticated fixture delivery, ACK, and persistence reported by the operator; recorded result of 212 offline tests passed and 1 skipped |
 | Phase 2C.1 | Baseline reconciliation and integration contract; separate offline contract tests, with no operational collection/send integration |
 | Phase 2C.2 | Local explicit minimized collection/send implementation; offline fixtures/mocks, with server integration and real deployment validation still pending |
-| Subsequent Phase 2C | Proposed bounded queuing, retries, per-client capacity controls, and operational recovery |
+| Phase 2C.3 | Explicit persistent Windows queue, bounded retry/backoff and recovery; 51/51 sealed gates passed on Ubuntu and Windows in the tested matrix; technical homologation accepted October 12, 2026 |
 
-ACK validation is already implemented; an offline queue and automatic retries are
-still planned. Certificates are disposable laboratory credentials and must not be
-used in production. The local code for these phases remains subject to separate
-review and version control. Phase 2C.1 adds documentation and separate offline
-contract tests; it does not activate collection, delivery, queuing, or retries.
+ACK validation, an opt-in persistent local queue, and a separately authorized foreground retry worker are implemented. **There is no installed background scheduler or continuous monitoring service.** Laboratory certificates must not be reused in production. The historical Phase 2C.1 and 2C.2 documents describe their respective earlier milestones, not the complete current implementation.
 
 See the [Phase 2C.1 baseline, contract, proposed limits, and acceptance criteria](docs/PHASE_2C_1.md).
 
@@ -48,12 +40,26 @@ The [Phase 2C.2 explicit collection and delivery](docs/PHASE_2C_2.md) adds
 `python -m berga_sentinel.agent collect-send` with separate operator declarations
 for collection and transmission, existing identity, explicitly selected basic
 groups, one POST, and the existing authenticated ACK validation. Local declarations
-are not proof of customer consent. The server/gateway must be updated and verified
-for expected client/endpoint checks; no queue, retry or operational certification
-is introduced. Existing local export and the Phase 2A probe remain available.
+are not proof of customer consent. The 2C.2 command itself does not introduce queuing or retry; those capabilities are
+provided separately by Phase 2C.3. Production operational certification is not claimed. Existing local export and the Phase 2A probe remain available.
 
 See the [development journey, design decisions, and evidence limitations](docs/DEVELOPMENT_JOURNEY.md).
 The existing operational instructions remain in the sections below.
+
+## Current status at a glance
+
+| Area | Status |
+| --- | --- |
+| Authorized network discovery, inventory, risk heuristics, and reports | Implemented locally |
+| Read-only Windows endpoint collector and versioned snapshots | Implemented; explicit execution |
+| Authenticated Windows → Ubuntu laboratory delivery | Validated for the sealed 2C.3 candidate |
+| Persistent SQLite queue and bounded retry/backoff | Implemented; opt-in foreground execution |
+| Backend ACK, persistence, duplicate detection, and identity checks | Validated in the tested lab matrix |
+| Automatic fleet enrollment, centralized scheduling, continuous monitoring, and commercial deployment | **Not yet delivered or approved** |
+
+**Validation boundary:** 51/51 sealed gates passed on Ubuntu, with real lab integration scenarios including reconnect, cooldown, worker restart and idempotency. The ACK-loss scenario was simulated by discarding the client-side ACK after validation; physical power-loss/reboot and post-commit TCP-loss injection were not tested. The declared package version remains `0.1.0`; **Phase 2C.3 is a milestone, not a SemVer release number**.
+
+For the exact candidate identity, evidence scope and limitations, read [Phase 2C.3 closeout](docs/PHASE_2C_3_CLOSEOUT.md).
 
 ## Features
 
@@ -166,8 +172,7 @@ and detects duplicates and conflicting content. Tests use fictitious snapshots
 and in-process ASGI requests; no server starts and no scan is triggered.
 
 Install `.[backend-test]` to run `python -m unittest discover -s tests -p "test_backend*.py" -v`.
-Authentication and TLS are absent: do not expose or deploy this API. Declared
-Agent UUIDs are not trusted identities. See [backend architecture and limitations](docs/BACKEND_INGESTION.md).
+The **standalone offline ingestion foundation** described here has no TLS boundary by itself and must not be exposed directly. The separate laboratory deployment uses NGINX with mTLS, a protected Unix-domain socket, authenticated identity binding and an ACK contract. These boundaries must not be conflated. See [backend architecture and limitations](docs/BACKEND_INGESTION.md) and [Phase 2C.3 closeout](docs/PHASE_2C_3_CLOSEOUT.md).
 
 ## Windows checks
 
@@ -233,7 +238,8 @@ The queue verifies Windows ACLs and serializes processes with a bounded lock
 timeout; it does not encrypt data at rest or automatically discard pending items.
 See [the queue contract, authorization and limitations](docs/PHASE_2C_3.md).
 Technical Windows–Ubuntu homologation was accepted on 2026-10-12 for the sealed
-2C.3 candidate and tested matrix. Commercial deployment remains outside that
-approval. See [the acceptance and formal closure record](docs/PHASE_2C_3_CLOSEOUT.md).
+2C.3 candidate and tested matrix. The implementation was consolidated and published
+in commit [`a2e545f`](https://github.com/Berganty-Sec/berga-sentinel/commit/a2e545f3d9f0175d72dda668beddaf100ca43297).
+Commercial deployment remains outside that approval. See [the acceptance and closure record](docs/PHASE_2C_3_CLOSEOUT.md).
 Future source exports may include this extension; the historical Phase 2C.2
 review release remains unchanged.
