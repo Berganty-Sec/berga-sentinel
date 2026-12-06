@@ -80,6 +80,56 @@ class PackageTests(unittest.TestCase):
                         self.assertIn(target, modules, (name, target))
         self.assertNotIn('lab/mtls/ack-loss-lab.py', names)
 
+    def test_prior_candidate_contract_remains_readable_without_rewriting(self):
+        entries = {name: (ROOT / name).read_bytes() for name in exporter.HISTORICAL_FILES}
+        entries['RELEASE_INFO.json'] = json.dumps(exporter.HISTORICAL_INFO, sort_keys=True).encode()
+        entries['SOURCE_MANIFEST.json'] = json.dumps({n: hashlib.sha256(v).hexdigest()
+            for n, v in entries.items()}, sort_keys=True).encode()
+        path = self.root / 'FICTITIOUS-revision-1.zip'
+        with zipfile.ZipFile(path, 'x') as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+        before = path.read_bytes()
+        result = exporter.verify(path, expected_sha256=hashlib.sha256(before).hexdigest())
+        self.assertEqual(result['candidate_revision'], 1)
+        self.assertEqual(path.read_bytes(), before)
+        entries = {name: (ROOT / name).read_bytes() for name in exporter.SPRINT5_FILES}
+        entries['RELEASE_INFO.json'] = json.dumps(exporter.SPRINT5_INFO, sort_keys=True).encode()
+        entries['SOURCE_MANIFEST.json'] = json.dumps({n: hashlib.sha256(v).hexdigest()
+            for n, v in entries.items()}, sort_keys=True).encode()
+        prior = self.root / 'FICTITIOUS-revision-2.zip'
+        with zipfile.ZipFile(prior, 'x') as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+        before = prior.read_bytes()
+        self.assertEqual(exporter.verify(prior, expected_sha256=hashlib.sha256(before).hexdigest())['candidate_revision'], 2)
+        self.assertEqual(prior.read_bytes(), before)
+        entries = {name: (ROOT / name).read_bytes() for name in exporter.SPRINT6_FILES}
+        entries['RELEASE_INFO.json'] = json.dumps(exporter.SPRINT6_INFO, sort_keys=True).encode()
+        entries['SOURCE_MANIFEST.json'] = json.dumps({n: hashlib.sha256(v).hexdigest()
+            for n, v in entries.items()}, sort_keys=True).encode()
+        prior = self.root / 'FICTITIOUS-revision-3.zip'
+        with zipfile.ZipFile(prior, 'x') as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+        before = prior.read_bytes()
+        self.assertEqual(exporter.verify(prior, expected_sha256=hashlib.sha256(before).hexdigest())['candidate_revision'], 3)
+        self.assertEqual(prior.read_bytes(), before)
+        new = self.package('revision-4.zip')
+        self.assertEqual(exporter.verify(new)['candidate_revision'], 4)
+        self.assertTrue(exporter.INFO['backend_schema_change'])
+
+    def test_operational_candidate_contains_runtime_and_reproduction_fixtures(self):
+        path = self.package()
+        with zipfile.ZipFile(path) as archive:
+            for name in ('src/berga_sentinel/backend/runner.py', 'src/berga_sentinel/backend/runner_storage.py',
+                         'tests/test_backend_end_to_end.py', 'tests/test_backend_runner.py',
+                         'tests/test_backend_analysis.py', 'tests/test_backend_processing.py',
+                         'tests/run_offline.py', 'docs/WORKER_RUNNER.md'):
+                self.assertIn(name, archive.namelist())
+            self.assertEqual(exporter.INFO['candidate_revision'], 4)
+            self.assertFalse(exporter.INFO['automatic_deployment'])
+
     def test_manifest_and_external_digest_cover_packaged_bytes(self):
         path = self.package()
         digest = exporter.sha256(path)

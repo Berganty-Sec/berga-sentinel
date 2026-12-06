@@ -38,6 +38,14 @@ backend-test = [
     "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
 ]
+# Existing backend/test libraries are runtime requirements of the web gateway.
+# Verified in the isolated Ubuntu gateway lab; no packages installed by this change.
+dashboard-gateway = [
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "cryptography>=50.0.2,<51",
+    "uvicorn>=0.30,<1",
+]
 dev = [
     "coverage>=7.6",
     "pip-audit>=2.10.1",
@@ -50,4 +58,4 @@ berga-sentinel = "berga_sentinel.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-berga_sentinel = ["data/*.csv"]
+berga_sentinel = ["data/*.csv", "backend/web/*.html", "backend/web/*.js", "backend/web/*.css"]

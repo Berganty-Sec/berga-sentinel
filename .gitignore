@@ -62,3 +62,19 @@ binding.json
 windows-resources.json
 windows-final-state.json
 *.zip
+
+# Local credentials, private configuration and frontend dependencies.
+*.private
+.aws/
+.ssh/
+.npmrc
+.pypirc
+.netrc
+node_modules/
+
+# Browser reports can contain absolute paths, session data or screenshots.
+playwright-report/
+test-results/
+lab/visual/**/captures/
+lab/visual/**/captures-final/
+lab/visual/**/comparison-*.html

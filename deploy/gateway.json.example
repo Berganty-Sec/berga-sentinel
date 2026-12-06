@@ -1,0 +1,20 @@
+{
+  "environment": "production",
+  "issuer": "https://idp.example.test/realms/APPROVED_REALM",
+  "client_id": "APPROVED_OIDC_CLIENT",
+  "redirect_uri": "https://localhost:8443/auth/callback",
+  "database": "/var/lib/berga-sentinel/backend.sqlite3",
+  "api_socket": "/var/lib/berga-sentinel/dashboard.sock",
+  "client_secret_file": "/var/lib/berga-sentinel/oidc-client.private",
+  "gateway_secret_file": "/var/lib/berga-sentinel/operator-gateway.private",
+  "session_key_file": "/var/lib/berga-sentinel/session-key.private",
+  "cursor_key_file": "/var/lib/berga-sentinel/cursor-key.private",
+  "tls_certificate_file": "/var/lib/berga-sentinel/gateway.pem",
+  "tls_key_file": "/var/lib/berga-sentinel/gateway.key.pem",
+  "session_seconds": 600,
+  "flow_seconds": 120,
+  "jwks_cache_seconds": 300,
+  "jwks_refresh_seconds": 15,
+  "request_timeout_seconds": 5,
+  "max_response_bytes": 262144
+}

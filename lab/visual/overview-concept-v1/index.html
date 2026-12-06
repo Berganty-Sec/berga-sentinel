@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Berga Sentinel · Protótipo da Visão Geral</title>
+  <link rel="stylesheet" href="prototype.css">
+  <script defer src="fixtures.js"></script>
+  <script defer src="prototype.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overview" aria-label="Berga Sentinel, visão geral">
+        <svg class="brand-symbol" viewBox="0 0 40 44" aria-hidden="true"><path d="M20 2 37 9v14c0 10-17 19-17 19S3 33 3 23V9Z"/><path d="M12 12h11c7 0 8 8 2 10 8 2 5 11-2 11H12Zm5 5v4h6c3 0 3-4 0-4Zm0 9v3h6c3 0 3-3 0-3Z"/></svg>
+        <span><strong>BERGA <span>SENTINEL</span></strong><small>SECURITY INTELLIGENCE</small></span>
+      </a>
+      <nav aria-label="Navegação da prévia">
+        <button class="nav-item active" data-nav="overview" aria-current="page">Visão geral</button>
+        <button class="nav-item" data-nav="devices">Dispositivos</button>
+        <button class="nav-item" data-nav="security">Segurança</button>
+        <button class="nav-item" data-nav="history">Histórico</button>
+      </nav>
+      <div class="account-controls">
+        <button class="scope-button" id="scope-toggle" aria-label="Selecionar cliente da fixture" aria-expanded="false" aria-controls="scope-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V6h10v14M14 10h6v10M2 20h20M7 9h4M7 13h4M7 17h4M17 13h1M17 17h1"/></svg><span id="top-client">Cliente de laboratório</span><span class="chevron">⌄</span></button>
+        <div class="scope-menu" id="scope-menu" hidden><label for="client-select">Escopo da fixture sintética</label><select id="client-select"></select><p>Sem conexão com a API ou permissões de produção.</p></div>
+        <button class="account-button" id="session-button" aria-label="Informações da sessão de demonstração"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="overview">
+    <section class="page-heading">
+      <div><p class="eyebrow">OPERAÇÕES / VISÃO GERAL</p><h1>Visão geral<span> do ambiente.</span></h1><p class="page-description">Postura de segurança e qualidade dos dados do cliente selecionado.</p></div>
+      <div class="heading-actions"><span class="prototype-label"><span class="mini-dot"></span>PROTÓTIPO · DADOS SINTÉTICOS</span><button id="refresh" class="refresh-button" aria-label="Atualizar prévia"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a9 9 0 0 0-15-2L3 8M3 3v5h5M4 16a9 9 0 0 0 15 2l2-2M16 16h5v5"/></svg><span>Atualizar prévia</span></button></div>
+    </section>
+
+    <div class="context-line"><div><span class="context-name" id="context-name"></span><span class="context-divider"></span><span id="page-scope"></span></div><div class="reference"><span class="clock-icon" aria-hidden="true">◷</span><time datetime="2026-10-13T00:16:24-03:00" title="Referência sintética: 13/10/2026, 00:16:24, America/Sao_Paulo">Fixture · 13 out · 00:16</time><button id="auto-toggle" class="auto-toggle" aria-pressed="true">Demo automática · 10s</button></div></div>
+
+    <section class="metric-strip" aria-label="Resumo do escopo">
+      <article class="metric"><p>Endpoints no escopo <span class="metric-scope">CLIENTE</span></p><strong class="metric-value" id="metric-endpoints">—</strong><span class="metric-description">Registrados para o cliente selecionado</span><small id="global-scope"></small></article>
+      <article class="metric"><p>Exigem atenção <span class="metric-scope">PÁGINA</span></p><strong class="metric-value" id="metric-attention">—</strong><span class="metric-description">Achados ou lacunas nas evidências</span><small>Ausência de dados não recebe risco artificial</small></article>
+      <article class="metric"><p>Achados atuais <span class="metric-scope">PÁGINA</span></p><div class="metric-number-line"><strong class="metric-value" id="metric-findings">—</strong><span class="severity-tag" id="metric-high"></span></div><span class="metric-description">Fundamentados em evidências atuais</span><small>Inclui achados válidos de análises parciais</small></article>
+      <article class="metric"><p>Cobertura das análises <span class="metric-scope">PÁGINA</span></p><strong class="metric-value metric-fraction" id="metric-coverage">—</strong><span class="metric-description">Completas e atuais nos controles suportados</span><small id="coverage-gap"></small></article>
+    </section>
+
+    <section class="analytics" aria-label="Distribuições da página">
+      <article class="surface evidence-panel">
+        <div class="panel-heading"><div><p class="section-overline">QUALIDADE DA EVIDÊNCIA</p><h2>Estado das análises</h2></div><span class="scope-label">PÁGINA ATUAL</span></div>
+        <div class="evidence-body"><div class="donut-wrap"><svg id="state-donut" viewBox="0 0 220 220" role="img" aria-label="Distribuição de estados das análises"></svg><div class="donut-center"><strong id="donut-total">—</strong><span>endpoints<br>consultados</span></div></div><div class="state-legend" id="state-legend"></div></div>
+        <div class="panel-footnote"><span class="info-icon">i</span><span id="evidence-note">Cobertura não é um score de risco.</span></div>
+      </article>
+      <article class="surface severity-panel">
+        <div class="panel-heading"><div><p class="section-overline">POSTURA DE SEGURANÇA</p><h2>Severidade dos achados</h2></div><span class="finding-total" id="finding-total"></span></div>
+        <div class="severity-chart"><div id="severity-bars" class="severity-bars" role="img" aria-label="Contagens de achados atuais por severidade"></div></div>
+        <div class="severity-legend" id="severity-legend"></div>
+        <div class="panel-footnote"><span class="info-icon">i</span><span>Somente análises atuais. Zero achados não comprova segurança.</span></div>
+      </article>
+    </section>
+
+    <section class="surface attention-center" id="attention">
+      <div class="attention-heading"><div><p class="section-overline">CENTRAL DE PRIORIZAÇÃO</p><h2>O que precisa da sua atenção</h2><p class="section-description">Achados primeiro. Lacunas de evidência com contexto, sem presumir segurança.</p></div><button class="text-button" id="explore-devices">Explorar dispositivos <span>↗</span></button></div>
+      <div class="priority-toolbar"><div class="priority-filters" role="group" aria-label="Filtrar dispositivos desta página"><button class="filter active" data-filter="all">Toda a página <span id="count-all"></span></button><button class="filter" data-filter="findings">Com achados <span id="count-findings"></span></button><button class="filter" data-filter="gaps">Com lacunas <span id="count-gaps"></span></button></div><span class="priority-caption">Sem dados de disponibilidade online</span></div>
+      <div id="priority-list" class="priority-list"></div>
+      <div class="priority-footer"><span id="priority-note"></span><button id="show-more" class="text-button">Ver todos <span>↓</span></button></div>
+    </section>
+
+    <footer class="page-footer"><button id="processing-button"><span class="processing-icon">≡</span>Processamento da fixture <span class="neutral-count">0 pendentes</span><span>↗</span></button><span>Consulta recente ≠ coleta recente · CPU e RAM são descritivos</span></footer>
+  </main>
+
+  <dialog id="detail-dialog"><div class="dialog-heading"><div><p class="section-overline">EVIDÊNCIAS SINTÉTICAS · PRÉVIA VISUAL</p><h2 id="dialog-title"></h2></div><button id="close-dialog" aria-label="Fechar detalhes">×</button></div><div id="dialog-body"></div><p class="dialog-notice">Protótipo isolado. Não acessa API, OIDC, UDS ou dispositivos reais.</p></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

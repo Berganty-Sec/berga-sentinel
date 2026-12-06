@@ -85,11 +85,11 @@ def read_neighbor_table(scope: str) -> dict[str, tuple[str, str]]:
 def probe_arp_network(scope: str, source_ipv4: str, interface_name: str = "",
                       max_workers: int = 64) -> dict[str, tuple[str, str]]:
     """Consulta cada endereço do enlace local usando recursos ARP nativos disponíveis."""
-    system = platform.system().lower()
     network = ipaddress.ip_network(scope, strict=True)
     source = ipaddress.ip_address(source_ipv4)
     if not isinstance(source, ipaddress.IPv4Address) or source not in network:
         raise ValueError("A origem ARP precisa pertencer ao escopo IPv4 detectado.")
+    system = platform.system().lower()
     if system == "windows":
         import ctypes
         try:

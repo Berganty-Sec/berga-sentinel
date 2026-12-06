@@ -1,0 +1,75 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Poller,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries} from './core.js';
+test('identifier ordering cannot select superseded or historical analysis',()=>{
+ const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
+ assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
+ assert.equal(currentAnalysis([{...current,is_current_rule_version:false}]),null);
+});
+test('absence and stale data never count as completed',()=>{
+ assert.deepEqual(distribution([{}, {analysis:{effective_state:'not_analyzable'}}]),{completed:0,partial:0,not_analyzable:1,failed:0,unknown:1});
+});
+test('filters scoped page identifiers and explicit evaluation state',()=>{
+ const rows=[{endpoint_id:'aaa',name:'Desk',analysis:{effective_state:'partial'}},{endpoint_id:'bbb'}];
+ assert.equal(filterRecords(rows,'desk','partial').length,1);assert.equal(filterRecords(rows,'','unknown').length,1);
+});
+test('opaque cursor encoded without rewriting signed contents',()=>{
+ assert.equal(new URL(pagePath('/test','abc+/=.'),'https://localhost').searchParams.get('cursor'),'abc+/=.');
+});
+test('polling waits for completion, stops and aborts old tenant request',async()=>{
+ let resolve;let signal;let calls=0;const timers=[];
+ const p=new Poller(s=>{calls++;signal=s;return new Promise(r=>{resolve=r;});},()=>assert.fail(),{setTimer:f=>timers.push(f),clearTimer:()=>{}});
+ p.start();assert.equal(calls,1);assert.equal(timers.length,0);p.stop();assert.equal(signal.aborted,true);resolve();await new Promise(r=>setImmediate(r));assert.equal(timers.length,0);
+});
+test('errors schedule a single subsequent poll without a busy loop',async()=>{
+ let errors=0;let timers=0;const p=new Poller(async()=>{throw new Error();},()=>errors++,{setTimer:()=>timers++,clearTimer:()=>{}});
+ p.start();await new Promise(r=>setImmediate(r));assert.equal(errors,1);assert.equal(timers,1);p.stop();
+});
+test('authenticated JSON request uses cookies, cancellation and rejects invalid schema',async()=>{
+ const controller=new AbortController();let options;
+ const fetcher=async(_,o)=>{options=o;return new Response(JSON.stringify({schema_version:'dashboard.v1'}),{headers:{'content-type':'application/json'}});};
+ await readJSON('/test',controller.signal,fetcher);assert.equal(options.signal.aborted,false);controller.abort();assert.equal(options.signal.aborted,true);assert.equal(options.credentials,'same-origin');assert.equal(options.redirect,'error');
+ await assert.rejects(readJSON('/test',controller.signal,async()=>new Response('{}',{headers:{'content-type':'application/json'}})),APIError);
+ await assert.rejects(readJSON('/test',controller.signal,async()=>new Response('{}',{status:401})),e=>e.status===401);
+});
+const inventory={metadata:{freshness:'fresh',collection_state:'complete',is_latest_received_snapshot:true}};
+const analysis={currentness:'current',freshness:'fresh',effective_state:'completed',findings:[]};
+test('overview coverage uses the consulted page, never a client or global total',()=>{
+ const result=overviewMetrics([{endpoint_id:'a',inventory,analysis},{endpoint_id:'b'}]);
+ assert.equal(result.total,2);assert.equal(result.complete,1);assert.equal(result.coverage,50);
+ assert.equal(result.unverified,1);assert.equal(result.attention.length,1);assert.equal(result.findings,0);
+});
+test('overview counts only current fresh findings and preserves incomplete evaluation',()=>{
+ const finding={severity:'Alta'};
+ const result=overviewMetrics([
+  {endpoint_id:'a',inventory,analysis:{...analysis,findings:[finding]}},
+  {endpoint_id:'b',inventory,analysis:{...analysis,freshness:'stale',currentness:'stale',effective_state:'not_analyzable',findings:[finding]}},
+  {endpoint_id:'c',inventory,analysis:{...analysis,effective_state:'partial',findings:[{severity:'Média'}]}}
+ ]);
+ assert.equal(result.findings,2);assert.equal(result.severities.Alta,1);assert.equal(result.severities.Média,1);
+ assert.equal(result.complete,1);assert.equal(result.unverified,2);assert.equal(result.attention.length,3);
+});
+test('overview empty, unavailable and collection gaps never imply safety',()=>{
+ assert.equal(overviewMetrics([]).coverage,null);
+ const rows=[{endpoint_id:'a'},{endpoint_id:'b',analysis,inventory:{metadata:{freshness:'stale',collection_state:'partial',is_latest_received_snapshot:false}}}];
+ const result=overviewMetrics(rows);assert.equal(result.attention.length,2);
+ assert.ok(result.attention[0].reasons.length);assert.ok(result.attention[1].reasons.includes('Coleta antiga'));
+ assert.ok(result.attention[1].reasons.includes('Coleta parcial'));assert.equal(result.findings,0);
+});
+test('overview prioritizes actual severities without inventing risk for missing evidence',()=>{
+ const rows=[{endpoint_id:'a'},{endpoint_id:'b',inventory,analysis:{...analysis,findings:[{severity:'Alta'}]}}];
+ const result=overviewMetrics(rows);
+ assert.equal(result.attention[0].record.endpoint_id,'b');assert.equal(result.attention[1].highest,null);
+ assert.equal(result.severities.Crítica,0);assert.equal(result.severities.Alta,1);
+});
+test('priority filters separate findings from gaps, preserving their overlap',()=>{
+ const rows=[{endpoint_id:'a',inventory,analysis:{...analysis,findings:[{severity:'Alta'}]}},
+ {endpoint_id:'b',inventory,analysis:{...analysis,effective_state:'partial',findings:[{severity:'Alta'}]}},
+ {endpoint_id:'c'}, {endpoint_id:'d',inventory,analysis}];
+ const m=overviewMetrics(rows);
+ assert.deepEqual(priorityEntries(rows,m,'findings').map(e=>e.record.endpoint_id),['a','b']);
+ assert.deepEqual(priorityEntries(rows,m,'gaps').map(e=>e.record.endpoint_id),['b','c']);
+ assert.equal(priorityEntries(rows,m).length,4);
+ assert.equal(priorityEntries(rows,m).find(e=>e.record.endpoint_id==='d').hasGaps,false);
+ assert.equal(priorityEntries(rows,m).find(e=>e.record.endpoint_id==='c').highest,null);
+});

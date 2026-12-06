@@ -1,6 +1,8 @@
 """Export only reviewed source files, never PKI, SQLite, logs or local artifacts."""
 import argparse
+import ast
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -108,6 +110,8 @@ RELEASE_INFO = {
 
 def _export_phase2c2(root: Path, output: Path):
     root, output = Path(root).resolve(), Path(output)
+    if output.exists():
+        raise FileExistsError('Historical release must remain untouched')
     entries = {}
     for relative in PHASE2C2_FILES:
         parts = Path(relative).parts
@@ -122,6 +126,9 @@ def _export_phase2c2(root: Path, output: Path):
         if path.suffix in {'.sh', '.service', '.template', '.conf'}:
             content = content.replace(b'\r\n', b'\n')
         entries[relative] = content
+    # The legacy allowlist is frozen. Refuse contemporary source that needs
+    # newer modules rather than publishing an incomplete 2C.2 archive.
+    require_import_closure(entries)
     entries['RELEASE_INFO.json'] = json.dumps(RELEASE_INFO, sort_keys=True, indent=2).encode('utf-8')
     if sum(map(len, entries.values())) > MAX_RELEASE_BYTES:
         raise ValueError('Release exceeds budget')
@@ -145,6 +152,30 @@ def _export_phase2c2(root: Path, output: Path):
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     return len(manifest)
+
+
+def require_import_closure(entries):
+    files = {name: content for name, content in entries.items()
+             if name.startswith('src/') and name.endswith('.py')}
+    modules = {name[4:-3].replace('/', '.') for name in files}
+    modules |= {name[:-9] for name in tuple(modules) if name.endswith('.__init__')}
+    for name, content in files.items():
+        module = name[4:-3].replace('/', '.')
+        package = module[:-9] if module.endswith('.__init__') else module.rsplit('.', 1)[0]
+        try:
+            tree = ast.parse(content.decode('utf-8-sig'), feature_version=(3, 10))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    targets = [importlib.util.resolve_name('.' * node.level + (node.module or ''), package)
+                               if node.level else node.module]
+                elif isinstance(node, ast.Import):
+                    targets = [alias.name for alias in node.names]
+                else:
+                    continue
+                if any(target and target.startswith('berga_sentinel') and target not in modules for target in targets):
+                    raise ValueError('Source imports exceed the versioned allowlist')
+        except (SyntaxError, UnicodeError, ImportError):
+            raise ValueError('Source is incompatible with the versioned contract') from None
 
 
 def _strict_mapping(pairs):

@@ -1,0 +1,42 @@
+# Installed in /etc/nginx/conf.d/berga-mtls-lab.conf (inside nginx http context).
+limit_req_zone $binary_remote_addr zone=berga_lab_rate:1m rate=5r/s;
+
+server {
+    listen __SERVER_IP__:443 ssl default_server;
+    server_name __SERVER_NAME__;
+    ssl_certificate /etc/berga-mtls-lab/server.pem;
+    ssl_certificate_key /etc/berga-mtls-lab/server.key.pem;
+    ssl_client_certificate /etc/berga-mtls-lab/ca.pem;
+    ssl_verify_client on;
+    ssl_verify_depth 1;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    ssl_session_cache off;
+    client_max_body_size 1k;
+    client_body_timeout 5s;
+    client_header_timeout 5s;
+    keepalive_timeout 5s;
+    access_log off;
+    # Dedicated lab: no inventory, identity, cert or key in access logs.
+    error_log /var/log/nginx/berga-mtls-lab-error.log crit;
+    allow __LAN_CIDR__;
+    deny all;
+
+    location = /lab/mtls-probe {
+        if ($host != __SERVER_NAME__) { return 403; }
+        limit_except GET { deny all; }
+        limit_req zone=berga_lab_rate burst=5 nodelay;
+        proxy_pass http://unix:/run/berga-mtls-lab/api.sock:;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Host __SERVER_NAME__;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Berga-Lab-Verify $ssl_client_verify;
+        proxy_set_header X-Berga-Lab-Cert $ssl_client_escaped_cert;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+        proxy_send_timeout 5s;
+    }
+
+    location / { return 404; }
+}
