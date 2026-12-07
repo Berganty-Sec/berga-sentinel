@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "reportlab>=4.0",
+    "Pillow>=13.0.0",
     "tomli>=2.0; python_version < '3.11'",
 ]
 
@@ -49,6 +50,8 @@ dashboard-gateway = [
 dev = [
     "coverage>=7.6",
     "pip-audit>=2.10.1",
+    # Safe floor for pip-audit's file cache dependency.
+    "filelock>=4.3.3",
 ]
 # Full offline test-suite dependencies, separate from the desktop runtime.
 test = [
