@@ -71,6 +71,11 @@ SCHEMA = {
     'entries': "CREATE TABLE entries (snapshot_id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','in_flight','acknowledged','blocked')), enqueued_at TEXT NOT NULL, acknowledged_at TEXT, error TEXT)",
 }
 
+# Python 3.10 lacks these sqlite3 module constants. SQLite's numeric result
+# codes are stable, so retain typed corruption handling across supported runtimes.
+_SQLITE_CORRUPT = getattr(sqlite3, 'SQLITE_CORRUPT', 11)
+_SQLITE_NOTADB = getattr(sqlite3, 'SQLITE_NOTADB', 26)
+
 
 def snapshot_digest(snapshot):
     canonical = json.dumps(encode(snapshot), sort_keys=True, separators=(',', ':'),
@@ -80,7 +85,7 @@ def snapshot_digest(snapshot):
 
 def _storage_failure(exc):
     code = getattr(exc, 'sqlite_errorcode', 0) & 0xFF
-    if code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+    if code in (_SQLITE_CORRUPT, _SQLITE_NOTADB):
         return QueueIntegrityError('queue_database_corrupt')
     return QueueStorageError('queue_database_unavailable')
 

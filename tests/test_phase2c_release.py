@@ -9,10 +9,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
+import tomllib
 import unittest
 from unittest.mock import patch
 import warnings
@@ -323,9 +320,10 @@ class Phase2C2ReleaseTests(unittest.TestCase):
             exporter.main()
         self.assertEqual(json.loads(printed.getvalue())['ubuntu_validation'], 'pending')
 
-    def test_metadata_changes_only_approved_crypto_requirements(self):
+    def test_supported_runtime_and_dependency_security_floors(self):
         metadata = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
-        self.assertEqual(metadata['project']['dependencies'], ['reportlab>=4.0', "tomli>=2.0; python_version < '3.11'"])
+        self.assertEqual(metadata['project']['requires-python'], '>=3.11')
+        self.assertEqual(metadata['project']['dependencies'], ['reportlab>=4.0', 'Pillow>=13.0.0'])
         optional = metadata['project']['optional-dependencies']
         for name in ('backend-mtls', 'mtls-lab', 'mtls-lab-test'):
             self.assertIn('cryptography>=50.0.2,<51', optional[name])
@@ -335,7 +333,7 @@ class Phase2C2ReleaseTests(unittest.TestCase):
         self.assertEqual(optional['mtls-lab-test'], ['fastapi>=0.115,<1', 'cryptography>=50.0.2,<51', 'httpx>=0.28,<1'])
         self.assertEqual(optional['backend'], ['fastapi>=0.115,<1'])
         self.assertEqual(optional['backend-test'], ['fastapi>=0.115,<1', 'httpx>=0.28,<1'])
-        self.assertEqual(optional['dev'], ['coverage>=7.6', 'pip-audit>=2.10.1'])
+        self.assertEqual(optional['dev'], ['coverage>=7.6', 'pip-audit>=2.10.1', 'filelock>=4.3.3'])
 
     def test_extracted_entrypoint_imports_without_collection_or_server(self):
         output = self.bundle()
@@ -361,3 +359,4 @@ class Phase2C2ReleaseTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

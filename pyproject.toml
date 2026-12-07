@@ -7,10 +7,10 @@ name = "berga-sentinel"
 version = "0.1.0"
 description = "Ferramenta autorizada de auditoria de segurança de rede da Berga CyberSec"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "reportlab>=4.0",
-    "tomli>=2.0; python_version < '3.11'",
+    "Pillow>=13.0.0",
 ]
 
 [project.optional-dependencies]
@@ -49,6 +49,15 @@ dashboard-gateway = [
 dev = [
     "coverage>=7.6",
     "pip-audit>=2.10.1",
+    # Safe floor for pip-audit's file cache dependency.
+    "filelock>=4.3.3",
+]
+# Full offline test-suite dependencies, separate from the desktop runtime.
+test = [
+    "fastapi>=0.115,<1",
+    "cryptography>=50.0.2,<51",
+    "httpx>=0.28,<1",
+    "uvicorn>=0.30,<1",
 ]
 
 [project.scripts]
@@ -59,3 +68,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 berga_sentinel = ["data/*.csv", "backend/web/*.html", "backend/web/*.js", "backend/web/*.css"]
+

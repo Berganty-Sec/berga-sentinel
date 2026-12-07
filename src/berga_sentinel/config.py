@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-import sys
+import tomllib
 from typing import Any
 
 from .service_catalog import COMMON_PORTS
@@ -122,16 +122,9 @@ def load_config(path: Path | None = None) -> SentinelConfig:
     if path is None or not path.exists():
         return DEFAULT_CONFIG
     try:
-        if sys.version_info >= (3, 11):
-            import tomllib
-        else:  # pragma: no cover - exercised by supported Python 3.10 installations
-            import tomli as tomllib  # type: ignore[no-redef, import-not-found]
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"Não foi possível ler a configuração {path}: {exc}") from exc
-    except ImportError as exc:
-        raise RuntimeError("Python 3.10 requer a dependência tomli para ler configuração TOML.") from exc
-
     if not isinstance(raw, dict) or set(raw) - {"scan", "rules", "reports", "logging"}:
         raise ValueError("Seções TOML aceitas: scan, rules, reports e logging.")
     scan_values = _section(raw, "scan", {
@@ -168,3 +161,4 @@ def _section(raw: dict[str, Any], name: str, allowed: set[str]) -> dict[str, Any
     if not isinstance(value, dict) or set(value) - allowed:
         raise ValueError(f"A seção [{name}] possui estrutura ou chaves não reconhecidas.")
     return dict(value)
+

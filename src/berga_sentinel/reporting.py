@@ -105,12 +105,14 @@ def write_html(result: AuditResult, path: Path, profile: str = "analyst") -> Pat
         if profile == "developer":
             findings_header = "<th>Severidade</th><th>Score</th><th>Ativo</th><th>Categoria</th><th>Regra</th><th>Confiança</th><th>Evidência</th><th>Recomendação</th><th>Contexto do risco</th>"
             evidence_header = "<th>Ativo</th><th>IP de origem</th><th>Tipo</th><th>Valor</th><th>Origem</th><th>Confiança</th><th>Data observada</th><th>Detalhes técnicos</th>"
-            evidence_section = f"<h2>Evidências completas</h2><table><thead><tr>{evidence_header}</tr></thead><tbody>{''.join(evidence_rows) or '<tr><td colspan=\"8\">Sem evidências.</td></tr>'}</tbody></table>"
+            evidence_body = "".join(evidence_rows) or '<tr><td colspan="8">Sem evidências.</td></tr>'
+            evidence_section = f"<h2>Evidências completas</h2><table><thead><tr>{evidence_header}</tr></thead><tbody>{evidence_body}</tbody></table>"
             colspan = 9
         else:
             findings_header = "<th>Severidade</th><th>Score</th><th>Ativo</th><th>Resultado</th><th>Evidência</th><th>Recomendação</th>"
             evidence_header = "<th>Ativo</th><th>Tipo</th><th>Valor observado</th><th>Origem</th><th>Confiança</th>"
-            evidence_section = f"<h2>Evidências</h2><table><thead><tr>{evidence_header}</tr></thead><tbody>{''.join(evidence_rows) or '<tr><td colspan=\"5\">Sem evidências.</td></tr>'}</tbody></table>"
+            evidence_body = "".join(evidence_rows) or '<tr><td colspan="5">Sem evidências.</td></tr>'
+            evidence_section = f"<h2>Evidências</h2><table><thead><tr>{evidence_header}</tr></thead><tbody>{evidence_body}</tbody></table>"
             colspan = 6
         caveat = "Porta acessível é observação de exposição, não confirmação automática de vulnerabilidade. Pontuação e severidade são heurísticas do Berga Sentinel; não equivalem a CVSS."
 

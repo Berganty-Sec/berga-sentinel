@@ -77,9 +77,8 @@ For the exact candidate identity, evidence scope and limitations, read [Phase 2C
 ## Requirements
 
 - Windows 10/11 for the desktop interface and Windows posture checks.
-- Python 3.10 or later.
+- Python 3.11 or later.
 - `reportlab` is installed as a package dependency for PDF export.
-- Python 3.10 uses `tomli` for optional TOML configuration; newer versions use the standard library parser.
 
 ## Installation and usage
 
@@ -243,3 +242,4 @@ in commit [`a2e545f`](https://github.com/Berganty-Sec/berga-sentinel/commit/a2e5
 Commercial deployment remains outside that approval. See [the acceptance and closure record](docs/PHASE_2C_3_CLOSEOUT.md).
 Future source exports may include this extension; the historical Phase 2C.2
 review release remains unchanged.
+

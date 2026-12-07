@@ -106,7 +106,7 @@ elevação resolverá componente ausente ou metadado que nunca foi registrado.
 - Framework/ConstrainedLanguage, política de execução/módulos/providers podem
   impedir consultas. Não há bypass dessas políticas. Testar ao menos pt-BR e en-US
   e uma cultura com calendário diferente; não declarar suporte a idioma não medido.
-- Windows PowerShell 5.1 e Python >=3.10 são pré-requisitos manuais. x86 em x64,
+- Windows PowerShell 5.1 e Python >=3.11 são pré-requisitos manuais. x86 em x64,
   Windows 10 x86 e ARM64 continuam sem validação real; visões explícitas corrigem
   um risco de bitness, mas não certificam todas essas arquiteturas.
 
@@ -230,3 +230,4 @@ contadores/versões/tempos coletados de endpoints. Manter essas saídas em outpu
 diagnostics/ ou local-artifacts/; .gitignore cobre também os nomes padrão.
 Fixtures em testes devem ser integralmente fictícias e não derivadas de registros
 reais. Nomes alternativos de saída também precisam da revisão humana antes de git add.
+

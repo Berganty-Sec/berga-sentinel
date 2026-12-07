@@ -3,7 +3,8 @@ import hashlib
 import json
 
 from ..agent.models import AgentSnapshot, MAX_SNAPSHOT_BYTES, byte_limit, encode
-from .models import AgentPrincipal, IdentityMismatch, InvalidSnapshot, PreparedSnapshot, SnapshotRepository
+from .models import (AgentPrincipal, IdentityMismatch, InvalidSnapshot, PreparedSnapshot,
+                     SnapshotRepository, UnauthorizedAgent)
 
 
 def prepare_snapshot(content: bytes, max_bytes: int = MAX_SNAPSHOT_BYTES) -> PreparedSnapshot:
@@ -28,6 +29,6 @@ class IngestionService:
             if principal.agent_id != snapshot.agent_id:
                 raise IdentityMismatch('Agent mismatch')
             if principal.client_id is None or principal.endpoint_id is None:
-                raise NotImplementedError('Complete authenticated binding required')
+                raise UnauthorizedAgent('Incomplete authenticated binding')
             return self.repository.save_authenticated(snapshot, principal)
         return self.repository.save(snapshot)
