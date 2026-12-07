@@ -7,11 +7,10 @@ name = "berga-sentinel"
 version = "0.1.0"
 description = "Ferramenta autorizada de auditoria de segurança de rede da Berga CyberSec"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "reportlab>=4.0",
     "Pillow>=13.0.0",
-    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -69,3 +68,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 berga_sentinel = ["data/*.csv", "backend/web/*.html", "backend/web/*.js", "backend/web/*.css"]
+
