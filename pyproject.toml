@@ -50,6 +50,13 @@ dev = [
     "coverage>=7.6",
     "pip-audit>=2.10.1",
 ]
+# Full offline test-suite dependencies, separate from the desktop runtime.
+test = [
+    "fastapi>=0.115,<1",
+    "cryptography>=50.0.2,<51",
+    "httpx>=0.28,<1",
+    "uvicorn>=0.30,<1",
+]
 
 [project.scripts]
 berga-sentinel = "berga_sentinel.app:main"
