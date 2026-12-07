@@ -12,6 +12,8 @@ from berga_sentinel.agent.queue import (SnapshotQueue, QueueLimits, QueueLimitEr
     QueueStorageError, QueueIntegrityError)
 from berga_sentinel.agent.queue_security import QueueBusy
 
+SQLITE_CORRUPT = getattr(sqlite3, 'SQLITE_CORRUPT', 11)
+
 
 class PolicyRegressionTests(unittest.TestCase):
     setUp = queue_fixtures.QueueTests.setUp
@@ -120,7 +122,7 @@ class SQLiteBoundaryTests(unittest.TestCase):
             original = queue.connection
             queue.connection = FailingConnection(original, condition, fetch=fetch, code=code)
             try:
-                with self.assertRaises(QueueIntegrityError if code == sqlite3.SQLITE_CORRUPT else QueueStorageError) as failure:
+                with self.assertRaises(QueueIntegrityError if code == SQLITE_CORRUPT else QueueStorageError) as failure:
                     operation(queue, reference)
                 self.assertNotIn('PRIVATE', str(failure.exception))
                 rendered = ''.join(traceback.format_exception(failure.exception))
@@ -144,7 +146,7 @@ class SQLiteBoundaryTests(unittest.TestCase):
 
     def test_corrupt_database_read_is_classified_as_integrity_error(self):
         self.read_failure(lambda q,r:q.claim(r, context()), lambda sql:sql.startswith('SELECT payload,digest,state,enqueued'),
-                          code=sqlite3.SQLITE_CORRUPT)
+                          code=SQLITE_CORRUPT)
 
     def test_begin_failure_is_typed_and_does_not_mutate_pending(self):
         self.read_failure(lambda q,r:q.reserve(), lambda sql:sql == 'BEGIN IMMEDIATE')
