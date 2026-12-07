@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from test_agent import snapshot
 from test_agent_review import shifted_snapshot
 from berga_sentinel.backend.ingestion import IngestionService, prepare_snapshot
-from berga_sentinel.backend.models import AgentPrincipal, IdentityMismatch, InvalidSnapshot
+from berga_sentinel.backend.models import (AgentPrincipal, IdentityMismatch, InvalidSnapshot,
+                                           UnauthorizedAgent)
 
 
 class IngestionTests(unittest.TestCase):
@@ -52,10 +53,27 @@ class IngestionTests(unittest.TestCase):
             IngestionService(repository).ingest(snapshot().to_json(), AgentPrincipal('test-subject', 'other'))
         repository.save.assert_not_called()
 
-    def test_authenticated_mode_fails_closed_until_implemented(self):
+    def test_incomplete_authenticated_binding_is_rejected(self):
         item = snapshot()
         repository = Mock()
-        with self.assertRaises(NotImplementedError):
-            IngestionService(repository).ingest(item.to_json(),
-                AgentPrincipal('test-subject', item.identity.agent_id.value))
+        partial_bindings = ((None, None),
+                            ('00000000-0000-4000-8000-000000000001', None),
+                            (None, '00000000-0000-4000-8000-000000000002'))
+        for client_id, endpoint_id in partial_bindings:
+            with self.subTest(client_id=client_id, endpoint_id=endpoint_id), self.assertRaises(UnauthorizedAgent):
+                IngestionService(repository).ingest(item.to_json(), AgentPrincipal(
+                    'test-subject', item.identity.agent_id.value, client_id, endpoint_id))
+        repository.save_authenticated.assert_not_called()
+        repository.save.assert_not_called()
+
+    def test_complete_authenticated_binding_uses_authenticated_repository(self):
+        item = snapshot()
+        client_id, endpoint_id = '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'
+        repository = Mock()
+        receipt = object()
+        repository.save_authenticated.return_value = receipt
+        result = IngestionService(repository).ingest(item.to_json(), AgentPrincipal(
+            'test-subject', item.identity.agent_id.value, client_id, endpoint_id))
+        self.assertIs(result, receipt)
+        repository.save_authenticated.assert_called_once()
         repository.save.assert_not_called()
