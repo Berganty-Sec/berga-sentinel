@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -215,6 +216,7 @@ class RunnerTests(unittest.TestCase):
             value = run_query('defender', config or AgentConfig())
             return value, popen.call_args, process
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows path separators in the PowerShell executable')
     def test_fixed_query_and_no_shell(self):
         value, call, process = self.run_fake(b'{"defender_enabled":true}')
         self.assertEqual(value, {'defender_enabled': True})

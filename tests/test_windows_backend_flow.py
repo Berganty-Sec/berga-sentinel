@@ -56,7 +56,7 @@ class WindowsBackendFlowTests(unittest.TestCase):
         for target in ('socket.create_connection', 'socket.socket.connect',
                        'socket.socket.connect_ex', 'socket.socket.sendto', 'socket.getaddrinfo',
                        'subprocess.Popen', 'ctypes.WinDLL'):
-            self.stack.enter_context(patch(target, side_effect=AssertionError('Real I/O forbidden')))
+            self.stack.enter_context(patch(target, side_effect=AssertionError('Real I/O forbidden'), create=target == 'ctypes.WinDLL'))
         self.stack.enter_context(patch('berga_sentinel.agent.delivery.platform.system', return_value='Windows'))
         identity = self.root / 'identity.txt'
         identity.write_text(AGENT, encoding='ascii')
