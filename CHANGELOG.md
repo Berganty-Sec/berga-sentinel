@@ -5,6 +5,11 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Expurgo automático dos dados antigos no backend, com 90 dias por padrão e
+  prazo configurável (`admin maintenance` / `admin purge`).
+- Alertas por e-mail (TLS obrigatório) e por webhook HTTPS assinado com
+  HMAC: endpoint em silêncio e achado Crítico ou Alto. Modelos de timer em
+  `deploy/maintenance.*.example`.
 - Renovação de certificados da frota: `registry enroll-batch --renew` emite um
   certificado novo para agentes já cadastrados, sem interromper a coleta.
 - `registry list`: agentes e credenciais cadastrados, somente leitura.

@@ -47,6 +47,279 @@ def copy_database(source,target):
     except Exception:
         target.unlink(missing_ok=True);raise
 
+# --- Retention -----------------------------------------------------------
+# Dependent rows first, so foreign keys never point at a deleted snapshot.
+_SNAPSHOT_CHILDREN=('risk_analyses','inventory_observations','inventory_snapshots','worker_tasks')
+_FINAL_TASK_STATES=('done','blocked','exhausted')
+DEFAULT_RETENTION_DAYS=90
+MAX_PURGE_PER_RUN=5000
+
+def _retention_days(days):
+    if type(days) is not int or not 7<=days<=3650:
+        raise ValueError('Retention must be 7..3650 days')
+    return days
+
+def _tables(db):
+    return {n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+def purge_expired(repository,retention_days=DEFAULT_RETENTION_DAYS,*,now=None,apply=False,limit=MAX_PURGE_PER_RUN):
+    """Delete snapshots received before the retention cutoff, with their projections and analyses.
+
+    The newest snapshot of each agent is always kept, so the dashboard never loses an
+    endpoint's current state. Snapshots still being processed are skipped. One
+    transaction: either the whole batch goes or nothing does.
+    """
+    from datetime import datetime,timedelta,timezone
+    days=_retention_days(retention_days)
+    now=now or datetime.now(timezone.utc)
+    cutoff=(now-timedelta(days=days)).isoformat()
+    with repository._connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        tables=_tables(db)
+        if 'authenticated_snapshots' not in tables:
+            raise ValueError('Not a migrated Sentinel backend database')
+        active=''
+        if 'worker_tasks' in tables:
+            active=(" AND NOT EXISTS (SELECT 1 FROM worker_tasks t WHERE t.client_id=s.client_id AND t.agent_id=s.agent_id"
+                    " AND t.snapshot_id=s.snapshot_id AND t.state NOT IN ('done','blocked','exhausted'))")
+        rows=db.execute('''SELECT s.client_id,s.agent_id,s.snapshot_id FROM authenticated_snapshots s
+            WHERE s.received_at<? AND s.state!='pending' AND s.snapshot_id!=(
+                SELECT n.snapshot_id FROM authenticated_snapshots n WHERE n.client_id=s.client_id AND n.agent_id=s.agent_id
+                ORDER BY n.received_at DESC,n.snapshot_id DESC LIMIT 1)'''+active+'''
+            ORDER BY s.received_at,s.client_id,s.agent_id,s.snapshot_id LIMIT ?''',(cutoff,limit)).fetchall()
+        keys=[tuple(r) for r in rows]
+        deleted={name:0 for name in (*_SNAPSHOT_CHILDREN,'authenticated_snapshots') if name in tables}
+        legacy=0
+        if 'snapshots' in tables:
+            legacy=db.execute('''SELECT count(*) FROM snapshots s WHERE s.received_at<? AND s.snapshot_id!=(
+                SELECT n.snapshot_id FROM snapshots n WHERE n.agent_id=s.agent_id
+                ORDER BY n.received_at DESC,n.snapshot_id DESC LIMIT 1)''',(cutoff,)).fetchone()[0]
+        if apply:
+            for key in keys:
+                for name in deleted:
+                    deleted[name]+=db.execute(f'DELETE FROM "{name}" WHERE client_id=? AND agent_id=? AND snapshot_id=?',key).rowcount
+            if legacy:
+                legacy=db.execute('''DELETE FROM snapshots WHERE received_at<? AND snapshot_id!=(
+                    SELECT n.snapshot_id FROM snapshots n WHERE n.agent_id=snapshots.agent_id
+                    ORDER BY n.received_at DESC,n.snapshot_id DESC LIMIT 1)''',(cutoff,)).rowcount
+            db.commit()
+        else:
+            db.rollback()
+    return {'retention_days':days,'cutoff':cutoff,'snapshots':len(keys),'legacy_snapshots':legacy,
+            'more_pending':len(keys)==limit,'changes_applied':apply,'deleted_rows':deleted if apply else None}
+
+# --- Alerts --------------------------------------------------------------
+ALERT_SCHEMA='sentinel-alerts.v1'
+SEVERITIES=('Crítica','Alta','Média','Baixa','Informativa')
+
+def _absolute(path,label):
+    path=Path(path) if isinstance(path,str) else None
+    if path is None or not path.is_absolute():
+        raise ValueError(label+' must be an absolute path')
+    return path
+
+def load_maintenance_config(path):
+    """Strict JSON: unknown keys are refused, secrets only by file reference."""
+    from .dashboard_queries import ContactPolicy
+    raw=json.loads(Path(path).read_text(encoding='utf-8'))
+    allowed={'retention_days','contact_policy','alert_contact_states','alert_severities','state_file','email','webhook'}
+    if not isinstance(raw,dict) or set(raw)-allowed:
+        raise ValueError('Unknown maintenance configuration keys')
+    config={'retention_days':_retention_days(raw.get('retention_days',DEFAULT_RETENTION_DAYS)),
+            'contact_policy':ContactPolicy(**raw.get('contact_policy',{})),
+            'alert_contact_states':tuple(raw.get('alert_contact_states',['silent'])),
+            'alert_severities':tuple(raw.get('alert_severities',['Crítica','Alta'])),
+            'state_file':None,'email':None,'webhook':None}
+    if not set(config['alert_contact_states'])<= {'overdue','silent'} or not set(config['alert_severities'])<=set(SEVERITIES):
+        raise ValueError('Invalid alert selection')
+    if 'email' in raw or 'webhook' in raw:
+        config['state_file']=_absolute(raw.get('state_file'),'state_file')
+    if 'email' in raw:
+        email=raw['email']
+        keys={'host','port','security','username','password_file','sender','recipients','timeout_seconds','ca_file'}
+        if not isinstance(email,dict) or set(email)-keys or not {'host','sender','recipients'}<=set(email):
+            raise ValueError('Invalid email configuration')
+        if email.get('security','starttls') not in ('starttls','tls'):
+            raise ValueError('Email requires TLS (starttls or tls)')
+        recipients=email['recipients']
+        if (not isinstance(recipients,list) or not 1<=len(recipients)<=50
+                or any(not isinstance(r,str) or r.count('@')!=1 or any(c in r for c in '\r\n ,') for r in recipients+[email['sender']])):
+            raise ValueError('Invalid email addresses')
+        if ('username' in email)!=('password_file' in email):
+            raise ValueError('Username and password_file go together')
+        config['email']={'host':str(email['host']),'port':int(email.get('port',587 if email.get('security','starttls')=='starttls' else 465)),
+            'security':email.get('security','starttls'),'username':email.get('username'),
+            'password_file':_absolute(email['password_file'],'password_file') if 'password_file' in email else None,
+            'sender':email['sender'],'recipients':recipients,'timeout_seconds':float(email.get('timeout_seconds',15)),
+            'ca_file':_absolute(email['ca_file'],'ca_file') if 'ca_file' in email else None}
+    if 'webhook' in raw:
+        from urllib.parse import urlsplit
+        hook=raw['webhook']
+        if not isinstance(hook,dict) or set(hook)-{'url','secret_file','timeout_seconds','ca_file'} or 'url' not in hook:
+            raise ValueError('Invalid webhook configuration')
+        url=urlsplit(hook['url'])
+        if url.scheme!='https' or not url.hostname or url.username or url.password or url.fragment:
+            raise ValueError('Webhook requires an https URL without credentials')
+        config['webhook']={'url':hook['url'],'timeout_seconds':float(hook.get('timeout_seconds',10)),
+            'secret_file':_absolute(hook['secret_file'],'secret_file') if 'secret_file' in hook else None,
+            'ca_file':_absolute(hook['ca_file'],'ca_file') if 'ca_file' in hook else None}
+    for channel in ('email','webhook'):
+        if config[channel] and not 1<=config[channel]['timeout_seconds']<=120:
+            raise ValueError('Invalid timeout')
+    return config
+
+def collect_alerts(repository,config,*,now=None):
+    """Current alert conditions; identifiers, rule ids and timestamps only, never inventory content."""
+    from datetime import datetime,timezone
+    from .dashboard_queries import DashboardReader,contact_state
+    from .analysis_storage import require_analysis_schema
+    reference=now or datetime.now(timezone.utc)
+    alerts=[]
+    with repository._connection() as db:
+        db.execute('BEGIN')
+        tables=_tables(db)
+        clients=[r[0] for r in db.execute('SELECT DISTINCT client_id FROM agents WHERE enabled=1 ORDER BY client_id')]
+        for client_id in clients:
+            last=DashboardReader._last_contact(db,client_id)
+            for agent in db.execute('SELECT * FROM agents WHERE client_id=? AND enabled=1 ORDER BY endpoint_id',(client_id,)).fetchall():
+                received=last.get(agent['endpoint_id'])
+                state=contact_state(received,reference,config['contact_policy'])
+                if state in config['alert_contact_states']:
+                    alerts.append({'key':f"contact:{client_id}:{agent['endpoint_id']}",'kind':'endpoint_'+state,
+                        'client_id':client_id,'endpoint_id':agent['endpoint_id'],'last_contact_at':received})
+                if not config['alert_severities'] or 'risk_analyses' not in tables:
+                    continue
+                require_analysis_schema(db)
+                scope=DashboardReader._endpoint(db,client_id,agent['endpoint_id'])
+                projection=DashboardReader._projection(db,scope)
+                if projection is None:
+                    continue
+                row=db.execute('''SELECT * FROM risk_analyses WHERE client_id=? AND agent_id=? AND snapshot_id=?
+                    ORDER BY analyzed_at DESC,analysis_id DESC LIMIT 1''',(client_id,scope.agent_id,projection.snapshot_id)).fetchone()
+                if row is None:
+                    continue
+                result=CentralRiskAnalyzer._decode(row,projection)
+                for finding in result.findings:
+                    if finding.severity in config['alert_severities']:
+                        alerts.append({'key':f"finding:{client_id}:{agent['endpoint_id']}:{finding.rule_id}",'kind':'finding',
+                            'client_id':client_id,'endpoint_id':agent['endpoint_id'],'rule_id':finding.rule_id,
+                            'title':finding.title,'severity':finding.severity,'snapshot_id':projection.snapshot_id,
+                            'analyzed_at':row['analyzed_at']})
+        db.rollback()
+    return alerts
+
+def _secret(path):
+    value=private_file(path).decode('utf-8').strip()
+    if not value:
+        raise ValueError('Empty secret file')
+    return value
+
+def _tls_context(ca_file):
+    import ssl
+    context=ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
+    context.minimum_version=ssl.TLSVersion.TLSv1_2
+    return context
+
+def _email_body(alerts):
+    lines=['Berga Sentinel: novos alertas','']
+    for a in alerts:
+        if a['kind']=='finding':
+            lines.append(f"- Achado {a['severity']}: {a['title']} ({a['rule_id']}) no endpoint {a['endpoint_id']} do cliente {a['client_id']}")
+        else:
+            lines.append(f"- Endpoint {a['endpoint_id']} do cliente {a['client_id']} sem contato"
+                         f" ({'último contato '+a['last_contact_at'] if a['last_contact_at'] else 'nunca enviou dados'})")
+    lines+=['','Detalhes no dashboard do Sentinel. Mensagem automática; não responda.']
+    return '\n'.join(lines)
+
+def send_email(settings,alerts):
+    import smtplib
+    from email.message import EmailMessage
+    message=EmailMessage()
+    message['Subject']=f'[Sentinel] {len(alerts)} novo(s) alerta(s)'
+    message['From']=settings['sender'];message['To']=', '.join(settings['recipients'])
+    message.set_content(_email_body(alerts))
+    context=_tls_context(settings['ca_file'])
+    if settings['security']=='tls':
+        client=smtplib.SMTP_SSL(settings['host'],settings['port'],timeout=settings['timeout_seconds'],context=context)
+    else:
+        client=smtplib.SMTP(settings['host'],settings['port'],timeout=settings['timeout_seconds'])
+    with client:
+        if settings['security']=='starttls':
+            client.ehlo()
+            if not client.has_extn('starttls'):
+                raise ValueError('SMTP server does not offer STARTTLS')
+            client.starttls(context=context);client.ehlo()
+        if settings['username']:
+            client.login(settings['username'],_secret(settings['password_file']))
+        client.send_message(message)
+
+def send_webhook(settings,alerts,*,now):
+    import hmac,http.client
+    from urllib.parse import urlsplit
+    body=json.dumps({'schema_version':ALERT_SCHEMA,'sent_at':now.isoformat(),
+                     'alerts':[{k:v for k,v in a.items() if k!='key'} for a in alerts]},sort_keys=True).encode()
+    headers={'Content-Type':'application/json','User-Agent':'berga-sentinel-alerts'}
+    if settings['secret_file']:
+        headers['X-Sentinel-Signature']='sha256='+hmac.new(_secret(settings['secret_file']).encode(),body,hashlib.sha256).hexdigest()
+    url=urlsplit(settings['url'])
+    connection=http.client.HTTPSConnection(url.hostname,url.port or 443,timeout=settings['timeout_seconds'],
+                                           context=_tls_context(settings['ca_file']))
+    try:  # no redirects: a moved endpoint is a configuration error, not something to follow
+        connection.request('POST',(url.path or '/')+('?'+url.query if url.query else ''),body=body,headers=headers)
+        response=connection.getresponse();response.read(65536)
+        if not 200<=response.status<300:
+            raise ValueError('Webhook refused the alert')
+    finally:connection.close()
+
+def _read_state(path):
+    if not path.exists():
+        return {'email':[],'webhook':[]}
+    private_file(path,read=False)
+    state=json.loads(path.read_text(encoding='utf-8'))
+    if set(state)!={'email','webhook'} or not all(isinstance(v,list) for v in state.values()):
+        raise ValueError('Invalid alert state')
+    return state
+
+def _write_state(path,state):
+    temporary=path.with_name(path.name+'.tmp')
+    temporary.unlink(missing_ok=True)
+    descriptor=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_BINARY',0),0o600)
+    with os.fdopen(descriptor,'w',encoding='utf-8') as stream:
+        json.dump(state,stream,sort_keys=True);stream.flush();os.fsync(stream.fileno())
+    os.replace(temporary,path)
+
+def run_alerts(repository,config,*,now=None,apply=False,senders=None):
+    """Send each new condition once per channel; a condition that clears can alert again later.
+
+    A channel that fails keeps its pending alerts for the next run; the other
+    channel is not affected.
+    """
+    from datetime import datetime,timezone
+    now=now or datetime.now(timezone.utc)
+    current=collect_alerts(repository,config,now=now)
+    channels=[c for c in ('email','webhook') if config[c]]
+    if not channels:
+        return {'alerts':len(current),'channels':{},'changes_applied':False}
+    state=_read_state(config['state_file'])
+    keys={a['key'] for a in current}
+    senders=senders or {'email':lambda alerts:send_email(config['email'],alerts),
+                        'webhook':lambda alerts:send_webhook(config['webhook'],alerts,now=now)}
+    report={}
+    for channel in channels:
+        sent=set(state[channel])&keys  # forget cleared conditions
+        new=[a for a in current if a['key'] not in sent]
+        report[channel]={'new':len(new),'status':'preview' if not apply else 'nothing_to_send' if not new else None}
+        if apply and new:
+            try:
+                senders[channel](new)
+                sent|={a['key'] for a in new};report[channel]['status']='sent'
+            except Exception:
+                report[channel]['status']='failed'
+        state[channel]=sorted(sent)
+    if apply:
+        _write_state(config['state_file'],state)
+    return {'alerts':len(current),'channels':report,'changes_applied':apply}
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--database',type=Path,required=True)
     sub=p.add_subparsers(dest='operation',required=True);sub.add_parser('status')
@@ -60,6 +333,10 @@ def main(argv=None):
     sub.add_parser('list-operators')
     backup=sub.add_parser('backup');backup.add_argument('--output',type=Path,required=True)
     sub.add_parser('verify')
+    purge=sub.add_parser('purge');purge.add_argument('--retention-days',type=int,default=DEFAULT_RETENTION_DAYS);purge.add_argument('--apply',action='store_true')
+    alerts=sub.add_parser('alerts');alerts.add_argument('--config',type=Path,required=True);alerts.add_argument('--apply',action='store_true')
+    maintenance=sub.add_parser('maintenance',help='Retention purge plus alerts, for a periodic timer')
+    maintenance.add_argument('--config',type=Path,required=True);maintenance.add_argument('--apply',action='store_true')
     restore=sub.add_parser('restore');restore.add_argument('--from',dest='source',type=Path,required=True);restore.add_argument('--apply',action='store_true')
     args=p.parse_args(argv)
     try:
@@ -81,6 +358,16 @@ def main(argv=None):
             print(json.dumps({'status':'ok','database':verify_database(args.database)}));return 0
         if args.operation=='backup':
             print(json.dumps({'status':'applied','operation':'backup','backup':copy_database(args.database,args.output)}));return 0
+        if args.operation=='purge':
+            print(json.dumps({'status':'applied' if args.apply else 'preview','purge':purge_expired(repository,args.retention_days,apply=args.apply)}));return 0
+        if args.operation in ('alerts','maintenance'):
+            config=load_maintenance_config(args.config)
+            result={'status':'applied' if args.apply else 'preview'}
+            if args.operation=='maintenance':
+                result['purge']=purge_expired(repository,config['retention_days'],apply=args.apply)
+            result['alerts']=run_alerts(repository,config,apply=args.apply)
+            failed=any(c['status']=='failed' for c in result['alerts']['channels'].values())
+            print(json.dumps(result));return 2 if failed else 0
         if args.operation=='list-operators':
             with repository._connection() as db:
                 operators=[{'operator_id':row['operator_id'],'issuer':row['issuer'],'enabled':bool(row['enabled']),

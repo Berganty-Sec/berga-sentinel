@@ -187,6 +187,52 @@ danificado para outro nome, rode a prévia e depois aplique:
     python -m berga_sentinel.backend.admin --database BANCO restore --from BACKUP --apply
 
 Um backup corrompido ou que não seja do Sentinel é recusado sem criar nada.
+
+## Retenção de dados e alertas
+O comando `maintenance` faz duas coisas: apaga os dados antigos e envia alertas
+por e-mail e por webhook. Ele foi feito para rodar por um timer do systemd a
+cada 15 minutos. Os modelos estão em `deploy/maintenance.service.example`,
+`deploy/maintenance.timer.example` e `deploy/maintenance.json.example`.
+
+    python -m berga_sentinel.backend.admin --database BANCO maintenance --config maintenance.json
+    python -m berga_sentinel.backend.admin --database BANCO maintenance --config maintenance.json --apply
+
+Sem `--apply` só mostra o que faria. O código de saída é 2 quando um canal de
+alerta falha, para o systemd registrar a falha.
+
+**Retenção.** O padrão é 90 dias (`retention_days`, de 7 a 3650), contados pela
+data em que o backend recebeu o snapshot. Saem juntos o snapshot, a projeção, as
+observações, as análises e as tarefas do worker. O snapshot mais recente de cada
+agente nunca é apagado, mesmo que seja antigo, para o dashboard continuar
+mostrando o estado atual. Snapshots ainda em processamento esperam a próxima
+execução. Cada execução apaga no máximo 5000 snapshots numa única transação.
+Para rodar só o expurgo: `admin purge --retention-days 90 --apply`. Os backups
+seguem o mesmo prazo: apague os mais velhos que o prazo acordado com o cliente.
+
+**Alertas.** Há dois tipos:
+- endpoint em silêncio (`alert_contact_states`, padrão `silent`: sem snapshot há
+  mais de `silent_after_seconds`, 24 h por padrão; `overdue` também é aceito);
+- achado na análise mais recente com severidade em `alert_severities`
+  (padrão Crítica e Alta).
+
+Cada condição é enviada uma vez por canal. Se ela some (o achado foi corrigido ou
+o endpoint voltou) e reaparece, um novo alerta sai. Se um canal falha, os alertas
+dele ficam para a próxima execução, sem afetar o outro canal. O estado fica em
+`state_file`, com permissão 0600. Os alertas levam só identificadores, regra,
+título, severidade e datas, nunca o inventário.
+
+O e-mail exige TLS (`starttls` na porta 587 ou `tls` na 465) e nunca cai para
+texto claro. A senha fica num arquivo 0600 (`password_file`), não na
+configuração. O webhook exige `https`, não segue redirecionamentos e envia este
+JSON por POST:
+
+    {"schema_version": "sentinel-alerts.v1", "sent_at": "...",
+     "alerts": [{"kind": "finding", "client_id": "...", "endpoint_id": "...",
+                 "rule_id": "...", "title": "...", "severity": "Alta", ...}]}
+
+Com `secret_file`, o cabeçalho `X-Sentinel-Signature: sha256=<HMAC-SHA256 do
+corpo>` permite ao receptor conferir a origem. `ca_file` serve para um servidor
+SMTP ou webhook com CA própria.
 Guarde os backups fora do servidor, cifrados, pelo prazo de retenção acordado
 com o cliente. O backup contém inventário e identidades dos clientes.
 

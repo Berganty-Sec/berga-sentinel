@@ -1,0 +1,12 @@
+# TEMPLATE ONLY. Every 15 minutes: alerts stay timely; the purge is cheap when there is nothing to delete.
+[Unit]
+Description=Berga Sentinel retention purge and alerts
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target
