@@ -31,6 +31,15 @@ class SigningOptionsTests(unittest.TestCase):
             Path(values['codesign_root_cer']).unlink()
             with self.assertRaises(FileNotFoundError):build.signing_options(namespace(**values))
 
+class PowerShellEnvironmentTests(unittest.TestCase):
+    def test_powershell7_module_path_is_dropped_in_any_case(self):
+        from unittest import mock
+        for key in ('PSModulePath','PSMODULEPATH'):
+            with mock.patch.dict(build.os.environ,{key:r'C:\pwsh7\Modules'},clear=False):
+                env=build.ps_env()
+                self.assertFalse([k for k in env if k.upper()=='PSMODULEPATH'])
+                self.assertEqual(env.get('PATH'),build.os.environ.get('PATH'))
+
 class ScriptGuardTests(unittest.TestCase):
     def test_never_relaxes_windows_protections(self):
         for forbidden in ('Set-ExecutionPolicy','Set-MpPreference','Add-MpPreference','SmartScreen','Unblock-File','Zone.Identifier'):

@@ -17,7 +17,7 @@ def signing_options(args):
     return opts
 def ps_env():
     """Windows PowerShell 5.1 must not inherit PowerShell 7 module paths (its Security module fails to load)."""
-    env=os.environ.copy();env.pop('PSModulePath',None);return env
+    return {k:v for k,v in os.environ.items() if k.upper()!='PSMODULEPATH'}
 def powershell():
     return str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe')
 def codesign(root,files,opts):
