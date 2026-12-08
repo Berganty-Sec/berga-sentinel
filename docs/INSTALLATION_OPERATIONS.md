@@ -141,6 +141,55 @@ nome pedido no CSR é ignorado (CN = `berga-agent-<agent_id>`). Revogar um endpo
 `registry --apply disable --agent-id UUID` ou `--fingerprint SHA256`; o backend
 recusa a credencial na hora, mesmo com o certificado ainda válido na CA.
 
+Para ver o que está cadastrado (somente leitura, sem `--apply`):
+
+    python -m berga_sentinel.backend.registry --database BANCO list
+
+## Renovação de certificados dos agentes
+Os certificados valem no máximo 397 dias, então a frota precisa ser renovada
+antes do vencimento. Cada endpoint gera uma chave e um CSR novos, como no
+cadastro. O manifesto é o mesmo formato, com os UUIDs já cadastrados:
+
+    python -m berga_sentinel.backend.registry --database BANCO enroll-batch --renew \
+      --manifest manifest.json --ca-certificate ca.pem --ca-key ca.key.pem \
+      --output PASTA_NOVA --days 365
+
+O lote só é aceito se todos os agentes já existirem, estiverem ativos e com o
+mesmo cliente e endpoint; senão nada é assinado. O certificado novo é somado ao
+antigo, que continua válido para não interromper a coleta. Depois de instalar o
+novo certificado no endpoint e trocar o `thumbprint` na configuração, desative o
+antigo com `registry --apply disable --fingerprint SHA256_ANTIGO`.
+
+## Operadores do dashboard
+Todos os comandos abaixo só mostram uma prévia sem `--apply`.
+
+    python -m berga_sentinel.backend.admin --database BANCO list-operators
+    python -m berga_sentinel.backend.admin --database BANCO revoke-read \
+      --operator-id UUID --client-id UUID --permissions analyses:read --apply
+    python -m berga_sentinel.backend.admin --database BANCO disable-operator --operator-id UUID --apply
+
+A revogação e a desativação valem já na próxima requisição do dashboard, sem
+reiniciar o gateway. O `list-operators` não mostra o `subject` do IdP.
+
+## Backup, verificação e restauração do banco
+O backup usa a API de backup do SQLite e pode rodar com os serviços no ar: só
+entram transações já confirmadas. O arquivo de saída é novo (nunca sobrescreve),
+fica com permissão 0600 e é verificado (integridade, chaves estrangeiras e
+contagem por tabela) antes de o comando terminar.
+
+    python -m berga_sentinel.backend.admin --database BANCO backup --output /caminho/absoluto/backup.sqlite3
+    python -m berga_sentinel.backend.admin --database /caminho/absoluto/backup.sqlite3 verify
+
+A restauração nunca substitui um banco existente. Pare os serviços, mova o banco
+danificado para outro nome, rode a prévia e depois aplique:
+
+    python -m berga_sentinel.backend.admin --database BANCO restore --from BACKUP
+    python -m berga_sentinel.backend.admin --database BANCO restore --from BACKUP --apply
+
+Um backup corrompido ou que não seja do Sentinel é recusado sem criar nada.
+Guarde os backups fora do servidor, cifrados, pelo prazo de retenção acordado
+com o cliente. O backup contém inventário e identidades dos clientes.
+
 ## Falhas e recuperação
 - Fila cheia: não aumentar limites sem avaliar retenção; coletor não deve burlar reserva.
 - ACK ausente: payload fica pendente; retry consome tentativa durável/backoff.

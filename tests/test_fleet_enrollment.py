@@ -207,7 +207,7 @@ class FleetEnrollmentTests(unittest.TestCase):
                 '--ca-key', str(self.root / 'pki' / 'ca.key.pem'), '--output', str(self.root / 'issued')]
         code, output = self.cli(*base)
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(output[-1]), {'status': 'preview', 'agents': 3, 'changes_applied': False})
+        self.assertEqual(json.loads(output[-1]), {'status': 'preview', 'agents': 3, 'renew': False, 'changes_applied': False})
         self.assertEqual(self.count('agents'), 0)
         self.assertFalse((self.root / 'issued').exists())
         code, output = self.cli('--apply', *base, answers=['APPLY REGISTRY'])
@@ -231,6 +231,72 @@ class FleetEnrollmentTests(unittest.TestCase):
                            answers=['APPLY REGISTRY'], password='wrong')
         self.assertEqual(code, 1)
         self.assertEqual(self.count('agents'), 0)
+
+    def test_renewal_adds_a_new_credential_and_keeps_the_old_one_until_disabled(self):
+        first = self.request()
+        [old] = enroll_batch(self.repository, [first], self.ca_pem, self.ca_key, days=30)
+        new_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        renewal = dict(first, csr=csr_for(new_key))
+        with self.assertRaises(ValueError):  # renewal needs --renew; a plain enrollment refuses it
+            enroll_batch(self.repository, [renewal], self.ca_pem, self.ca_key)
+        [new] = enroll_batch(self.repository, [renewal], self.ca_pem, self.ca_key, days=365, renew=True)
+        self.assertNotEqual(new['fingerprint'], old['fingerprint'])
+        certificate = x509.load_pem_x509_certificate(new['certificate'])
+        self.assertEqual(certificate.public_key().public_numbers(), new_key.public_key().public_numbers())
+        registry = AgentRegistry(self.repository)
+        for entry in (old, new):  # both work during the switch-over
+            self.assertEqual(registry.resolve(entry['fingerprint']).agent_id, first['agent_id'])
+        self.assertEqual((self.count('agents'), self.count('credentials')), (1, 2))
+        registry.disable(fingerprint=old['fingerprint'])
+        with self.assertRaises(UnauthorizedAgent):
+            registry.resolve(old['fingerprint'])
+        self.assertEqual(registry.resolve(new['fingerprint']).endpoint_id, first['endpoint_id'])
+
+    def test_renewal_refuses_unknown_disabled_or_rebound_agents_atomically(self):
+        first, second = self.request(), self.request()
+        enroll_batch(self.repository, [first, second], self.ca_pem, self.ca_key)
+        AgentRegistry(self.repository).disable(agent_id=second['agent_id'])
+        cases = {
+            'unknown agent': self.request(),
+            'disabled agent': self.request(agent_id=second['agent_id'], endpoint_id=second['endpoint_id']),
+            'other endpoint': self.request(agent_id=first['agent_id']),
+            'other client': self.request(agent_id=first['agent_id'], endpoint_id=first['endpoint_id'],
+                                         client_id=str(uuid4())),
+        }
+        for label, bad in cases.items():
+            with self.subTest(label):
+                good = self.request(agent_id=first['agent_id'], endpoint_id=first['endpoint_id'])
+                with self.assertRaises(ValueError):
+                    enroll_batch(self.repository, [good, bad], self.ca_pem, self.ca_key, renew=True)
+                self.assertEqual((self.count('agents'), self.count('credentials')), (2, 2))
+
+    def test_cli_lists_and_renews(self):
+        manifest, entries = self.write_manifest(2)
+        base = ['--ca-certificate', str(self.root / 'pki' / 'ca.pem'), '--ca-key', str(self.root / 'pki' / 'ca.key.pem')]
+        code, _ = self.cli('--apply', 'enroll-batch', '--manifest', str(manifest), *base,
+                           '--output', str(self.root / 'issued'), answers=['APPLY REGISTRY'])
+        self.assertEqual(code, 0)
+        for index in range(2):  # new keys for the same agents
+            (self.root / f'agent-{index}.csr').write_bytes(
+                csr_for(rsa.generate_private_key(public_exponent=65537, key_size=2048)))
+        renew = ['enroll-batch', '--renew', '--manifest', str(manifest), *base, '--output', str(self.root / 'renewed')]
+        code, output = self.cli(*renew)
+        self.assertEqual((code, json.loads(output[-1])['renew']), (0, True))
+        self.assertEqual(self.count('credentials'), 2)
+        code, output = self.cli('--apply', *renew, answers=['APPLY REGISTRY'])
+        self.assertEqual(code, 0, output)
+        self.assertEqual((self.count('agents'), self.count('credentials')), (2, 4))
+        code, output = self.cli('list')
+        self.assertEqual(code, 0)
+        listed = json.loads(output[-1])
+        self.assertEqual(listed['schema_version'], 'registry-list.v1')
+        by_agent = {a['agent_id']: a for a in listed['agents']}
+        self.assertEqual(set(by_agent), {e['agent_id'] for e in entries})
+        for agent in by_agent.values():
+            self.assertTrue(agent['enabled'])
+            self.assertEqual(len(agent['credentials']), 2)
+        self.assertNotIn('certificate', output[-1])
+
 
 
 if __name__ == '__main__':

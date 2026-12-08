@@ -2,7 +2,10 @@
 
 Fleet enrollment is a local batch operation: the operator signs many agent
 CSRs with an offline CA and registers them in one transaction. The CA key is
-read only for that command and never reaches a network service.
+read only for that command and never reaches a network service. Renewal uses
+the same batch path for agents that are already registered: the new
+certificate is added beside the current one, which the operator disables once
+the endpoint uses the new certificate.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -130,7 +133,21 @@ def _issue(ca, ca_key, public_key, agent_id, tick, days):
         .sign(ca_key, hashes.SHA256()))
 
 
-def plan_batch(repository, requests):
+def _registration_conflict(db, row, renew):
+    """None when the row may be applied; otherwise the reason it may not."""
+    if renew:
+        agent = db.execute('SELECT * FROM agents WHERE agent_id=?', (row['agent_id'],)).fetchone()
+        if agent is None or (agent['client_id'], agent['endpoint_id'], agent['enabled']) != (
+                row['client_id'], row['endpoint_id'], 1):
+            return 'Renewal needs an enabled agent with the same client and endpoint'
+        return None
+    if db.execute('SELECT 1 FROM agents WHERE agent_id=? OR (client_id=? AND endpoint_id=?)',
+                  (row['agent_id'], row['client_id'], row['endpoint_id'])).fetchone():
+        return 'Agent or endpoint already registered; enroll only new agents'
+    return None
+
+
+def plan_batch(repository, requests, *, renew=False):
     """Validate a whole batch without signing or writing. Returns the normalized rows."""
     if not isinstance(requests, list) or not 1 <= len(requests) <= MAX_BATCH:
         raise ValueError(f'Batch must hold 1..{MAX_BATCH} requests')
@@ -150,20 +167,24 @@ def plan_batch(repository, requests):
         rows.append({**item, 'public_key': _client_public_key(item['csr'])})
     with repository._connection() as db:
         for row in rows:
-            if db.execute('SELECT 1 FROM agents WHERE agent_id=? OR (client_id=? AND endpoint_id=?)',
-                          (row['agent_id'], row['client_id'], row['endpoint_id'])).fetchone():
-                raise ValueError('Agent or endpoint already registered; enroll only new agents')
+            conflict = _registration_conflict(db, row, renew)
+            if conflict:
+                raise ValueError(conflict)
     return rows
 
 
-def enroll_batch(repository, requests, ca_certificate: bytes, ca_key, *, days=365, clock=None):
-    """Sign every CSR and register every agent atomically: all or nothing."""
+def enroll_batch(repository, requests, ca_certificate: bytes, ca_key, *, days=365, clock=None, renew=False):
+    """Sign every CSR and register every agent atomically: all or nothing.
+
+    With renew=True every agent must already be registered and enabled with the
+    same binding; only the new credential is added and the old one stays valid.
+    """
     if type(days) is not int or not 1 <= days <= MAX_CERTIFICATE_DAYS:
         raise ValueError(f'Certificate validity must be 1..{MAX_CERTIFICATE_DAYS} days')
     tick = (clock or (lambda: datetime.now(timezone.utc)))()
     ca = x509.load_pem_x509_certificate(ca_certificate)
     _check_ca(ca, ca_key, tick + timedelta(days=days))
-    rows = plan_batch(repository, requests)
+    rows = plan_batch(repository, requests, renew=renew)
     issued = []
     for row in rows:
         certificate = _issue(ca, ca_key, row['public_key'], row['agent_id'], tick, days)
@@ -176,13 +197,28 @@ def enroll_batch(repository, requests, ca_certificate: bytes, ca_key, *, days=36
     with repository._connection() as db:
         db.execute('BEGIN IMMEDIATE')
         for entry in issued:
-            if db.execute('SELECT 1 FROM agents WHERE agent_id=? OR (client_id=? AND endpoint_id=?)',
-                          (entry['agent_id'], entry['client_id'], entry['endpoint_id'])).fetchone():
-                raise ValueError('Agent or endpoint registered concurrently; batch not applied')
-            db.execute('INSERT INTO agents VALUES (?,?,?,1)', (entry['agent_id'], entry['client_id'], entry['endpoint_id']))
+            if _registration_conflict(db, entry, renew):
+                raise ValueError('Registry changed concurrently; batch not applied')
+            if not renew:
+                db.execute('INSERT INTO agents VALUES (?,?,?,1)', (entry['agent_id'], entry['client_id'], entry['endpoint_id']))
             db.execute('INSERT INTO credentials VALUES (?,?,1)', (entry['fingerprint'], entry['agent_id']))
         db.commit()
     return issued
+
+
+def list_registry(repository):
+    """Read-only view of agents and their credentials for the operator."""
+    with repository._connection() as db:
+        agents = db.execute('SELECT * FROM agents ORDER BY client_id, endpoint_id').fetchall()
+        result = []
+        for agent in agents:
+            credentials = db.execute('SELECT fingerprint, enabled FROM credentials WHERE agent_id=? ORDER BY fingerprint',
+                                     (agent['agent_id'],)).fetchall()
+            result.append({'agent_id': agent['agent_id'], 'client_id': agent['client_id'],
+                           'endpoint_id': agent['endpoint_id'], 'enabled': bool(agent['enabled']),
+                           'credentials': [{'fingerprint': c['fingerprint'], 'enabled': bool(c['enabled'])}
+                                           for c in credentials]})
+    return result
 
 
 def _load_manifest(path):
@@ -214,6 +250,7 @@ def main():
     parser.add_argument('--apply', action='store_true')
     commands = parser.add_subparsers(dest='operation', required=True)
     commands.add_parser('migrate')
+    commands.add_parser('list', help='Show agents and credentials; read-only')
     register = commands.add_parser('register')
     register.add_argument('--certificate', type=Path, required=True)
     for name in ('client-id', 'endpoint-id', 'agent-id'):
@@ -228,14 +265,25 @@ def main():
     batch.add_argument('--ca-key', type=Path, required=True)
     batch.add_argument('--output', type=Path, required=True, help='New directory for issued certificates')
     batch.add_argument('--days', type=int, default=365)
+    batch.add_argument('--renew', action='store_true',
+                       help='Issue new certificates for agents that are already registered')
     args = parser.parse_args()
+    if args.operation == 'list':
+        try:
+            repository = SQLiteSnapshotRepository(args.database)
+            require_migrated(repository)
+            print(json.dumps({'schema_version': 'registry-list.v1', 'agents': list_registry(repository)}, indent=2))
+        except (OSError, StorageUnavailable):
+            parser.exit(1, 'Registry unavailable; no sensitive details logged.\n')
+        return
+    renew = args.operation == 'enroll-batch' and args.renew
     if args.operation == 'enroll-batch' and not args.apply:
         try:
             require_migrated(SQLiteSnapshotRepository(args.database))
-            rows = plan_batch(SQLiteSnapshotRepository(args.database), _load_manifest(args.manifest))
+            rows = plan_batch(SQLiteSnapshotRepository(args.database), _load_manifest(args.manifest), renew=renew)
         except (ValueError, OSError, StorageUnavailable):
             parser.exit(1, 'Batch rejected: fix the manifest or CSRs; nothing was signed or registered.\n')
-        print(json.dumps({'status': 'preview', 'agents': len(rows), 'changes_applied': False}))
+        print(json.dumps({'status': 'preview', 'agents': len(rows), 'renew': renew, 'changes_applied': False}))
         return
     if not args.apply:
         print('Preview only; no database changes. Review command, add --apply and confirm.')
@@ -256,14 +304,15 @@ def main():
                 requests = _load_manifest(args.manifest)
                 password = getpass.getpass('CA key passphrase (not logged): ').encode() or None
                 ca_key = serialization.load_pem_private_key(args.ca_key.read_bytes(), password)
-                plan_batch(repository, requests)  # fail before creating anything
+                plan_batch(repository, requests, renew=renew)  # fail before creating anything
                 args.output.mkdir(mode=0o700)
-                issued = enroll_batch(repository, requests, args.ca_certificate.read_bytes(), ca_key, days=args.days)
+                issued = enroll_batch(repository, requests, args.ca_certificate.read_bytes(), ca_key,
+                                      days=args.days, renew=renew)
                 for entry in issued:
                     _write_private(args.output / (entry['agent_id'] + '.pem'), entry['certificate'])
                 summary = [{k: v for k, v in entry.items() if k != 'certificate'} for entry in issued]
                 _write_private(args.output / 'enrollment.json', json.dumps(summary, indent=2).encode())
-                print(json.dumps({'status': 'applied', 'agents': len(issued)}))
+                print(json.dumps({'status': 'applied', 'agents': len(issued), 'renew': renew}))
             else:
                 registry.disable(agent_id=args.agent_id, fingerprint=args.fingerprint)
     except (ValueError, TypeError, OSError, StorageUnavailable, StorageCapacityExceeded, x509.ExtensionNotFound):
