@@ -25,6 +25,8 @@ $request.HashAlgorithm = $hash
 $enrollment = New-Object -ComObject X509Enrollment.CX509Enrollment
 $enrollment.InitializeFromRequest($request)
 $base64 = $enrollment.CreateRequest(1)
+# CreateRequest(1) already ends each 64-char line with CRLF; trim it so the armor has no blank line.
+$base64 = $base64.Trim()
 $pem = "-----BEGIN CERTIFICATE REQUEST-----`r`n$base64`r`n-----END CERTIFICATE REQUEST-----`r`n"
 $stream = [IO.File]::Open($Output, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
 try {
