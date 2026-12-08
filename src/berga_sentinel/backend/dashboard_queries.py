@@ -6,7 +6,7 @@ import hmac
 import json
 import math
 
-from ..agent.models import canonical_uuid, encode, strict_json
+from ..agent.models import canonical_uuid, encode, strict_json, timestamp
 from .analysis import AnalysisPolicy, CentralRiskAnalyzer, _freshness, _reference
 from .analysis_models import AnalysisState
 from .analysis_storage import require_analysis_schema
@@ -19,6 +19,44 @@ from .worker_storage import require_worker_schema
 
 
 SCHEMA_VERSION = 'dashboard.v1'
+CONTACT_STATES = ('on_schedule', 'overdue', 'silent', 'never_received', 'future')
+
+
+@dataclass(frozen=True)
+class ContactPolicy:
+    """How long an endpoint may stay quiet before the dashboard flags it.
+
+    Contact means the backend accepted an authenticated snapshot from the
+    endpoint's agent. It is not a ping: a powered-on machine whose agent
+    cannot reach the backend is reported exactly like one that is switched off.
+    """
+    expected_interval_seconds: int = 900
+    overdue_after_intervals: int = 2
+    silent_after_seconds: int = 86400
+    future_tolerance_seconds: int = 300
+
+    def __post_init__(self):
+        for name, lower, upper in (('expected_interval_seconds', 60, 86400), ('overdue_after_intervals', 2, 10),
+                                   ('silent_after_seconds', 120, 30 * 86400), ('future_tolerance_seconds', 0, 3600)):
+            if type(getattr(self, name)) is not int or not lower <= getattr(self, name) <= upper:
+                raise ValueError('Invalid contact policy')
+        if self.silent_after_seconds <= self.overdue_seconds:
+            raise ValueError('Silent threshold must exceed the overdue threshold')
+
+    @property
+    def overdue_seconds(self):
+        return self.expected_interval_seconds * self.overdue_after_intervals
+
+
+def contact_state(last_received_at, reference, policy):
+    if last_received_at is None:
+        return 'never_received'
+    age = (reference - timestamp(last_received_at)).total_seconds()
+    if age < -policy.future_tolerance_seconds:
+        return 'future'
+    if age <= policy.overdue_seconds:
+        return 'on_schedule'
+    return 'overdue' if age <= policy.silent_after_seconds else 'silent'
 
 
 class InvalidDashboardRequest(Exception):
@@ -80,9 +118,12 @@ class CursorCodec:
 
 
 class DashboardReader:
-    def __init__(self, repository, *, cursor_secret, max_response_bytes=256 * 1024):
+    def __init__(self, repository, *, cursor_secret, max_response_bytes=256 * 1024, contact_policy=None):
         if type(max_response_bytes) is not int or not 8192 <= max_response_bytes <= 1024 * 1024:
             raise ValueError('Invalid dashboard response budget')
+        self.contact_policy = ContactPolicy() if contact_policy is None else contact_policy
+        if not isinstance(self.contact_policy, ContactPolicy):
+            raise ValueError('Explicit contact policy required')
         self.repository = repository
         self.cursors = CursorCodec(cursor_secret)
         self.max_response_bytes = max_response_bytes
@@ -157,10 +198,41 @@ class DashboardReader:
             for row in rows:
                 canonical_uuid(row['endpoint_id'])
                 canonical_uuid(row['agent_id'])
-            entries = [([r['endpoint_id']], {'client_id': client_id, 'endpoint_id': r['endpoint_id'],
-                       'agent_id': r['agent_id'], 'enabled': bool(r['enabled'])}) for r in rows]
+            last_contact = self._last_contact(db, client_id)
+            policy = self.contact_policy
+            entries = []
+            for r in rows:
+                received = last_contact.get(r['endpoint_id'])
+                entries.append(([r['endpoint_id']], {'client_id': client_id, 'endpoint_id': r['endpoint_id'],
+                       'agent_id': r['agent_id'], 'enabled': bool(r['enabled']), 'last_contact_at': received,
+                       'contact_state': contact_state(received, reference, policy)}))
+            summary = dict.fromkeys(CONTACT_STATES, 0)
+            enabled = db.execute('SELECT endpoint_id FROM agents WHERE client_id=? AND enabled=1', (client_id,)).fetchall()
+            for row in enabled:
+                summary[contact_state(last_contact.get(row['endpoint_id']), reference, policy)] += 1
             total = db.execute('SELECT count(*) FROM agents WHERE client_id=?', (client_id,)).fetchone()[0]
-            return self._page(entries, scope, None, limit, reference, metadata={'order': 'endpoint_id:asc', 'total': total})
+            return self._page(entries, scope, None, limit, reference, metadata={
+                'order': 'endpoint_id:asc', 'total': total,
+                'contact_summary': {'enabled_endpoints': len(enabled), **summary},
+                'contact_policy': {'basis': 'authenticated_snapshot_received', **asdict(policy)}})
+
+    @staticmethod
+    def _last_contact(db, client_id):
+        """Latest authenticated receipt per endpoint, from the agent registry binding only.
+
+        received_at is always written by the backend as UTC isoformat(), so the
+        text MAX is the chronological maximum; timestamp() still validates it.
+        """
+        rows = db.execute('''SELECT a.endpoint_id, MAX(s.received_at) AS received_at FROM agents a
+            JOIN authenticated_snapshots s ON s.client_id=a.client_id AND s.agent_id=a.agent_id
+                AND s.endpoint_id=a.endpoint_id AND s.authenticated=1
+            WHERE a.client_id=? GROUP BY a.endpoint_id''', (client_id,)).fetchall()
+        latest = {}
+        for row in rows:
+            if timestamp(row['received_at']).utcoffset().total_seconds() != 0:
+                raise ValueError('Backend receipt time must be UTC')
+            latest[row['endpoint_id']] = row['received_at']
+        return latest
 
     def clients(self, context, *, limit=20, cursor=None, reference_time=None):
         """Only grants in the existing registry; no second permission source."""

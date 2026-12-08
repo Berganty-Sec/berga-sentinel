@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Poller,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage} from './core.js';
+import {Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -103,4 +103,14 @@ test('history uses recorded times within the loaded page and preserves API input
  const input=[a,b];assert.deepEqual(historyPage(input),[b,a]);assert.deepEqual(input,[a,b]);
  assert.deepEqual(historyPage(input,'failed'),[b]);assert.deepEqual(historyPage(input,'','2026-10-11'),[b]);
  assert.deepEqual(historyPage(input,'','invalid'),[]);
+});
+test('contact line never claims availability without a receipt',()=>{
+ assert.equal(contactLine({enabled:false,contact_state:'on_schedule',last_contact_at:'2026-12-08T12:00:00+00:00'}),'Registro desativado');
+ assert.equal(contactLine({enabled:true,contact_state:'never_received',last_contact_at:null}),'Nunca enviou · nenhum snapshot recebido');
+ assert.match(contactLine({enabled:true,contact_state:'overdue',last_contact_at:'2026-12-08T12:00:00+00:00'}),/^Atrasado · último contato /);
+ assert.match(contactLine({enabled:true,last_contact_at:null}),/^Não verificado/);
+});
+test('contact summary folds overdue and silent, absent metadata stays unknown',()=>{
+ assert.equal(contactSummary({}),null);
+ assert.deepEqual(contactSummary({contact_summary:{enabled_endpoints:5,on_schedule:2,overdue:1,silent:1,never_received:1,future:0}}),{enabled:5,onSchedule:2,late:2,never:1,future:0});
 });

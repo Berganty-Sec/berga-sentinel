@@ -1,4 +1,4 @@
-import {label,date,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
+import {label,date,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
 
 const root=document.getElementById('app');
 const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
@@ -14,7 +14,7 @@ function el(tag,attrs={},...children) {
   for (const child of children.flat(Infinity)) if (child!=null) node.append(child instanceof Node?child:document.createTextNode(String(child)));
   return node;
 }
-const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown'].includes(value)?'warning':''}`},label(value));
+const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown','overdue','silent','never_received'].includes(value)?'warning':''}`},label(value));
 const button=(text,action,disabled=false)=>el('button',{type:'button',onclick:action,disabled},text);
 const perms=()=>s.clients.find(c=>c.client_id===s.client)?.permissions ?? [];
 const base=()=>`/dashboard/v1/clients/${s.client}`;
@@ -212,12 +212,14 @@ function pager() {
 }
 function devices() {
   const rows=filterRecords(s.records,s.query,s.filter).map(r=>el('tr',{},
-    el('td',{},button(r.name??r.endpoint_id,()=>selectDetail(r.endpoint_id)),el('small',{class:'mono'},r.endpoint_id),el('small',{},r.enabled?'Registro ativo · disponibilidade não verificada':'Registro desativado')),
+    el('td',{},button(r.name??r.endpoint_id,()=>selectDetail(r.endpoint_id)),el('small',{class:'mono'},r.endpoint_id),el('small',{class:'contact-line'},contactLine(r))),
     el('td',{},r.client_id),el('td',{},badge(r.analysis?.effective_state??'unknown'),el('small',{},`Inventário: ${label(r.inventory?.metadata.collection_state)}`)),
     el('td',{},badge(r.inventory?.metadata.freshness??'unknown')),el('td',{},date(r.inventory?.metadata.completed_at)),el('td',{},date(r.inventory?.metadata.received_at)),el('td',{},date(r.inventory?.metadata.projected_at)),el('td',{},date(r.analysis?.analyzed_at))));
   return [el('section',{class:'scope-strip','aria-label':'Escopo de dispositivos'},
     el('div',{},el('strong',{},s.page?.metadata.total??'—'),el('span',{},'Endpoints registrados · cliente')),
     el('div',{},el('strong',{},s.records.length),el('span',{},'Consultados · página')),
+    el('div',{},el('strong',{id:'contact-on-schedule'},contactSummary(s.page?.metadata)?`${contactSummary(s.page.metadata).onSchedule} / ${contactSummary(s.page.metadata).enabled}`:'—'),el('span',{},'Em dia · cliente')),
+    el('div',{},el('strong',{id:'contact-late'},contactSummary(s.page?.metadata)?.late??'—'),el('span',{},'Atrasados ou sem contato · cliente')),
     el('div',{},el('strong',{},overviewMetrics(s.records).attention.length),el('span',{},'Exigem revisão · página'))),
     el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
     el('label',{},'Estado na página',el('select',{id:'status',onchange:e=>{s.filter=e.target.value;render();}},...['','completed','partial','not_analyzable','failed','unknown'].map(value=>el('option',{value,selected:s.filter===value},value?label(value):'Todos'))))),

@@ -50,3 +50,22 @@ fora da primeira página de histórico: a interface sinaliza a limitação e per
 consultar mais páginas. Ausência, erro e análise parcial não representam segurança.
 IdP externo, certificados reais, implantação Ubuntu e carga operacional precisam
 de homologação separada.
+
+## Último contato dos endpoints
+
+A lista de endpoints traz `last_contact_at` e `contact_state` para cada endpoint, e
+`metadata.contact_summary` conta os endpoints ativos do cliente inteiro (não só a
+página). Contato é o recebimento mais recente de um snapshot autenticado por mTLS
+daquele endpoint; não é ping e não prova que a máquina está ligada.
+
+| Estado | Regra |
+| --- | --- |
+| `on_schedule` (Em dia) | último contato há no máximo 2 × `agent_interval_seconds` |
+| `overdue` (Atrasado) | acima disso, até 24 h |
+| `silent` (Sem contato) | mais de 24 h |
+| `never_received` (Nunca enviou) | nenhum snapshot autenticado recebido |
+| `future` (Data futura) | recebimento mais de 5 min à frente do relógio do servidor |
+
+`agent_interval_seconds` (60..86400, padrão 900) fica em `gateway.json` e deve ser
+igual ao `interval_seconds` configurado no runner dos agentes daquele ambiente.
+Endpoints desativados aparecem como "Registro desativado" e ficam fora do resumo.

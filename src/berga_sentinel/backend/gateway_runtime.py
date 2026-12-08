@@ -14,6 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 from .dashboard_api import create_dashboard_app
+from .dashboard_queries import ContactPolicy
 from .gateway_api import create_gateway_app
 from .gateway_config import load_config, private_file, protected_directory, protected_socket
 from .gateway_storage import initialize_gateway
@@ -156,7 +157,8 @@ def main(argv=None):
             if cursor_key == config.session_key:
                 raise ValueError('Session and pagination keys must be distinct')
             app = create_dashboard_app(config.database, gateway_secret=config.gateway_secret,
-                issuer=config.issuer, cursor_secret=cursor_key)
+                issuer=config.issuer, cursor_secret=cursor_key,
+                contact_policy=ContactPolicy(expected_interval_seconds=config.agent_interval_seconds))
             with exclusive_uds_runtime(config.api_socket):
                 if args.recover_stale_socket:
                     recover_stale_socket(config.api_socket)

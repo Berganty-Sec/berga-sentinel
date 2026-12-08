@@ -1,5 +1,5 @@
 // Pure contracts and lifecycle helpers. No tokens or persistent browser storage.
-export const labels = Object.freeze({completed:'Concluída',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha',fresh:'Recente',stale:'Antigo',future:'Data futura',current:'Atual',superseded:'Substituído',historical_version:'Versão histórica',ok:'Coletado',error:'Erro',missing:'Ausente',unknown:'Não verificado'});
+export const labels = Object.freeze({completed:'Concluída',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha',fresh:'Recente',stale:'Antigo',future:'Data futura',current:'Atual',superseded:'Substituído',historical_version:'Versão histórica',ok:'Coletado',error:'Erro',missing:'Ausente',unknown:'Não verificado',on_schedule:'Em dia',overdue:'Atrasado',silent:'Sem contato',never_received:'Nunca enviou'});
 export const label = value => labels[value] ?? String(value ?? 'Não disponível');
 export const date = value => value ? new Date(value).toLocaleString('pt-BR') : 'Não disponível';
 export function currentAnalysis(items) {
@@ -16,6 +16,17 @@ export function filterRecords(records, query, status) {
   const term = query.trim().toLowerCase();
   return records.filter(r => (!term || [r.endpoint_id,r.agent_id,r.name].some(v => String(v ?? '').toLowerCase().includes(term)))
     && (!status || (r.analysis?.effective_state ?? 'unknown') === status));
+}
+// Contact = last authenticated snapshot the backend accepted. It is not a ping or proof the machine is on.
+export function contactLine(row) {
+  if (!row.enabled) return 'Registro desativado';
+  const state = label(row.contact_state ?? 'unknown');
+  return row.last_contact_at ? `${state} · último contato ${date(row.last_contact_at)}` : `${state} · nenhum snapshot recebido`;
+}
+export function contactSummary(metadata) {
+  const c = metadata?.contact_summary;
+  if (!c) return null;
+  return {enabled:c.enabled_endpoints,onSchedule:c.on_schedule,late:c.overdue+c.silent,never:c.never_received,future:c.future};
 }
 export const severityOrder = Object.freeze(['Crítica','Alta','Média','Baixa','Informativa']);
 export function overviewMetrics(records) {
