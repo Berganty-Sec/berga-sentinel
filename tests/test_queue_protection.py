@@ -192,7 +192,20 @@ class RunnerProtectionTests(unittest.TestCase):
             result = runner.cycle(requester=requester)
         self.assertEqual((result['collected'], result['acknowledged']), (1, 1))
         self.assertEqual(sent, [fixture().to_json()])
-        self.assertIn('protect', runner.protector.calls)
+        self.assertEqual(result['purged'], 1)  # acknowledged entries leave the spool
+        self.assertEqual(runner.protector.calls[:2], ['protect', 'unprotect'])  # write + round-trip check
+        self.assertIn('unprotect', runner.protector.calls[2:])  # read back for delivery
+
+    def test_undelivered_runner_entry_stays_protected(self):
+        from berga_sentinel.agent.runner import AgentRunner
+        runner = AgentRunner(RunnerSettings(self.config, self.path, self.root / 'control', 60, 1,
+                                            protect_queue=os.name == 'nt'), clock=lambda: 0)
+        runner.protector = StandInProtector()
+        def unavailable(url, thumbprint, *, body, **kwargs):
+            return 503, b'{}'
+        with patch('berga_sentinel.agent.queued_delivery.collect_snapshot', return_value=fixture()):
+            result = runner.cycle(requester=unavailable)
+        self.assertEqual((result['collected'], result['acknowledged'], result['pending']), (1, 0, 1))
         with SnapshotQueue(self.path, context(), payload_protector=runner.protector) as queue:
             self.assertTrue(is_protected(queue.connection.execute('SELECT payload FROM entries').fetchone()[0]))
 

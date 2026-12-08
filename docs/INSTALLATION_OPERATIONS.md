@@ -32,6 +32,11 @@ Versões anteriores a esta não leem entradas cifradas: antes de um rollback, de
 a fila esvaziar (todas as entradas confirmadas) ou aceite que as pendentes fiquem
 bloqueadas. `protect_queue: false` desativa a cifra para novas entradas.
 
+O runner apaga da fila, a cada ciclo, as entradas já confirmadas (ACK) pelo
+backend. Antes desta versão elas ficavam guardadas e, ao atingir `max_items`
+(32, cerca de 8 h com intervalo de 15 min), a coleta parava com
+`queue_unavailable`. Entradas corrompidas nunca são apagadas automaticamente.
+
 Na primeira instalação é gerado UUID aleatório persistente em state/agent-id.txt.
 O administrador deve registrar esse UUID com cliente/endpoint/certificado no
 backend; não ocorre cadastro silencioso. Atualização preserva config/UUID/fila;

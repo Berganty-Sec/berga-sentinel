@@ -15,7 +15,7 @@ from .delivery import DeliveryConfig
 from .local_storage import load_existing_identity
 from .models import strict_json
 from .policy import CollectionPolicy
-from .queue import SnapshotQueue, QueueContext, QueueLimits, QueueFull
+from .queue import SnapshotQueue, QueueContext, QueueLimits, QueueFull, QueueIntegrityError
 from .queue_security import QueueSecurity, ExclusiveQueueLock, _local_path, QueueBusy, DpapiProtector
 from .queued_delivery import collect_and_queue
 from .retry import RetryPolicy, retry_due
@@ -101,7 +101,7 @@ class AgentRunner:
                     raise ValueError('Existing scheduler state differs')
             else:
                 state={'version':1,'binding':binding,'next_collection':0}
-            metrics={'collected':0,'attempted':0,'acknowledged':0,'pending':0,'blocked':0,'collection_error':None}
+            metrics={'collected':0,'attempted':0,'acknowledged':0,'pending':0,'blocked':0,'purged':0,'collection_error':None}
             if tick>=state['next_collection']:
                 # Reserve before collectors: restart cannot force another collection.
                 state['next_collection']=tick+self.settings.interval_seconds
@@ -127,6 +127,12 @@ class AgentRunner:
             with SnapshotQueue(self.settings.queue_dir,context,self.limits,storage_authorization=config.check_authorization_time,
                                payload_protector=self.protector) as queue:
                 metrics.update(retry_due(queue,sender,self.retry_policy,authorized=True,before_send=self.gate,clock=self.clock,max_items=1))
+                # The backend holds acknowledged snapshots; keeping them here would fill
+                # max_items and stop collection. Corrupted entries are never purged.
+                try:
+                    metrics['purged']=queue.purge_acknowledged(authorized=True)
+                except QueueIntegrityError:
+                    metrics['purged']=0
                 metrics['pending']=queue.connection.execute("SELECT count(*) FROM entries WHERE state='pending'").fetchone()[0]
                 metrics['blocked']=queue.connection.execute("SELECT count(*) FROM retry_schedule WHERE stopped=1").fetchone()[0]
             return metrics
