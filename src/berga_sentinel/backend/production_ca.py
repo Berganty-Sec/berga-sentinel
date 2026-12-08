@@ -94,12 +94,16 @@ def load_root(directory, password: bytes):
 
 
 def sign_server(root, key, csr_content: bytes, server_name, *, days=MAX_LEAF_DAYS, clock=None):
-    dns_name(server_name)
+    names = [server_name] if isinstance(server_name, str) else list(server_name)
+    if not 1 <= len(names) <= 8 or len(set(names)) != len(names):
+        raise ValueError('One to eight distinct server names required')
+    for name in names:
+        dns_name(name)
     tick = (clock or (lambda: datetime.now(timezone.utc)))()
     _check_ca(root, key, tick + timedelta(days=_leaf_days(days)))
     public_key = _client_public_key(csr_content)  # same RSA 2048-4096 rules as the agents
     return (x509.CertificateBuilder()
-            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, server_name)]))
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])]))
             .issuer_name(root.subject).public_key(public_key).serial_number(x509.random_serial_number())
             .not_valid_before(tick - timedelta(minutes=5)).not_valid_after(tick + timedelta(days=days))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
@@ -107,7 +111,7 @@ def sign_server(root, key, csr_content: bytes, server_name, *, days=MAX_LEAF_DAY
                 data_encipherment=False, key_agreement=False, key_cert_sign=False, crl_sign=False,
                 encipher_only=False, decipher_only=False), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(server_name)]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]), critical=False)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), critical=False)
             .sign(key, hashes.SHA256()))
@@ -153,7 +157,7 @@ def main(argv=None):
     server = commands.add_parser('sign-server', help='Sign a CSR generated on the server')
     server.add_argument('--ca-dir', type=Path, required=True)
     server.add_argument('--csr', type=Path, required=True)
-    server.add_argument('--server-name', required=True)
+    server.add_argument('--server-name', required=True, action='append', help='Repeat for each DNS name')
     server.add_argument('--output', type=Path, required=True)
     server.add_argument('--days', type=int, default=MAX_LEAF_DAYS)
     agents = commands.add_parser('sign-agents', help='Sign agent CSRs from the fleet manifest')
@@ -173,7 +177,7 @@ def main(argv=None):
         if args.command == 'sign-server':
             certificate = sign_server(ca, key, args.csr.read_bytes(), args.server_name, days=args.days)
             _write_new(args.output, certificate.public_bytes(serialization.Encoding.PEM))
-            print(json.dumps({'server_name': args.server_name, 'sha256_fingerprint': _fingerprint(certificate),
+            print(json.dumps({'server_names': args.server_name, 'sha256_fingerprint': _fingerprint(certificate),
                               'not_after': certificate.not_valid_after_utc.isoformat()}, indent=2))
             return
         issued = sign_agents(ca, key, _load_manifest(args.manifest), days=args.days)

@@ -89,6 +89,14 @@ class ProductionCATests(unittest.TestCase):
         self.assertFalse(certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
         self.assertNotIn('requested-name-is-ignored', certificate.subject.rfc4514_string())
 
+    def test_server_certificate_can_cover_several_names(self):
+        names = [SERVER, 'painel.example.test', 'id.example.test']
+        certificate = production_ca.sign_server(self.root, self.root_key, csr_for(_key()), names)
+        self.assertEqual(certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+                         .value.get_values_for_type(x509.DNSName), names)
+        with self.assertRaises(ValueError):
+            production_ca.sign_server(self.root, self.root_key, csr_for(_key()), [SERVER, SERVER])
+
     def test_server_signing_rejects_bad_input(self):
         ec_key = ec.generate_private_key(ec.SECP256R1())
         with self.assertRaises(ValueError):
