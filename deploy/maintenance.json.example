@@ -1,0 +1,20 @@
+{
+  "retention_days": 90,
+  "contact_policy": {"expected_interval_seconds": 900, "overdue_after_intervals": 2, "silent_after_seconds": 86400},
+  "alert_contact_states": ["silent"],
+  "alert_severities": ["Crítica", "Alta"],
+  "state_file": "/var/lib/berga-sentinel/alerts-state.json",
+  "email": {
+    "host": "smtp.example.com",
+    "port": 587,
+    "security": "starttls",
+    "username": "alertas@example.com",
+    "password_file": "/etc/berga-sentinel/smtp.password",
+    "sender": "alertas@example.com",
+    "recipients": ["soc@example.com"]
+  },
+  "webhook": {
+    "url": "https://hooks.example.com/sentinel",
+    "secret_file": "/etc/berga-sentinel/webhook.secret"
+  }
+}

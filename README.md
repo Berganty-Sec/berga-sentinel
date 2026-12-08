@@ -69,6 +69,7 @@ The existing operational instructions remain in the sections below.
 | Fleet enrollment and certificate renewal | Batch enrollment and renewal with an offline CA (`registry enroll-batch [--renew]`) |
 | Backend ingestion, worker, analyses, OIDC gateway and dashboard | Implemented; tested with a synthetic IdP, not yet with a customer IdP |
 | Backend backup, verification and restore | `admin backup`, `admin verify`, `admin restore` |
+| Data retention and alerts | 90-day purge by default, configurable; e-mail and webhook alerts for silent endpoints and high findings (`admin maintenance`) |
 | Windows installer and Ubuntu offline package | Built and tested in the lab; installer not code-signed |
 | Commercial terms, licence, signing, external IdP, pilot | **Pending owner decisions** (see below) |
 
@@ -84,8 +85,6 @@ provide:
 - Homologation with a real customer identity provider and a real Ubuntu server
   (TLS certificate, NGINX, systemd) and Windows service account.
 - A supervised pilot with a customer and an independent security review.
-- A data-retention period agreed with customers (the backend keeps every
-  snapshot until then).
 
 Third-party licences shipped with the packages are listed in
 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
