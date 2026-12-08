@@ -99,8 +99,10 @@ class CrashResilienceTests(unittest.TestCase):
             process.kill()  # SIGKILL on POSIX, TerminateProcess on Windows: no cleanup runs
             process.join(15)
             cycles = []
-            while receiver.poll(0):
-                try:
+            while True:
+                try:  # Windows reports the killed writer as a broken pipe, even from poll()
+                    if not receiver.poll(0):
+                        break
                     message = receiver.recv()
                 except (EOFError, OSError):
                     break
