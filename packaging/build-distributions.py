@@ -93,6 +93,7 @@ def main():
     if signing:
         for k,name in (('codesign_root_cer','BergaSentinel-CodeSigning-Root.cer'),('codesign_publisher_cer','BergaSentinel-CodeSigning-Publisher.cer')):
             shutil.copyfile(signing[k],out/name);files.append(out/name)
+        verifier=out/'CodeSigning.ps1';shutil.copyfile(root/'packaging/CodeSigning.ps1',verifier);codesign(root,[verifier],signing);files.append(verifier)
     (out/'SHA256SUMS.txt').write_text(''.join(sha(f)+'  '+f.relative_to(out).as_posix()+'\n' for f in files),encoding='ascii')
     (out/'DISTRIBUTION.json').write_text(json.dumps({'version':version,'status':'BUILT_NOT_OPERATIONALLY_HOMOLOGATED',
         'files':{f.relative_to(out).as_posix():sha(f) for f in files},'windows_installer':'managed .NET Framework executable, '+('Authenticode-signed by the private Sentinel signing CA (not publicly trusted)' if signing else 'unsigned'),

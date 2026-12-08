@@ -2,7 +2,8 @@
 
 ## Windows: sem instalação manual de Python
 Confira SHA256SUMS.txt antes de executar o EXE. O runtime está embutido.
-.NET Framework e Windows amd64 são pré-requisitos; instalador não assinado.
+.NET Framework e Windows amd64 são pré-requisitos. O instalador só é assinado
+quando o build recebe a CA de assinatura própria (ver docs/CODE_SIGNING.md).
 
     BergaSentinel-Agent-0.2.0rc1-x64.exe install --target DESTINO_EXCLUSIVO --config CONFIG_APROVADA.json
     BergaSentinel-Agent-0.2.0rc1-x64.exe update --target MESMO_DESTINO
@@ -254,7 +255,9 @@ com o cliente. O backup contém inventário e identidades dos clientes.
 
 
 ## Limites do instalador
-O EXE é x64, não assinado, requer .NET Framework 4.6+ e inclui CPython.
+O EXE é x64, requer .NET Framework 4.6+ e inclui CPython. A assinatura com a
+CA própria do Sentinel só é reconhecida onde o TI do cliente instala a raiz;
+não há certificado de confiança pública (ver docs/CODE_SIGNING.md).
 Não usa Python global nem provisiona certificados. O tar exige Python 3.12/venv
 existentes. Builds têm manifestos verificáveis; igualdade bit a bit de builds
 repetidos não é garantida. Direitos de redistribuição ainda exigem revisão.

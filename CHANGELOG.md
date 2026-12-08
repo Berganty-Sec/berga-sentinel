@@ -5,6 +5,11 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Assinatura de código com CA própria do Sentinel, separada da CA mTLS
+  (`packaging/CodeSigning.ps1`): o build assina instalador, host de serviço,
+  DLL e scripts, publica os certificados públicos no `SHA256SUMS.txt` e o TI do
+  cliente confia na raiz por GPO ou Intune. Não substitui um certificado
+  público para venda ampla. Guia em `docs/CODE_SIGNING.md`.
 - Expurgo automático dos dados antigos no backend, com 90 dias por padrão e
   prazo configurável (`admin maintenance` / `admin purge`).
 - Alertas por e-mail (TLS obrigatório) e por webhook HTTPS assinado com
