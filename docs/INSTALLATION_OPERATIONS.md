@@ -17,6 +17,27 @@ thumbprint de certificado existente, grupos explícitos, referência/responsáve
 propósito/expiração e três declarações separadas authorized_collection,
 authorized_storage e authorized_transmission. Não colocar chaves ou senhas nela.
 
+## Fila local criptografada (DPAPI)
+No Windows o runner grava cada snapshot da fila (`spool/queue.sqlite3`) cifrado com
+DPAPI no escopo da conta do serviço (`protect_queue`, padrão `true`). A cifra é
+vinculada ao cliente, agente, endpoint, URL e snapshot: um blob copiado para outra
+linha ou outra fila não abre, e qualquer byte alterado bloqueia a entrada
+(`payload_integrity_failed`) em vez de enviá-la. O envio ao backend continua sendo
+o JSON original, por mTLS. Entradas antigas em texto claro continuam legíveis.
+Ficam em claro só os metadados da fila: id do snapshot, digest, estado e horários.
+
+Limites: só quem roda como a conta do serviço (ou administrador que a personifique)
+consegue ler a fila, o que é o objetivo; trocar a conta do serviço deixa as entradas
+pendentes ilegíveis e elas ficam bloqueadas, assim como já ocorre com a chave CNG.
+Versões anteriores a esta não leem entradas cifradas: antes de um rollback, deixe
+a fila esvaziar (todas as entradas confirmadas) ou aceite que as pendentes fiquem
+bloqueadas. `protect_queue: false` desativa a cifra para novas entradas.
+
+O runner apaga da fila, a cada ciclo, as entradas já confirmadas (ACK) pelo
+backend. Antes desta versão elas ficavam guardadas e, ao atingir `max_items`
+(32, cerca de 8 h com intervalo de 15 min), a coleta parava com
+`queue_unavailable`. Entradas corrompidas nunca são apagadas automaticamente.
+
 Na primeira instalação é gerado UUID aleatório persistente em state/agent-id.txt.
 O administrador deve registrar esse UUID com cliente/endpoint/certificado no
 backend; não ocorre cadastro silencioso. Atualização preserva config/UUID/fila;
@@ -93,9 +114,32 @@ privado; não mudar usuário/ACL/certificado automaticamente no servidor existen
 3. Provisionar certificado CNG não exportável no contexto aprovado.
 4. Registrar public certificate/UUID/cliente/endpoint pela CLI backend.registry
    com --apply e confirmação APPLY REGISTRY; nunca transmitir chave privada.
+   Para vários endpoints, use o cadastro em lote (seção abaixo).
 5. Registrar operador OIDC pelo backend.admin register-operator; grant-read
    concede explicitamente apenas permissões necessárias ao cliente.
 6. Confirmar gates HTTPS/mTLS/OIDC/UDS e então autorizar execução periódica.
+
+## Cadastro em lote da frota (CA offline)
+Cada endpoint gera a chave CNG não exportável e o CSR com
+`lab/mtls/Create-ClientRequest.ps1` (ou `certreq`). O operador junta os CSRs e um
+manifesto JSON, numa máquina administrativa onde a chave da CA fica offline:
+
+    [{"client_id": "UUID", "endpoint_id": "UUID", "agent_id": "UUID do state/agent-id.txt",
+      "csr_file": "endpoint-01.csr"}]
+
+    python -m berga_sentinel.backend.registry --database BANCO enroll-batch \
+      --manifest manifest.json --ca-certificate ca.pem --ca-key ca.key.pem \
+      --output PASTA_NOVA --days 365
+
+Sem `--apply` o comando só valida (CSRs, UUIDs, duplicados, agentes já cadastrados)
+e não assina nada. Com `--apply`, depois de `APPLY REGISTRY` e da senha da CA,
+assina todos e registra todos numa única transação: se um falhar, nenhum entra.
+A pasta de saída recebe `<agent_id>.pem` (certificado público, para instalar no
+endpoint) e `enrollment.json` com o thumbprint SHA-1 (campo `thumbprint` do agente)
+e o fingerprint SHA-256. Só aceita RSA 2048–4096; validade máxima de 397 dias; o
+nome pedido no CSR é ignorado (CN = `berga-agent-<agent_id>`). Revogar um endpoint:
+`registry --apply disable --agent-id UUID` ou `--fingerprint SHA256`; o backend
+recusa a credencial na hora, mesmo com o certificado ainda válido na CA.
 
 ## Falhas e recuperação
 - Fila cheia: não aumentar limites sem avaliar retenção; coletor não deve burlar reserva.

@@ -462,3 +462,4 @@ body { background:var(--background); color:var(--text); font-family:Segoe UI,Ari
 
 
 .technical-shell .badge.critical { background:#38222a;border-color:#895560;color:#f1bac1; }
+.technical-shell .contact-line { display:block;margin-top:4px; }

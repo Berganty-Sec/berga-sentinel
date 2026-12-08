@@ -24,7 +24,7 @@ from .worker_storage import require_worker_schema
 
 def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: str,
                          cursor_secret: bytes, max_response_bytes=256 * 1024,
-                         clock=lambda: datetime.now(timezone.utc)):
+                         clock=lambda: datetime.now(timezone.utc), contact_policy=None):
     """Explicit factory. All schemas must already exist; no migration or service."""
     if not callable(clock):
         raise ValueError('Explicit dashboard clock required')
@@ -32,7 +32,8 @@ def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: st
     auth = OperatorProxyAuthentication(repository, gateway_secret=gateway_secret, issuer=issuer)
     if cursor_secret == bytes.fromhex(gateway_secret):
         raise ValueError('Gateway and pagination keys must be distinct')
-    reader = DashboardReader(repository, cursor_secret=cursor_secret, max_response_bytes=max_response_bytes)
+    reader = DashboardReader(repository, cursor_secret=cursor_secret, max_response_bytes=max_response_bytes,
+                             contact_policy=contact_policy)
     with repository._connection() as db:
         require_operator_schema(db)
         require_processing_schema(db)

@@ -1,17 +1,30 @@
-"""Local administrative authorization; no HTTP enrollment or automatic activation."""
+"""Local administrative authorization; no HTTP enrollment or automatic activation.
+
+Fleet enrollment is a local batch operation: the operator signs many agent
+CSRs with an offline CA and registers them in one transaction. The CA key is
+read only for that command and never reaches a network service.
+"""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import getpass
+import json
+import os
 from pathlib import Path
 import re
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
-from cryptography.x509.oid import ExtendedKeyUsageOID
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from ..agent.models import canonical_uuid
 from .models import AgentPrincipal, UnauthorizedAgent, StorageUnavailable, StorageCapacityExceeded
 from .storage import SQLiteSnapshotRepository
 from .migrations import migrate, require_migrated
+from ..mtls_lab.pki import CSR_MAX_BYTES, normalize_csr
+
+MAX_BATCH = 500
+MAX_CERTIFICATE_DAYS = 397
 
 
 def certificate_fingerprint(content: bytes):
@@ -81,6 +94,120 @@ class AgentRegistry:
             db.commit()
 
 
+def _client_public_key(csr_content):
+    csr = x509.load_der_x509_csr(normalize_csr(csr_content))
+    key = csr.public_key()
+    if (not csr.is_signature_valid or not isinstance(key, rsa.RSAPublicKey)
+            or not 2048 <= key.key_size <= 4096 or key.public_numbers().e != 65537):
+        raise ValueError('Invalid RSA CSR')
+    return key
+
+
+def _check_ca(ca, ca_key, not_after):
+    try:
+        constraints = ca.extensions.get_extension_for_class(x509.BasicConstraints).value
+    except x509.ExtensionNotFound:
+        raise ValueError('CA certificate required') from None
+    if (not constraints.ca or not isinstance(ca_key, rsa.RSAPrivateKey)
+            or ca_key.public_key().public_numbers() != ca.public_key().public_numbers()):
+        raise ValueError('CA certificate and key do not match')
+    if ca.not_valid_after_utc < not_after:
+        raise ValueError('CA expires before the client certificates')
+
+
+def _issue(ca, ca_key, public_key, agent_id, tick, days):
+    return (x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'berga-agent-' + agent_id)]))
+        .issuer_name(ca.subject).public_key(public_key).serial_number(x509.random_serial_number())
+        .not_valid_before(tick - timedelta(minutes=5)).not_valid_after(tick + timedelta(days=days))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False, key_encipherment=True,
+            data_encipherment=False, key_agreement=False, key_cert_sign=False, crl_sign=False,
+            encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+        .sign(ca_key, hashes.SHA256()))
+
+
+def plan_batch(repository, requests):
+    """Validate a whole batch without signing or writing. Returns the normalized rows."""
+    if not isinstance(requests, list) or not 1 <= len(requests) <= MAX_BATCH:
+        raise ValueError(f'Batch must hold 1..{MAX_BATCH} requests')
+    rows, seen_agents, seen_endpoints = [], set(), set()
+    for item in requests:
+        if not isinstance(item, dict) or set(item) != {'client_id', 'endpoint_id', 'agent_id', 'csr'}:
+            raise ValueError('Each request needs exactly client_id, endpoint_id, agent_id and csr')
+        ids = [canonical_uuid(item[k]) for k in ('client_id', 'endpoint_id', 'agent_id')]
+        if ids != [item['client_id'], item['endpoint_id'], item['agent_id']]:
+            raise ValueError('Canonical lowercase UUIDs required')
+        if item['agent_id'] in seen_agents or (item['client_id'], item['endpoint_id']) in seen_endpoints:
+            raise ValueError('Agent or endpoint repeated in batch')
+        seen_agents.add(item['agent_id'])
+        seen_endpoints.add((item['client_id'], item['endpoint_id']))
+        if not isinstance(item['csr'], bytes) or len(item['csr']) > CSR_MAX_BYTES:
+            raise ValueError('CSR missing or too large')
+        rows.append({**item, 'public_key': _client_public_key(item['csr'])})
+    with repository._connection() as db:
+        for row in rows:
+            if db.execute('SELECT 1 FROM agents WHERE agent_id=? OR (client_id=? AND endpoint_id=?)',
+                          (row['agent_id'], row['client_id'], row['endpoint_id'])).fetchone():
+                raise ValueError('Agent or endpoint already registered; enroll only new agents')
+    return rows
+
+
+def enroll_batch(repository, requests, ca_certificate: bytes, ca_key, *, days=365, clock=None):
+    """Sign every CSR and register every agent atomically: all or nothing."""
+    if type(days) is not int or not 1 <= days <= MAX_CERTIFICATE_DAYS:
+        raise ValueError(f'Certificate validity must be 1..{MAX_CERTIFICATE_DAYS} days')
+    tick = (clock or (lambda: datetime.now(timezone.utc)))()
+    ca = x509.load_pem_x509_certificate(ca_certificate)
+    _check_ca(ca, ca_key, tick + timedelta(days=days))
+    rows = plan_batch(repository, requests)
+    issued = []
+    for row in rows:
+        certificate = _issue(ca, ca_key, row['public_key'], row['agent_id'], tick, days)
+        pem = certificate.public_bytes(serialization.Encoding.PEM)
+        issued.append({'client_id': row['client_id'], 'endpoint_id': row['endpoint_id'],
+                       'agent_id': row['agent_id'], 'certificate': pem,
+                       'fingerprint': certificate.fingerprint(hashes.SHA256()).hex(),
+                       'thumbprint': certificate.fingerprint(hashes.SHA1()).hex(),
+                       'not_after': certificate.not_valid_after_utc.isoformat()})
+    with repository._connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        for entry in issued:
+            if db.execute('SELECT 1 FROM agents WHERE agent_id=? OR (client_id=? AND endpoint_id=?)',
+                          (entry['agent_id'], entry['client_id'], entry['endpoint_id'])).fetchone():
+                raise ValueError('Agent or endpoint registered concurrently; batch not applied')
+            db.execute('INSERT INTO agents VALUES (?,?,?,1)', (entry['agent_id'], entry['client_id'], entry['endpoint_id']))
+            db.execute('INSERT INTO credentials VALUES (?,?,1)', (entry['fingerprint'], entry['agent_id']))
+        db.commit()
+    return issued
+
+
+def _load_manifest(path):
+    path = Path(path)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, list):
+        raise ValueError('Manifest must be a JSON list')
+    requests = []
+    for item in data:
+        if not isinstance(item, dict) or set(item) != {'client_id', 'endpoint_id', 'agent_id', 'csr_file'}:
+            raise ValueError('Manifest entries need client_id, endpoint_id, agent_id and csr_file')
+        csr = Path(item['csr_file'])
+        csr = csr if csr.is_absolute() else path.parent / csr
+        requests.append({'client_id': item['client_id'], 'endpoint_id': item['endpoint_id'],
+                         'agent_id': item['agent_id'], 'csr': csr.read_bytes()})
+    return requests
+
+
+def _write_private(path, content):
+    with Path(path).open('xb') as stream:  # never overwrite an issued certificate or summary
+        if os.name == 'posix':
+            os.chmod(path, 0o600)
+        stream.write(content)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Local admin; no network, key export or enrollment')
     parser.add_argument('--database', type=Path, required=True)
@@ -95,7 +222,21 @@ def main():
     choice = disable.add_mutually_exclusive_group(required=True)
     choice.add_argument('--agent-id')
     choice.add_argument('--fingerprint')
+    batch = commands.add_parser('enroll-batch', help='Sign agent CSRs with the offline CA and register them atomically')
+    batch.add_argument('--manifest', type=Path, required=True)
+    batch.add_argument('--ca-certificate', type=Path, required=True)
+    batch.add_argument('--ca-key', type=Path, required=True)
+    batch.add_argument('--output', type=Path, required=True, help='New directory for issued certificates')
+    batch.add_argument('--days', type=int, default=365)
     args = parser.parse_args()
+    if args.operation == 'enroll-batch' and not args.apply:
+        try:
+            require_migrated(SQLiteSnapshotRepository(args.database))
+            rows = plan_batch(SQLiteSnapshotRepository(args.database), _load_manifest(args.manifest))
+        except (ValueError, OSError, StorageUnavailable):
+            parser.exit(1, 'Batch rejected: fix the manifest or CSRs; nothing was signed or registered.\n')
+        print(json.dumps({'status': 'preview', 'agents': len(rows), 'changes_applied': False}))
+        return
     if not args.apply:
         print('Preview only; no database changes. Review command, add --apply and confirm.')
         return
@@ -111,9 +252,21 @@ def main():
             registry = AgentRegistry(repository)
             if args.operation == 'register':
                 registry.register(args.certificate.read_bytes(), args.client_id, args.endpoint_id, args.agent_id)
+            elif args.operation == 'enroll-batch':
+                requests = _load_manifest(args.manifest)
+                password = getpass.getpass('CA key passphrase (not logged): ').encode() or None
+                ca_key = serialization.load_pem_private_key(args.ca_key.read_bytes(), password)
+                plan_batch(repository, requests)  # fail before creating anything
+                args.output.mkdir(mode=0o700)
+                issued = enroll_batch(repository, requests, args.ca_certificate.read_bytes(), ca_key, days=args.days)
+                for entry in issued:
+                    _write_private(args.output / (entry['agent_id'] + '.pem'), entry['certificate'])
+                summary = [{k: v for k, v in entry.items() if k != 'certificate'} for entry in issued]
+                _write_private(args.output / 'enrollment.json', json.dumps(summary, indent=2).encode())
+                print(json.dumps({'status': 'applied', 'agents': len(issued)}))
             else:
                 registry.disable(agent_id=args.agent_id, fingerprint=args.fingerprint)
-    except (ValueError, OSError, StorageUnavailable, StorageCapacityExceeded, x509.ExtensionNotFound):
+    except (ValueError, TypeError, OSError, StorageUnavailable, StorageCapacityExceeded, x509.ExtensionNotFound):
         parser.exit(1, 'Administrative operation failed; no sensitive details logged.\n')
     print('Administrative operation completed.')
 

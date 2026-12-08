@@ -15,8 +15,8 @@ from .delivery import DeliveryConfig
 from .local_storage import load_existing_identity
 from .models import strict_json
 from .policy import CollectionPolicy
-from .queue import SnapshotQueue, QueueContext, QueueLimits, QueueFull
-from .queue_security import QueueSecurity, ExclusiveQueueLock, _local_path, QueueBusy
+from .queue import SnapshotQueue, QueueContext, QueueLimits, QueueFull, QueueIntegrityError
+from .queue_security import QueueSecurity, ExclusiveQueueLock, _local_path, QueueBusy, DpapiProtector
 from .queued_delivery import collect_and_queue
 from .retry import RetryPolicy, retry_due
 from .transport.https import WinHttpSnapshotTransport
@@ -29,6 +29,8 @@ class RunnerSettings:
     control_dir: Path
     interval_seconds: int = 900
     poll_seconds: int = 30
+    # Encrypt queued payloads at rest with DPAPI (service account scope). Windows only.
+    protect_queue: bool = os.name == 'nt'
 
     def __post_init__(self):
         if not isinstance(self.delivery, DeliveryConfig) or self.delivery.output is not None:
@@ -37,6 +39,8 @@ class RunnerSettings:
             raise ValueError('Collection interval must be 60..86400')
         if type(self.poll_seconds) is not int or not 1 <= self.poll_seconds <= 60:
             raise ValueError('Polling interval must be 1..60')
+        if type(self.protect_queue) is not bool or (self.protect_queue and os.name != 'nt'):
+            raise ValueError('Queue protection requires Windows DPAPI')
         a,b=self.queue_dir.resolve(),self.control_dir.resolve()
         if a==b or a in b.parents or b in a.parents:
             raise ValueError('Separate non-nested control and spool required')
@@ -48,7 +52,7 @@ def load_settings(path):
         'identity_file','queue_dir','control_dir','authorization_reference',
         'authorization_responsible','purpose','authorization_until',
         'authorized_collection','authorized_storage','authorized_transmission'}
-    if not isinstance(data,dict) or not required<=data.keys() or data.keys()-required-{'interval_seconds','poll_seconds'}:
+    if not isinstance(data,dict) or not required<=data.keys() or data.keys()-required-{'interval_seconds','poll_seconds','protect_queue'}:
         raise ValueError('Complete runner configuration required')
     if any(data[k] is not True for k in ('authorized_collection','authorized_storage','authorized_transmission')):
         raise ValueError('Separate local authorization declarations required')
@@ -60,7 +64,8 @@ def load_settings(path):
     delivery=DeliveryConfig(paths[0],data['agent_id'],data['client_id'],data['endpoint_id'],
         data['url'],data['thumbprint'],CollectionPolicy(frozenset(data['groups'])),
         data['authorization_reference'],data['authorization_responsible'],data['purpose'],data['authorization_until'])
-    return RunnerSettings(delivery,*paths[1:],data.get('interval_seconds',900),data.get('poll_seconds',30))
+    return RunnerSettings(delivery,*paths[1:],data.get('interval_seconds',900),data.get('poll_seconds',30),
+        data.get('protect_queue',os.name=='nt'))
 
 
 class AgentRunner:
@@ -69,6 +74,7 @@ class AgentRunner:
             raise ValueError('Explicit runner settings required')
         self.settings=settings;self.retry_policy=retry_policy or RetryPolicy()
         self.limits=limits or QueueLimits();self.clock=clock
+        self.protector=DpapiProtector() if settings.protect_queue else None
 
     def gate(self):
         config=self.settings.delivery;config.check_authorization_time()
@@ -95,7 +101,7 @@ class AgentRunner:
                     raise ValueError('Existing scheduler state differs')
             else:
                 state={'version':1,'binding':binding,'next_collection':0}
-            metrics={'collected':0,'attempted':0,'acknowledged':0,'pending':0,'blocked':0,'collection_error':None}
+            metrics={'collected':0,'attempted':0,'acknowledged':0,'pending':0,'blocked':0,'purged':0,'collection_error':None}
             if tick>=state['next_collection']:
                 # Reserve before collectors: restart cannot force another collection.
                 state['next_collection']=tick+self.settings.interval_seconds
@@ -108,7 +114,7 @@ class AgentRunner:
                     pending.unlink(missing_ok=True) # only this invocation's temporary file
                 try:
                     collect_and_queue(config,self.settings.queue_dir,authorized_collection=True,
-                        authorized_storage=True,collectors=collectors,limits=self.limits)
+                        authorized_storage=True,collectors=collectors,limits=self.limits,payload_protector=self.protector)
                     metrics['collected']=1
                 except (QueueFull,QueueBusy):
                     metrics['collection_error']='queue_unavailable'
@@ -118,8 +124,15 @@ class AgentRunner:
             arguments={'endpoint_id':config.endpoint_id,'expected_client_id':config.client_id,'max_bytes':self.limits.max_snapshot_bytes}
             if requester is not None:arguments['requester']=requester
             sender=WinHttpSnapshotTransport(config.url,config.thumbprint,**arguments)
-            with SnapshotQueue(self.settings.queue_dir,context,self.limits,storage_authorization=config.check_authorization_time) as queue:
+            with SnapshotQueue(self.settings.queue_dir,context,self.limits,storage_authorization=config.check_authorization_time,
+                               payload_protector=self.protector) as queue:
                 metrics.update(retry_due(queue,sender,self.retry_policy,authorized=True,before_send=self.gate,clock=self.clock,max_items=1))
+                # The backend holds acknowledged snapshots; keeping them here would fill
+                # max_items and stop collection. Corrupted entries are never purged.
+                try:
+                    metrics['purged']=queue.purge_acknowledged(authorized=True)
+                except QueueIntegrityError:
+                    metrics['purged']=0
                 metrics['pending']=queue.connection.execute("SELECT count(*) FROM entries WHERE state='pending'").fetchone()[0]
                 metrics['blocked']=queue.connection.execute("SELECT count(*) FROM retry_schedule WHERE stopped=1").fetchone()[0]
             return metrics

@@ -58,6 +58,7 @@ class InstallerServiceBoundaryTests(unittest.TestCase):
             self.assertRaises(PermissionError,manager.prepare_agent_controls,self.root)
     def test_existing_stop_is_not_overwritten(self):
         manager.prepare_agent_controls(self.root);marker=self.root/'state/control/service.stop';marker.write_bytes(b'PREEXISTING')
+        if os.name!='nt':marker.chmod(0o600)  # private control dir rejects group/other bits on POSIX
         manager.uninstall(self.root);self.assertEqual(marker.read_bytes(),b'PREEXISTING')
     def payload(self,content):
         folder=self.parent/('payload-'+content);folder.mkdir();(folder/'public.txt').write_bytes(content.encode())

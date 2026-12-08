@@ -16,5 +16,6 @@
   "jwks_cache_seconds": 300,
   "jwks_refresh_seconds": 15,
   "request_timeout_seconds": 5,
-  "max_response_bytes": 262144
+  "max_response_bytes": 262144,
+  "agent_interval_seconds": 900
 }

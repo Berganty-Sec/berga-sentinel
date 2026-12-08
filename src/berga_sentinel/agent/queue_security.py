@@ -1,6 +1,10 @@
-"""Private local queue directory and OS-owned exclusive lock. No key material."""
+"""Private local queue directory, OS-owned exclusive lock and DPAPI payload protection.
+
+No key material is held here: DPAPI keys stay with the Windows account.
+"""
 import ctypes
 from ctypes import wintypes
+import json
 import math
 import os
 from pathlib import Path
@@ -195,7 +199,10 @@ class QueueSecurity:
             if not directory.exists():
                 self.windows.create(directory)
         elif not directory.exists():
-            directory.mkdir(mode=0o700)
+            try:
+                directory.mkdir(mode=0o700)
+            except FileExistsError:
+                pass  # another process won the race, as CreateDirectoryW tolerates on Windows; verified below
         self.verify(directory, directory=True)
         return directory
 
@@ -265,3 +272,91 @@ class ExclusiveQueueLock:
         # Closing the handle releases the OS lock, including after process death.
         self.stream.close()
         self.stream = None
+
+
+# --- At-rest protection of queued snapshot payloads with Windows DPAPI ---------
+# Protected payloads are bound to the Windows account that wrote them (the
+# agent's service account) and, through the DPAPI entropy, to the queue context
+# and snapshot id, so a blob copied to another row or queue does not decrypt.
+# DPAPI also authenticates the blob: any byte change makes unprotect fail.
+#
+# Nothing is loaded at import time; ctypes libraries are opened on first use.
+
+MAGIC = b'BSDPAPI1\x00'
+_CRYPTPROTECT_UI_FORBIDDEN = 0x1
+_MAX_BLOB_BYTES = 64 * 1024 * 1024
+
+
+class PayloadProtectionError(Exception):
+    """The payload could not be protected or recovered; never fall back to plaintext."""
+
+
+def is_protected(payload):
+    return isinstance(payload, (bytes, bytearray, memoryview)) and bytes(payload[:len(MAGIC)]) == MAGIC
+
+
+def payload_entropy(context, snapshot_id):
+    """Secondary entropy: binds a blob to one queue context and snapshot."""
+    return json.dumps(['berga-sentinel-queue-payload', 1, context.client_id, context.agent_id,
+                       context.endpoint_id, context.url, snapshot_id],
+                      separators=(',', ':')).encode('ascii')
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = [('cbData', ctypes.c_uint32), ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+
+class DpapiProtector:
+    """CryptProtectData/CryptUnprotectData in the current user's scope."""
+    name = 'dpapi'
+
+    def __init__(self, *, crypt32=None, kernel32=None):
+        self._crypt32, self._kernel32 = crypt32, kernel32
+
+    def _libraries(self):
+        if self._crypt32 is None:
+            if os.name != 'nt':
+                raise PayloadProtectionError('payload_protection_unavailable')
+            crypt32 = ctypes.WinDLL('crypt32', use_last_error=True)
+            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            blob = ctypes.POINTER(_Blob)
+            for function in (crypt32.CryptProtectData, crypt32.CryptUnprotectData):
+                function.restype = wintypes.BOOL
+            crypt32.CryptProtectData.argtypes = [blob, wintypes.LPCWSTR, blob, ctypes.c_void_p,
+                                                 ctypes.c_void_p, wintypes.DWORD, blob]
+            crypt32.CryptUnprotectData.argtypes = [blob, ctypes.POINTER(wintypes.LPWSTR), blob, ctypes.c_void_p,
+                                                   ctypes.c_void_p, wintypes.DWORD, blob]
+            kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+            kernel32.LocalFree.restype = ctypes.c_void_p
+            self._crypt32, self._kernel32 = crypt32, kernel32
+        return self._crypt32, self._kernel32
+
+    @staticmethod
+    def _input(data):
+        buffer = ctypes.create_string_buffer(bytes(data), len(data))
+        return _Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer
+
+    def _call(self, function, data, entropy):
+        crypt32, kernel32 = self._libraries()
+        # The ctypes buffers stay referenced by these locals until the call returns.
+        source, _source_buffer = self._input(data)
+        extra, _entropy_buffer = self._input(entropy)
+        output = _Blob()
+        if not function(crypt32)(ctypes.byref(source), None, ctypes.byref(extra), None, None,
+                                 _CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(output)):
+            raise PayloadProtectionError('payload_protection_failed')
+        try:
+            return ctypes.string_at(output.pbData, output.cbData)
+        finally:
+            kernel32.LocalFree(ctypes.cast(output.pbData, ctypes.c_void_p))
+
+    def protect(self, data, entropy):
+        if not isinstance(data, bytes) or not data or not isinstance(entropy, bytes) or not entropy:
+            raise PayloadProtectionError('payload_protection_input')
+        return MAGIC + self._call(lambda c: c.CryptProtectData, data, entropy)
+
+    def unprotect(self, payload, entropy):
+        payload = bytes(payload)
+        if not is_protected(payload) or len(payload) > _MAX_BLOB_BYTES or not isinstance(entropy, bytes):
+            raise PayloadProtectionError('payload_protection_input')
+        return self._call(lambda c: c.CryptUnprotectData, payload[len(MAGIC):], entropy)

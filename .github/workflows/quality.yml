@@ -23,13 +23,13 @@ jobs:
       - if: matrix.profile != 'legacy'
         run: python ci/require-approved-lock.py ${{ matrix.profile }}
       - if: matrix.profile != 'legacy'
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements/${{ matrix.profile }}.lock.txt
+        run: 'python -m pip install --require-hashes --only-binary=:all: -r requirements/${{ matrix.profile }}.lock.txt'
       - if: matrix.profile != 'legacy'
         run: python -m pip install --no-deps --no-build-isolation -e .
       - if: matrix.profile == 'legacy'
         run: python -m pip install -e ".[dev,backend-test,mtls-lab-test]"
       - if: matrix.profile == 'legacy'
-        run: python -m pip install setuptools==84.0.0 packaging==26.3
+        run: python -m pip install setuptools==84.1.0 packaging==26.3
       - run: python -B tests/run_offline.py
       - run: python -B ci/build-wheel.py --out .test-tmp/wheels
       - run: python -B ci/verify-wheel.py .test-tmp/wheels
@@ -57,7 +57,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python ci/require-approved-lock.py linux-py312
-      - run: python -m pip install --require-hashes --only-binary=:all: -r requirements/linux-py312.lock.txt
+      - run: 'python -m pip install --require-hashes --only-binary=:all: -r requirements/linux-py312.lock.txt'
       - run: python -m pip install --no-deps --no-build-isolation -e .
       - run: python -B tests/run_offline.py
       - run: python -B tests/gateway_uds_lab.py

@@ -46,6 +46,8 @@ class GatewayConfig:
     request_timeout_seconds: float = 5
     max_response_bytes: int = 256 * 1024
     oidc_ca_file: Path | None = None
+    # Agent collection interval (runner interval_seconds); drives overdue/silent contact flags.
+    agent_interval_seconds: int = 900
 
     def __post_init__(self):
         https_url(self.issuer)
@@ -66,7 +68,8 @@ class GatewayConfig:
             raise ValueError('Explicit environment required')
         for name, lower, upper in (('session_seconds', 30, 900), ('flow_seconds', 30, 300),
                                    ('jwks_cache_seconds', 30, 3600), ('jwks_refresh_seconds', 1, 300),
-                                   ('max_response_bytes', 8192, 1024 * 1024)):
+                                   ('max_response_bytes', 8192, 1024 * 1024),
+                                   ('agent_interval_seconds', 60, 86400)):
             if type(getattr(self, name)) is not int or not lower <= getattr(self, name) <= upper:
                 raise ValueError('Invalid gateway bound')
         if self.jwks_refresh_seconds > self.jwks_cache_seconds:
@@ -129,7 +132,8 @@ def load_config(path):
     allowed = {'issuer', 'client_id', 'redirect_uri', 'database', 'api_socket',
                'client_secret_file', 'gateway_secret_file', 'session_key_file', 'environment',
                'session_seconds', 'flow_seconds', 'jwks_cache_seconds', 'jwks_refresh_seconds',
-               'request_timeout_seconds', 'max_response_bytes', 'tls_certificate_file', 'tls_key_file', 'cursor_key_file', 'oidc_ca_file'}
+               'request_timeout_seconds', 'max_response_bytes', 'tls_certificate_file', 'tls_key_file', 'cursor_key_file', 'oidc_ca_file',
+               'agent_interval_seconds'}
     if not isinstance(raw, dict) or not raw.keys() <= allowed:
         raise ValueError('Unknown gateway configuration')
     config_values = {k: v for k, v in raw.items() if not k.endswith('_file')}

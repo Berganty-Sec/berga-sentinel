@@ -14,7 +14,7 @@ from .transport.https import WinHttpSnapshotTransport
 
 def collect_and_queue(config: DeliveryConfig, directory: Path, *, authorized_collection=False,
                       authorized_storage=False, send_once=False, authorized_transmission=False,
-                      limits=None, collectors=None, requester=None):
+                      limits=None, collectors=None, requester=None, payload_protector=None):
     """Local flags record operator declarations, never prove customer consent.
 
     Storage authorization is distinct from collection and transmission; obtain
@@ -48,8 +48,8 @@ def collect_and_queue(config: DeliveryConfig, directory: Path, *, authorized_col
         raise ValueError('Local export must be outside the dedicated queue directory')
     limits = limits or QueueLimits()
     context = QueueContext(config.client_id, config.agent_id, config.endpoint_id, config.url)
-    with SnapshotQueue(directory, context, limits,
-                       storage_authorization=config.check_authorization_time) as queue:
+    with SnapshotQueue(directory, context, limits, storage_authorization=config.check_authorization_time,
+                       payload_protector=payload_protector) as queue:
         reservation = queue.reserve()  # no collector instantiated before durable reservation
         try:
             config.check_authorization_time()

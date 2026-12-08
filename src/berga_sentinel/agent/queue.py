@@ -10,7 +10,8 @@ import sqlite3
 from uuid import uuid4
 
 from .models import AgentSnapshot, canonical_uuid, encode, now, byte_limit, timestamp, MAX_SNAPSHOT_BYTES
-from .queue_security import QueueSecurity, ExclusiveQueueLock
+from .queue_security import (QueueSecurity, ExclusiveQueueLock, DpapiProtector, PayloadProtectionError,
+                             is_protected, payload_entropy)
 from .transport.winhttp import validate_target
 
 
@@ -107,7 +108,8 @@ class SnapshotQueue:
     Dedicated directory; no migration on open, automatic repair or WAL support.
     Only validated payloads can leave through claim/deliver_once.
     """
-    def __init__(self, directory: Path, context: QueueContext, limits=None, *, storage_authorization=None):
+    def __init__(self, directory: Path, context: QueueContext, limits=None, *, storage_authorization=None,
+                 payload_protector=None):
         if not isinstance(context, QueueContext):
             raise ValueError('Explicit queue context required')
         self.directory, self.context = Path(directory), context
@@ -118,6 +120,13 @@ class SnapshotQueue:
         if storage_authorization is not None and not callable(storage_authorization):
             raise ValueError('Invalid storage authorization validator')
         self._storage_authorization = storage_authorization
+        # New payloads are written protected only when a protector is given.
+        # Protected payloads are always readable: on Windows DPAPI is opened lazily.
+        if payload_protector is not None and not (callable(getattr(payload_protector, 'protect', None))
+                                                   and callable(getattr(payload_protector, 'unprotect', None))):
+            raise ValueError('Invalid payload protector')
+        self._protector = payload_protector
+        self._reader = None
         self.connection = None
         self.lock = None
         self._used = False
@@ -276,21 +285,26 @@ class SnapshotQueue:
             raise QueueIntegrityError('queue_snapshot_identity')
         payload = snapshot.to_json(self.limits.max_snapshot_bytes)
         digest = snapshot_digest(snapshot)
+        stored = self._protect(payload, snapshot.snapshot_id)
         with self._transaction(before_commit=self._storage_authorization):
             budget = self.connection.execute('SELECT budget FROM reservations WHERE id=?', (reservation,)).fetchone()
             if budget is None or len(payload) > budget[0]:
                 raise QueueIntegrityError('queue_reservation_invalid')
             previous = self.connection.execute('SELECT payload,digest,state FROM entries WHERE snapshot_id=?', (snapshot.snapshot_id,)).fetchone()
             if previous is not None:
-                if previous[:2] != (payload, digest) or previous[2] == 'blocked':
+                try:
+                    previous_payload = self._plaintext(previous[0], snapshot.snapshot_id)
+                except PayloadProtectionError:
+                    previous_payload = None
+                if (previous_payload, previous[1]) != (payload, digest) or previous[2] == 'blocked':
                     raise QueueIntegrityError('queue_snapshot_conflict')
             else:
                 items, size = self.connection.execute('SELECT count(*),coalesce(sum(length(payload)),0) FROM entries').fetchone()
                 reserved, total = self.connection.execute('SELECT count(*),coalesce(sum(budget),0) FROM reservations').fetchone()
-                if items + reserved > self.limits.max_items or size + total - budget[0] + len(payload) > self.limits.max_payload_bytes:
+                if items + reserved > self.limits.max_items or size + total - budget[0] + len(stored) > self.limits.max_payload_bytes:
                     raise QueueFull('queue_capacity_exhausted')
                 self.connection.execute('INSERT INTO entries VALUES(?,?,?,?,?,?,?)',
-                    (snapshot.snapshot_id, payload, digest, 'pending', now(), None, None))
+                    (snapshot.snapshot_id, stored, digest, 'pending', now(), None, None))
             self.connection.execute('DELETE FROM reservations WHERE id=?', (reservation,))
         return snapshot.snapshot_id
 
@@ -302,21 +316,42 @@ class SnapshotQueue:
             raise QueueIntegrityError('queue_reference_missing')
         try:
             canonical_uuid(reference)
-            snapshot = AgentSnapshot.from_json(row[0], MAX_SNAPSHOT_BYTES)
+            payload = self._plaintext(row[0], reference)
+            snapshot = AgentSnapshot.from_json(payload, MAX_SNAPSHOT_BYTES)
             timestamp(row[3])
             if (snapshot.snapshot_id != reference or snapshot.identity.agent_id.value != self.context.agent_id
-                    or snapshot_digest(snapshot) != row[1] or snapshot.to_json(MAX_SNAPSHOT_BYTES) != row[0]
+                    or snapshot_digest(snapshot) != row[1] or snapshot.to_json(MAX_SNAPSHOT_BYTES) != payload
                     or row[2] not in {'pending', 'in_flight', 'acknowledged'}
                     or row[5] not in {None, 'delivery_unconfirmed'}
                     or (row[2] == 'acknowledged') != (row[4] is not None)):
                 raise ValueError('invalid')
             if row[4] is not None:
                 timestamp(row[4])
-        except (ValueError, TypeError, UnicodeError):
+        except (ValueError, TypeError, UnicodeError, PayloadProtectionError):
+            # A protected blob that fails DPAPI (tampered, or written by another account) is blocked too.
             with self._transaction():
                 self.connection.execute("UPDATE entries SET state='blocked',error='payload_integrity_failed' WHERE snapshot_id=?", (reference,))
             raise QueueIntegrityError('queue_payload_integrity_failed') from None
         return snapshot, row[2]
+
+    def _protect(self, payload, snapshot_id):
+        if self._protector is None:
+            return payload
+        try:
+            stored = self._protector.protect(payload, payload_entropy(self.context, snapshot_id))
+        except PayloadProtectionError:
+            raise QueueStorageError('queue_payload_protection_unavailable') from None
+        if not is_protected(stored) or self._protector.unprotect(stored, payload_entropy(self.context, snapshot_id)) != payload:
+            raise QueueStorageError('queue_payload_protection_unavailable')
+        return stored
+
+    def _plaintext(self, stored, snapshot_id):
+        if not is_protected(stored):
+            return stored  # queues written before protection, or with it disabled
+        reader = self._protector or self._reader
+        if reader is None:
+            reader = self._reader = DpapiProtector()
+        return reader.unprotect(stored, payload_entropy(self.context, snapshot_id))
 
     @_database_errors
     def claim(self, reference, context):

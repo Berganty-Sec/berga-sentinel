@@ -211,6 +211,12 @@ A ferramenta confirma assinatura do CSR e ignora assunto/extensões solicitados,
 atribuindo somente alias fictício, `CA=False` e `clientAuth`. Não demonstra
 não-exportabilidade da chave remota; essa propriedade é verificada na VM.
 
+`sign-csr` aceita o CSR como o Windows o produz: BOM UTF-8, UTF-16 (redirecionamento
+do PowerShell 5), CRLF, linha em branco antes do `END`, rótulo `NEW CERTIFICATE
+REQUEST` do `certreq` ou DER puro. Só a moldura é tolerada: exatamente um bloco,
+base64 estrito e assinatura válida continuam obrigatórios. Não é mais preciso
+normalizar o PEM à mão antes de assinar.
+
 6. Na configuração `/etc/berga-mtls-lab/allowed-clients.json`, substitua os dois
 fingerprints SHA-256 PEM originais pelos fingerprints impressos dos certificados
 emitidos para as chaves CNG. Preserve JSON com fingerprint minúsculo de 64 caracteres

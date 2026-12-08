@@ -1,5 +1,7 @@
 """Disposable lab PKI. Private artifacts belong only in ignored directories."""
 import argparse
+import base64
+import binascii
 from datetime import datetime, timedelta, timezone
 import getpass
 import ipaddress
@@ -14,6 +16,38 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 CLIENTS = ('client-a', 'client-b')
+CSR_MAX_BYTES = 16384
+_CSR_ARMOR = re.compile(
+    r'-----BEGIN (NEW )?CERTIFICATE REQUEST-----(.*?)-----END (?(1)NEW )CERTIFICATE REQUEST-----', re.S)
+
+
+def normalize_csr(content: bytes) -> bytes:
+    """Return the DER bytes of exactly one PKCS#10 request.
+
+    Windows tooling (certreq, CX509Enrollment, PowerShell redirection) emits
+    UTF-8/UTF-16 BOMs, CRLF, blank lines inside the armor and the legacy
+    "NEW CERTIFICATE REQUEST" label. Only that framing is tolerated; the
+    base64 body itself must decode strictly. Raw DER is accepted as is.
+    """
+    if not isinstance(content, bytes) or not content or len(content) > CSR_MAX_BYTES:
+        raise ValueError('CSR missing or too large')
+    if content[:1] == b'\x30':
+        return content
+    if content[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        text = content.decode('utf-16')
+    else:
+        text = content.decode('utf-8-sig')
+    blocks = _CSR_ARMOR.findall(text)
+    if len(blocks) != 1:
+        raise ValueError('Exactly one PEM certificate request required')
+    body = ''.join(blocks[0][1].split())
+    try:
+        der = base64.b64decode(body, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValueError('Invalid CSR encoding') from error
+    if not der or der[:1] != b'\x30':
+        raise ValueError('Invalid CSR encoding')
+    return der
 
 
 def dns_name(value):
@@ -104,9 +138,9 @@ def sign_windows_request(directory: Path, csr_path: Path, alias: str, password: 
     if alias not in CLIENTS:
         raise ValueError('Only fictitious client-a/client-b aliases permitted')
     content = Path(csr_path).read_bytes()
-    if len(content) > 16384:
+    if len(content) > CSR_MAX_BYTES:
         raise ValueError('CSR too large')
-    csr = x509.load_pem_x509_csr(content)
+    csr = x509.load_der_x509_csr(normalize_csr(content))
     public_key = csr.public_key()
     if (not csr.is_signature_valid or not isinstance(public_key, rsa.RSAPublicKey)
             or not 2048 <= public_key.key_size <= 4096 or public_key.public_numbers().e != 65537):

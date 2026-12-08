@@ -1,5 +1,7 @@
 """Disposable certificate tests; TLS handshakes in memory, never real network probes."""
 from datetime import datetime, timedelta, timezone
+import base64
+import codecs
 import json
 from pathlib import Path
 import ssl
@@ -19,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from berga_sentinel.mtls_lab.api import create_lab_app
 from berga_sentinel.mtls_lab.deployment import render_nginx
-from berga_sentinel.mtls_lab.pki import generate_lab, issue_certificate, sign_windows_request
+from berga_sentinel.mtls_lab.pki import generate_lab, issue_certificate, normalize_csr, sign_windows_request
 from berga_sentinel.mtls_lab.windows_probe import ProbeError, probe, validate_target
 
 PASSWORD = b'FICTITIOUS-LAB-PASSWORD-ONLY'
@@ -127,6 +129,63 @@ class CertificateTests(unittest.TestCase):
         self.assertFalse(issued.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
         self.assertEqual(fingerprint, issued.fingerprint(hashes.SHA256()).hex())
         self.assertNotEqual(issued.subject, self.ca.subject)
+
+    def windows_variants(self, csr):
+        """Framings produced by Windows CSR tooling for the same request."""
+        der = csr.public_bytes(serialization.Encoding.DER)
+        lines = base64.encodebytes(der).decode().replace('\n', '\r\n')
+        helper = ('-----BEGIN CERTIFICATE REQUEST-----\r\n' + lines
+                  + '\r\n-----END CERTIFICATE REQUEST-----\r\n')
+        certreq = ('-----BEGIN NEW CERTIFICATE REQUEST-----\r\n' + lines
+                   + '-----END NEW CERTIFICATE REQUEST-----\r\n')
+        return {
+            'historical helper (blank line before END)': helper.encode('ascii'),
+            'utf-8 BOM': helper.encode('utf-8-sig'),
+            'utf-16 LE (PowerShell 5 redirection)': helper.encode('utf-16'),
+            'utf-16 BE': codecs.BOM_UTF16_BE + helper.encode('utf-16-be'),
+            'certreq NEW label': certreq.encode('ascii'),
+            'leading text and LF only': ('Request:\n' + helper.replace('\r\n', '\n')).encode(),
+            'DER': der,
+        }
+
+    def test_windows_csr_framings_are_normalized_and_signed(self):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        csr = x509.CertificateSigningRequestBuilder().subject_name(self.ca.subject).sign(key, hashes.SHA256())
+        der = csr.public_bytes(serialization.Encoding.DER)
+        for index, (label, content) in enumerate(self.windows_variants(csr).items()):
+            with self.subTest(label):
+                self.assertEqual(normalize_csr(content), der)
+                request = self.path / f'variant-{index}.csr'
+                request.write_bytes(content)
+                output = self.path / f'variant-{index}.pem'
+                sign_windows_request(self.path, request, 'client-a', PASSWORD, output)
+                issued = x509.load_pem_x509_certificate(output.read_bytes())
+                self.assertEqual(issued.public_key().public_numbers(), key.public_key().public_numbers())
+
+    def test_malformed_csr_framings_are_rejected(self):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = x509.CertificateSigningRequestBuilder().subject_name(self.ca.subject).sign(
+            key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+        body = pem.split(b'\n')[1]
+        cases = {
+            'empty': b'',
+            'too large': b'0' * 16385,
+            'no armor': body,
+            'two requests': pem + pem,
+            'mismatched END label': pem.replace(b'END CERTIFICATE REQUEST', b'END NEW CERTIFICATE REQUEST'),
+            'mismatched BEGIN label': pem.replace(b'BEGIN CERTIFICATE REQUEST', b'BEGIN NEW CERTIFICATE REQUEST'),
+            'invalid base64': pem.replace(body, body[:-4] + b'!!!!'),
+            'certificate armor': (self.path / 'ca.pem').read_bytes(),
+            'not utf-8': b'\xff' + pem,
+        }
+        for label, content in cases.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                normalize_csr(content)
+
+    def test_windows_helper_trims_base64_before_armoring(self):
+        script = (Path(__file__).resolve().parents[1] / 'lab/mtls/Create-ClientRequest.ps1').read_text()
+        trim = script.index('$base64 = $base64.Trim()')
+        self.assertLess(trim, script.index('$pem = "-----BEGIN CERTIFICATE REQUEST-----'))
 
     def test_generation_refuses_existing_directory_and_public_ip(self):
         with self.assertRaises(FileExistsError):
