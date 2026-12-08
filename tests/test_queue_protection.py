@@ -157,6 +157,19 @@ class QueueProtectionTests(unittest.TestCase):
             SnapshotQueue(self.path, context(), payload_protector=object())
 
     @unittest.skipIf(os.name == 'nt', 'POSIX behaviour')
+    def test_queue_directory_created_concurrently_is_accepted_after_verification(self):
+        # Two processes opening a fresh queue: both see it missing, one mkdir loses the race.
+        from berga_sentinel.agent.queue_security import QueueSecurity, QueueSecurityError
+        self.path.mkdir(mode=0o700)
+        with patch.object(Path, 'exists', return_value=False):
+            self.assertEqual(QueueSecurity().prepare(self.path), self.path)
+        unsafe = self.root / 'unsafe'
+        unsafe.mkdir(mode=0o755)
+        os.chmod(unsafe, 0o755)
+        with patch.object(Path, 'exists', return_value=False), self.assertRaises(QueueSecurityError):
+            QueueSecurity().prepare(unsafe)  # a pre-created directory still has to be private
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX behaviour')
     def test_dpapi_is_unavailable_off_windows(self):
         with self.assertRaises(PayloadProtectionError):
             DpapiProtector().protect(b'x', b'y')
