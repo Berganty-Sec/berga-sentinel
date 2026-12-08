@@ -51,6 +51,32 @@ class QueueSecurityTests(unittest.TestCase):
             self.security.prepare(self.root / 'absent' / 'queue')
         self.assertFalse((self.root / 'absent').exists())
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX directory creation path')
+    def test_directory_created_concurrently_is_accepted_after_verification(self):
+        # Another process may create the queue between exists() and mkdir().
+        target = self.root / 'raced'
+        original_mkdir = Path.mkdir
+
+        def racing_mkdir(path, *args, **kwargs):
+            original_mkdir(path, 0o700)
+            return original_mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, 'mkdir', racing_mkdir):
+            self.assertEqual(self.security.prepare(target), target)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX directory creation path')
+    def test_directory_created_concurrently_with_unsafe_mode_is_rejected(self):
+        target = self.root / 'raced-unsafe'
+        original_mkdir = Path.mkdir
+
+        def racing_mkdir(path, *args, **kwargs):
+            original_mkdir(path, 0o700)
+            os.chmod(path, 0o777)
+            return original_mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, 'mkdir', racing_mkdir), self.assertRaises(QueueSecurityError):
+            self.security.prepare(target)
+
     def test_hardlinked_file_rejected(self):
         file = self.file()
         os.link(file, self.path / 'second')

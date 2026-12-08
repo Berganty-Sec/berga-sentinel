@@ -195,7 +195,10 @@ class QueueSecurity:
             if not directory.exists():
                 self.windows.create(directory)
         elif not directory.exists():
-            directory.mkdir(mode=0o700)
+            try:
+                directory.mkdir(mode=0o700)
+            except FileExistsError:
+                pass  # Another process won the race; verify() below still decides.
         self.verify(directory, directory=True)
         return directory
 
