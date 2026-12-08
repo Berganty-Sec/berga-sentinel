@@ -86,7 +86,7 @@ class CrashResilienceTests(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
         self.server_log.unlink(missing_ok=True)
 
-    def _round(self, rng):
+    def _round(self, rng, after_cycle=False):
         mp = multiprocessing.get_context('spawn')
         receiver, sender = mp.Pipe(duplex=False)
         process = mp.Process(target=runner_worker, args=(str(self.root), str(self.server_log), sender))
@@ -95,10 +95,16 @@ class CrashResilienceTests(unittest.TestCase):
         try:
             self.assertTrue(receiver.poll(60), 'worker did not start')
             self.assertEqual(receiver.recv(), 'ready')
+            cycles = []
+            if after_cycle:
+                # On slow disks (an HDD fsync costs ~100 ms) the first cycle can outlast
+                # the whole random window, so some rounds wait for one completed cycle
+                # before the random delay. Kills still land at arbitrary points.
+                self.assertTrue(receiver.poll(60), 'worker completed no cycle')
+                cycles.append(receiver.recv())
             time.sleep(rng.uniform(0.05, 1.5))
             process.kill()  # SIGKILL on POSIX, TerminateProcess on Windows: no cleanup runs
             process.join(15)
-            cycles = []
             while True:
                 try:  # Windows reports the killed writer as a broken pipe, even from poll()
                     if not receiver.poll(0):
@@ -119,8 +125,8 @@ class CrashResilienceTests(unittest.TestCase):
     def test_repeated_hard_kills_lose_and_corrupt_nothing(self):
         rng = random.Random(int(os.environ.get('BERGA_CRASH_SEED', '20261208')))
         completed = []
-        for _ in range(ROUNDS):
-            cycles = self._round(rng)
+        for number in range(ROUNDS):
+            cycles = self._round(rng, after_cycle=number % 3 == 0)
             completed.extend(cycles)
             for cycle in cycles:
                 self.assertIsNone(cycle['collection_error'], cycle)

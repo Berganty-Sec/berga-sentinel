@@ -144,6 +144,10 @@ recusa a credencial na hora, mesmo com o certificado ainda válido na CA.
 ## Falhas e recuperação
 - Fila cheia: não aumentar limites sem avaliar retenção; coletor não deve burlar reserva.
 - ACK ausente: payload fica pendente; retry consome tentativa durável/backoff.
+- Backend fora do ar por muito tempo: a entrada que esgota as tentativas (5 por padrão)
+  para de ser reenviada, mas o primeiro ACK válido depois da queda devolve um novo
+  orçamento a todas as entradas pendentes esgotadas (inclusive por queda do processo
+  durante o envio). Rejeição permanente (ex.: 403, ACK inválido) continua parada.
 - Identidade divergente: parar e recuperar arquivo/vínculo; nunca gerar novo UUID.
 - UDS residual: opção --recover-stale-socket requer lock, owner, mesmo inode e
   ECONNREFUSED. Socket ativo/ambíguo não é removido.
