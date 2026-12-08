@@ -47,11 +47,11 @@ destino proposto, não autorização para apagar, mover, sobrescrever ou publica
 
 ### 2.1 Cópia `lab/mtls/berga_sentinel/`: 63 arquivos
 
-> Atualização 2026-12-07: a cópia `lab/mtls/berga_sentinel/` foi removida do
-> repositório. Nenhum script, unit systemd ou teste a importava; o laboratório
-> usa o pacote instalado (`/opt/berga-mtls-lab/.venv`) ou `src/`. O conteúdo
-> histórico continua acessível no histórico git (commit `e4ead31`). A cópia
-> `lab/mtls/mtls_lab/` (2.2) não foi alterada.
+> Atualização 2026-12-08: as cópias `lab/mtls/berga_sentinel/` (2.1) e
+> `lab/mtls/mtls_lab/` (2.2) foram removidas do repositório. Nenhum script, unit
+> systemd ou teste as importava; o laboratório usa o pacote instalado
+> (`/opt/berga-mtls-lab/.venv`) ou `src/`. O conteúdo histórico continua
+> acessível no histórico git (commit `e4ead31`).
 
 Todos os caminhos desta lista têm esse prefixo. Cada arquivo é material local
 preservado, sem participação nos imports, build ou allowlist da baseline nova.
