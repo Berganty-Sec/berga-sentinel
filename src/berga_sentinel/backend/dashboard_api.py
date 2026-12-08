@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .analysis_storage import require_analysis_schema
-from .dashboard_queries import (DashboardReader, DashboardResponseLimit, InvalidDashboardRequest,
+from .dashboard_queries import (DashboardReader, DashboardResponseLimit, InvalidDashboardRequest, ExpiredDashboardCursor,
                                 SCHEMA_VERSION)
 from .dashboard_storage import DashboardRepository
 from .operator_auth import OperatorProxyAuthentication
@@ -87,6 +87,8 @@ def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: st
             return error('not_available', 404)
         except UnauthorizedOperator:
             return error('authentication_required', 401)
+        except ExpiredDashboardCursor:
+            return error('pagination_expired', 400)
         except InvalidDashboardRequest:
             return error('invalid_request', 400)
         except Exception:
@@ -104,6 +106,10 @@ def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: st
     @app.get('/dashboard/v1/clients/{client_id}/endpoints/{endpoint_id}/inventory')
     async def inventory(request: Request, client_id: str, endpoint_id: str):
         return await read(request, reader.inventory, client_id, endpoint_id)
+
+    @app.get('/dashboard/v1/clients/{client_id}/endpoints/{endpoint_id}/analyses/current')
+    async def current_analysis(request: Request, client_id: str, endpoint_id: str):
+        return await read(request, reader.current_analysis, client_id, endpoint_id, paginated=False)
 
     @app.get('/dashboard/v1/clients/{client_id}/endpoints/{endpoint_id}/analyses')
     async def analyses(request: Request, client_id: str, endpoint_id: str):

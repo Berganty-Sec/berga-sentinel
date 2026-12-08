@@ -84,7 +84,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.fail('Pagination did not terminate')
 
     async def test_all_routes_require_authentication_even_unknown_paths(self):
-        for route in ('endpoints', 'inventory', 'analyses', 'worker'):
+        for route in ('endpoints', 'inventory', 'analyses', 'analyses/current', 'worker'):
             response = await self.get(route, headers={})
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.json(), {'schema_version': 'dashboard.v1', 'error': {'code': 'authentication_required'}})
@@ -115,7 +115,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_operator_isolated_from_other_and_nonexistent_clients(self):
         expected = {'schema_version': 'dashboard.v1', 'error': {'code': 'not_available'}}
-        for route in ('endpoints', 'inventory', 'analyses', 'worker'):
+        for route in ('endpoints', 'inventory', 'analyses', 'analyses/current', 'worker'):
             cross = await self.get(route, principal=self.other)
             absent = await self.client.get(self.path(route).replace(self.principal.client_id, str(uuid4())), headers=self.headers)
             self.assertEqual((cross.status_code, absent.status_code), (404, 404))
@@ -259,7 +259,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(type(value) in (int, float) for value in metrics.values()))
 
     async def test_response_does_not_expose_raw_snapshots_credentials_or_private_diagnostics(self):
-        for route in ('endpoints', 'inventory', 'analyses', 'worker'):
+        for route in ('endpoints', 'inventory', 'analyses', 'analyses/current', 'worker'):
             response = await self.get(route)
             self.assertEqual(response.status_code, 200)
             body = response.text
@@ -325,6 +325,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             '/dashboard/v1/clients/{client_id}/endpoints',
             '/dashboard/v1/clients/{client_id}/endpoints/{endpoint_id}/inventory',
             '/dashboard/v1/clients/{client_id}/endpoints/{endpoint_id}/analyses',
+            '/dashboard/v1/clients/{client_id}/endpoints/{endpoint_id}/analyses/current',
             '/dashboard/v1/clients/{client_id}/worker',
         })
         self.assertNotIn('/v1/snapshots', paths)
@@ -383,7 +384,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
                         for table in ('operators', 'operator_permissions', 'authenticated_snapshots',
                                       'inventory_snapshots', 'inventory_observations', 'risk_analyses', 'worker_tasks')}
         before = records()
-        for route in ('endpoints', 'inventory', 'analyses', 'worker'):
+        for route in ('endpoints', 'inventory', 'analyses', 'analyses/current', 'worker'):
             self.assertEqual((await self.get(route)).status_code, 200)
         self.assertEqual(records(), before)
 
@@ -462,6 +463,53 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.make_app()
         with self.repository._connection() as db:
             self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='operators'").fetchone())
+
+
+    async def test_current_result_beyond_fifty_history_keys_is_selected_and_isolated(self):
+        from uuid import UUID
+        for i in range(1, 52):
+            item = replace(self.item, snapshot_id=str(UUID(int=i)))
+            self.seed(item)
+            self.analyzer.analyze(self.principal, item.snapshot_id, reference_time=self.reference)
+        latest = replace(self.item, snapshot_id=str(UUID(int=(1 << 128)-1)))
+        self.seed(latest)
+        self.analyzer.analyze(self.principal, latest.snapshot_id, reference_time=self.reference)
+        history = (await self.get('analyses', params={'limit': 50})).json()
+        self.assertNotIn(latest.snapshot_id, [v['snapshot_id'] for v in history['items']])
+        result = await self.get('analyses/current')
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual([v['snapshot_id'] for v in result.json()['items']], [latest.snapshot_id])
+        self.assertTrue(result.json()['items'][0]['findings'])
+        self.assertIsNone(result.json()['page']['next_cursor'])
+        self.assertEqual((await self.get('analyses/current', principal=self.other)).status_code, 404)
+        self.assertEqual((await self.get('analyses/current', headers={})).status_code, 401)
+        self.assertEqual((await self.get('analyses/current', params={'cursor': 'bad'})).status_code, 400)
+        self.operators.revoke(self.operator_id, self.principal.client_id, 'analyses:read')
+        self.assertEqual((await self.get('analyses/current')).status_code, 404)
+
+    async def test_new_unprocessed_receipt_never_falls_back_to_old_success(self):
+        item = replace(self.item, snapshot_id=str(uuid4()))
+        self.persist(item)
+        response = await self.get('analyses/current')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['items'], [])
+
+    async def test_current_query_keeps_stale_and_partial_states(self):
+        self.reference += timedelta(days=2)
+        row = (await self.get('analyses/current')).json()['items'][0]
+        self.assertEqual(row['freshness'], 'stale')
+        self.assertEqual(row['effective_state'], 'not_analyzable')
+
+    async def test_expired_signed_cursor_is_distinct_from_tampering(self):
+        first = (await self.get('inventory', params={'limit': 1})).json()
+        cursor = first['page']['next_cursor']
+        self.reference += timedelta(seconds=301)
+        response = await self.get('inventory', params={'cursor': cursor})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error']['code'], 'pagination_expired')
+        bad = await self.get('inventory', params={'cursor': cursor+'x'})
+        self.assertEqual(bad.json()['error']['code'], 'invalid_request')
+        self.assertEqual((await self.get('inventory')).status_code, 200)
 
 
 if __name__ == '__main__':

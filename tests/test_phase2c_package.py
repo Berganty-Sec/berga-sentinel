@@ -65,6 +65,18 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(exporter.INFO['local_queue_schema_after_retry_activation'], 2)
             self.assertFalse(exporter.INFO['automatic_deployment'])
 
+    def test_previous_sprint7_allowlist_remains_verifiable(self):
+        original=self.package()
+        with zipfile.ZipFile(original) as archive:
+            contents={name:archive.read(name) for name in exporter.SPRINT7_FILES}
+        contents['RELEASE_INFO.json']=json.dumps(exporter.SPRINT7_INFO,sort_keys=True,indent=2).encode()
+        manifest={name:hashlib.sha256(data).hexdigest() for name,data in contents.items()}
+        contents['SOURCE_MANIFEST.json']=json.dumps(manifest,sort_keys=True,indent=2).encode()
+        path=self.root/'previous-sprint7.zip'
+        with zipfile.ZipFile(path,'x') as archive:
+            for name,data in contents.items():archive.writestr(name,data)
+        self.assertEqual(exporter.verify(path)['candidate_revision'],4)
+
     def test_internal_import_closure_and_python310_syntax(self):
         names = [n for n in exporter.FILES if n.startswith('src/') and n.endswith('.py')]
         modules = {n[4:-3].replace('/', '.') for n in names}
@@ -116,7 +128,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(exporter.verify(prior, expected_sha256=hashlib.sha256(before).hexdigest())['candidate_revision'], 3)
         self.assertEqual(prior.read_bytes(), before)
         new = self.package('revision-4.zip')
-        self.assertEqual(exporter.verify(new)['candidate_revision'], 4)
+        self.assertEqual(exporter.verify(new)['candidate_revision'], 5)
         self.assertTrue(exporter.INFO['backend_schema_change'])
 
     def test_operational_candidate_contains_runtime_and_reproduction_fixtures(self):
@@ -127,8 +139,34 @@ class PackageTests(unittest.TestCase):
                          'tests/test_backend_analysis.py', 'tests/test_backend_processing.py',
                          'tests/run_offline.py', 'docs/WORKER_RUNNER.md'):
                 self.assertIn(name, archive.namelist())
-            self.assertEqual(exporter.INFO['candidate_revision'], 4)
+            self.assertEqual(exporter.INFO['candidate_revision'], 5)
             self.assertFalse(exporter.INFO['automatic_deployment'])
+
+    def test_current_export_missing_relative_submodule_fails_before_publication(self):
+        original = exporter.legacy.require_import_closure
+        def validate(entries):
+            modified = dict(entries)
+            modified['src/berga_sentinel/__init__.py'] = b'from . import c0_absent_submodule\n'
+            return original(modified)
+        destination = self.root / 'must-not-exist.zip'
+        with patch.object(exporter.legacy, 'require_import_closure', side_effect=validate):
+            with self.assertRaisesRegex(ValueError, 'absent'):
+                exporter.export(ROOT, destination)
+        self.assertFalse(destination.exists())
+
+    def test_current_verify_rejects_manifest_consistent_missing_submodule(self):
+        valid = self.package()
+        with zipfile.ZipFile(valid) as archive:
+            entries = {n: archive.read(n) for n in archive.namelist()}
+        entries['src/berga_sentinel/__init__.py'] = b'from . import c0_absent_submodule\n'
+        entries['SOURCE_MANIFEST.json'] = json.dumps({n: hashlib.sha256(v).hexdigest()
+            for n, v in entries.items() if n != 'SOURCE_MANIFEST.json'}, sort_keys=True).encode()
+        broken = self.root / 'broken-closure.zip'
+        with zipfile.ZipFile(broken, 'x') as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+        with self.assertRaisesRegex(ValueError, 'absent'):
+            exporter.verify(broken)
 
     def test_manifest_and_external_digest_cover_packaged_bytes(self):
         path = self.package()

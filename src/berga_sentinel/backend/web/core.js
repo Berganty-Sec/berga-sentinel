@@ -65,14 +65,21 @@ export function priorityEntries(records, metrics=overviewMetrics(records), filte
   return all.filter(entry=>filter==='all'||filter==='findings'&&entry.hasFindings||filter==='gaps'&&entry.hasGaps);
 }
 export class APIError extends Error {
-  constructor(status) { super('Consulta indisponível'); this.status = status; }
+  constructor(status,code=null) { super('Consulta indisponível'); this.status = status; this.code=code; }
 }
 export async function readJSON(path, signal, fetcher=fetch) {
   const timeout=AbortSignal.timeout(15000);
   let response;
   try { response = await fetcher(path, {signal:AbortSignal.any([signal,timeout]),credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}}); }
   catch(error) { if(timeout.aborted && !signal.aborted) throw new APIError(503); throw error; }
-  if (!response.ok) throw new APIError(response.status);
+  if (!response.ok) {
+    let code=null;
+    if(response.status===400 && (response.headers.get('content-type')??'').startsWith('application/json')) {
+      const text=await response.text();
+      if(text.length<=4096) { try { const body=JSON.parse(text);if(body.schema_version==='dashboard.v1'&&body.error?.code==='pagination_expired')code='pagination_expired'; } catch {} }
+    }
+    throw new APIError(response.status,code);
+  }
   if (!(response.headers.get('content-type') ?? '').startsWith('application/json')) throw new APIError(503);
   const text = await response.text();
   if (new TextEncoder().encode(text).length > 262144) throw new APIError(503);
@@ -98,4 +105,45 @@ export class Poller {
     catch (error) { if (this.running && generation===this.generation && error.name!=='AbortError') this.onError(error); }
     finally { if (this.running && generation===this.generation) this.timer=this.setTimer(()=>this.cycle(generation),this.interval); }
   }
+}
+
+// A signed expired cursor gets one recovery per poll cycle. Invalid signatures,
+// unrelated 400s and a failed recovery never loop or hide the original error.
+export async function recoverPagination(task, reset, signal) {
+  try { return await task(signal); }
+  catch(error) {
+    if(signal.aborted || !(error instanceof APIError) || error.code!=='pagination_expired' || !reset()) throw error;
+    return await task(signal);
+  }
+}
+export function markInteractions(root) {
+  const counts=new Map();
+  for(const node of root.querySelectorAll('button,input,select,textarea,a,summary,details,pre,.table-scroll')) {
+    const base=node.id?'id:'+node.id:[node.tagName,node.getAttribute('aria-label')??node.getAttribute('name')??node.getAttribute('href')??(node.tagName==='DETAILS'?node.querySelector('summary')?.textContent:node.textContent)??'',node.className].join('|');
+    const count=counts.get(base)??0;counts.set(base,count+1);node.dataset.interactionKey=base+'|'+count;
+  }
+}
+export function captureInteraction(root, active=root.ownerDocument.activeElement) {
+  const state={focus:root.contains(active)?active.dataset.interactionKey:null,open:[],scroll:[]};
+  if(state.focus && typeof active.selectionStart==='number')state.selection=[active.selectionStart,active.selectionEnd,active.selectionDirection];
+  for(const node of root.querySelectorAll('[data-interaction-key]')) {
+    if(node.tagName==='DETAILS'&&node.open)state.open.push(node.dataset.interactionKey);
+    if(node.scrollTop||node.scrollLeft)state.scroll.push([node.dataset.interactionKey,node.scrollLeft,node.scrollTop]);
+  }
+  return state;
+}
+export function restoreInteraction(root, state) {
+  markInteractions(root);
+  const nodes=new Map([...root.querySelectorAll('[data-interaction-key]')].map(n=>[n.dataset.interactionKey,n]));
+  for(const key of state.open){const node=nodes.get(key);if(node?.tagName==='DETAILS')node.open=true;}
+  const focused=nodes.get(state.focus);
+  // An action that disappeared or became disabled must not focus another action.
+  if(focused&&!focused.disabled){focused.focus({preventScroll:true});if(state.selection&&typeof focused.setSelectionRange==='function'){try{focused.setSelectionRange(...state.selection);}catch{}}}
+  for(const [key,x,y] of state.scroll){const node=nodes.get(key);if(node){node.scrollLeft=x;node.scrollTop=y;}}
+}
+
+export function historyPage(items,state='',after='') {
+  const from=after?Date.parse(after+'T00:00:00Z'):null;
+  return items.filter(row=>(!state||row.state===state)&&(!after||Number.isFinite(from)&&Date.parse(row.analyzed_at)>=from))
+    .slice().sort((a,b)=>Date.parse(b.analyzed_at)-Date.parse(a.analyzed_at)||a.snapshot_id.localeCompare(b.snapshot_id)||a.analysis_id.localeCompare(b.analysis_id));
 }

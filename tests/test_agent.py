@@ -219,7 +219,7 @@ class RunnerTests(unittest.TestCase):
         value, call, process = self.run_fake(b'{"defender_enabled":true}')
         self.assertEqual(value, {'defender_enabled': True})
         self.assertFalse(call.kwargs['shell'])
-        self.assertTrue(call.args[0][0].lower().endswith('windowspowershell\\v1.0\\powershell.exe'))
+        self.assertTrue(call.args[0][0].replace('/', '\\').lower().endswith('windowspowershell\\v1.0\\powershell.exe'))
         self.assertIn('-NonInteractive', call.args[0])
         process.wait.assert_called_once_with(timeout=15)
         with self.assertRaises(KeyError):

@@ -27,7 +27,7 @@ class Phase2C2ReleaseTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         for target in ('socket.create_connection', 'socket.socket.connect', 'socket.socket.connect_ex',
                        'socket.socket.sendto', 'socket.getaddrinfo', 'subprocess.Popen', 'ctypes.WinDLL'):
-            self.stack.enter_context(patch(target, side_effect=AssertionError('Real I/O forbidden')))
+            self.stack.enter_context(patch(target, side_effect=AssertionError('Real I/O forbidden'), create=target == 'ctypes.WinDLL'))
         self.directory = Path(self.stack.enter_context(tempfile.TemporaryDirectory(prefix='berga-release-fictional-')))
 
     def bundle(self, root=ROOT, name='release.zip'):
@@ -359,4 +359,3 @@ class Phase2C2ReleaseTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-
