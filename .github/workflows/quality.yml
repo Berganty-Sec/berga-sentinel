@@ -29,7 +29,7 @@ jobs:
       - if: matrix.profile == 'legacy'
         run: python -m pip install -e ".[dev,backend-test,mtls-lab-test]"
       - if: matrix.profile == 'legacy'
-        run: python -m pip install setuptools==84.0.0 packaging==26.3
+        run: python -m pip install setuptools==84.1.0 packaging==26.3
       - run: python -B tests/run_offline.py
       - run: python -B ci/build-wheel.py --out .test-tmp/wheels
       - run: python -B ci/verify-wheel.py .test-tmp/wheels
