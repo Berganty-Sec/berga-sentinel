@@ -24,6 +24,7 @@ vinculada ao cliente, agente, endpoint, URL e snapshot: um blob copiado para out
 linha ou outra fila não abre, e qualquer byte alterado bloqueia a entrada
 (`payload_integrity_failed`) em vez de enviá-la. O envio ao backend continua sendo
 o JSON original, por mTLS. Entradas antigas em texto claro continuam legíveis.
+Ficam em claro só os metadados da fila: id do snapshot, digest, estado e horários.
 
 Limites: só quem roda como a conta do serviço (ou administrador que a personifique)
 consegue ler a fila, o que é o objetivo; trocar a conta do serviço deixa as entradas

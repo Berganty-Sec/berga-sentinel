@@ -243,8 +243,10 @@ class RealDpapiTests(unittest.TestCase):
             # retry.run_retry and doctor open the queue without a protector.
             with SnapshotQueue(path, context()) as queue:
                 self.assertEqual(queue.claim(item.snapshot_id, context()).to_json(), item.to_json())
+            # snapshot_id, digest, state and timestamps stay readable queue metadata;
+            # the inventory content itself must not appear anywhere in the file.
             raw = (path / 'queue.sqlite3').read_bytes()
-            self.assertNotIn(item.snapshot_id.encode(), raw)
+            self.assertNotIn(item.to_json()[:64], raw)
             self.assertNotIn(b'"schema_version"', raw)
 
 
