@@ -17,6 +17,21 @@ thumbprint de certificado existente, grupos explícitos, referência/responsáve
 propósito/expiração e três declarações separadas authorized_collection,
 authorized_storage e authorized_transmission. Não colocar chaves ou senhas nela.
 
+## Fila local criptografada (DPAPI)
+No Windows o runner grava cada snapshot da fila (`spool/queue.sqlite3`) cifrado com
+DPAPI no escopo da conta do serviço (`protect_queue`, padrão `true`). A cifra é
+vinculada ao cliente, agente, endpoint, URL e snapshot: um blob copiado para outra
+linha ou outra fila não abre, e qualquer byte alterado bloqueia a entrada
+(`payload_integrity_failed`) em vez de enviá-la. O envio ao backend continua sendo
+o JSON original, por mTLS. Entradas antigas em texto claro continuam legíveis.
+
+Limites: só quem roda como a conta do serviço (ou administrador que a personifique)
+consegue ler a fila, o que é o objetivo; trocar a conta do serviço deixa as entradas
+pendentes ilegíveis e elas ficam bloqueadas, assim como já ocorre com a chave CNG.
+Versões anteriores a esta não leem entradas cifradas: antes de um rollback, deixe
+a fila esvaziar (todas as entradas confirmadas) ou aceite que as pendentes fiquem
+bloqueadas. `protect_queue: false` desativa a cifra para novas entradas.
+
 Na primeira instalação é gerado UUID aleatório persistente em state/agent-id.txt.
 O administrador deve registrar esse UUID com cliente/endpoint/certificado no
 backend; não ocorre cadastro silencioso. Atualização preserva config/UUID/fila;
