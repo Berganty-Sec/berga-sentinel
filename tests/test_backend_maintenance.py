@@ -246,6 +246,7 @@ class RetentionTests(MaintenanceFixture):
         self.assertEqual((second['snapshots'], second['more_pending']), (1, False))
 
 
+@unittest.skipUnless(os.name == 'posix', 'Ubuntu backend: secrets and state files need POSIX permissions')
 class AlertTests(MaintenanceFixture):
     def config(self, **overrides):
         config = {'retention_days': 90, 'contact_policy': ContactPolicy(), 'alert_contact_states': ('silent',),
@@ -358,6 +359,7 @@ class AlertTests(MaintenanceFixture):
         self.assertEqual(plain.messages, [])
 
 
+@unittest.skipUnless(os.name == 'posix', 'Ubuntu backend: secrets and state files need POSIX permissions')
 class ConfigAndCliTests(MaintenanceFixture):
     async def asyncSetUp(self):
         await MaintenanceFixture.asyncSetUp(self)
@@ -397,7 +399,6 @@ class ConfigAndCliTests(MaintenanceFixture):
         config = admin.load_maintenance_config(Path(__file__).resolve().parents[1] / 'deploy' / 'maintenance.json.example')
         self.assertEqual((config['retention_days'], config['email']['security']), (90, 'starttls'))
 
-    @unittest.skipUnless(os.name == 'posix', 'admin CLI verifies POSIX file permissions')
     async def test_cli_maintenance_purges_and_sends_to_the_webhook(self):
         os.chmod(self.database, 0o600)
         old = replace(self.item, snapshot_id=str(uuid4()))
