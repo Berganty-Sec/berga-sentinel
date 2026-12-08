@@ -70,7 +70,7 @@ The existing operational instructions remain in the sections below.
 | Backend ingestion, worker, analyses, OIDC gateway and dashboard | Implemented; tested with a synthetic IdP, not yet with a customer IdP |
 | Backend backup, verification and restore | `admin backup`, `admin verify`, `admin restore` |
 | Data retention and alerts | 90-day purge by default, configurable; e-mail and webhook alerts for silent endpoints and high findings (`admin maintenance`) |
-| Windows installer and Ubuntu offline package | Built and tested in the lab; installer not code-signed |
+| Windows installer and Ubuntu offline package | Built and tested in the lab; can be signed with the Sentinel's own signing CA, trusted only where the client's IT installs it (no public code-signing certificate yet, see `docs/CODE_SIGNING.md`) |
 | Commercial terms, licence, signing, external IdP, pilot | **Pending owner decisions** (see below) |
 
 ## What is still pending before sale
@@ -80,7 +80,7 @@ provide:
 
 - Product licence and customer terms (there is no `LICENSE` yet), privacy terms
   for customer inventory data, support model and pricing.
-- A code-signing certificate for the Windows installer.
+- A public code-signing certificate for the Windows installer, for clients whose IT does not install the Sentinel signing root (pilots can use the private CA in `docs/CODE_SIGNING.md`).
 - A production offline CA and its key custody procedure.
 - Homologation with a real customer identity provider and a real Ubuntu server
   (TLS certificate, NGINX, systemd) and Windows service account.
