@@ -1,5 +1,7 @@
 """Last-contact monitoring on the endpoint list; fictitious fixtures and temp SQLite only."""
 from datetime import timedelta
+from pathlib import Path
+import tempfile
 import unittest
 from uuid import uuid4
 
@@ -40,8 +42,9 @@ class ContactStateTests(unittest.TestCase):
 
     def test_gateway_config_bounds_the_agent_interval(self):
         base = {'issuer': 'https://idp.example.test', 'client_id': 'fixture', 'client_secret': 'c' * 32,
-                'redirect_uri': 'https://dash.example.test/auth/callback', 'database': '/tmp/fixture.sqlite3',
-                'api_socket': '/tmp/fixture.sock', 'gateway_secret': 'd' * 64, 'session_key': b'\x01' * 32}
+                'redirect_uri': 'https://dash.example.test/auth/callback',
+                'database': Path(tempfile.gettempdir()).resolve() / 'fixture.sqlite3',
+                'api_socket': Path(tempfile.gettempdir()).resolve() / 'fixture.sock', 'gateway_secret': 'd' * 64, 'session_key': b'\x01' * 32}
         self.assertEqual(GatewayConfig(**base).agent_interval_seconds, 900)
         self.assertEqual(GatewayConfig(**base, agent_interval_seconds=3600).agent_interval_seconds, 3600)
         for value in (59, 86401, '900', 900.0):
