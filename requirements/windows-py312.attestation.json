@@ -2,12 +2,12 @@
   "profile": "windows-py312",
   "approved": true,
   "validated_clean_checkout": true,
-  "lock_sha256": "c1bd70ab93e0b8c608992f6435dadd60cb8a8621590e2c3c6085394f9ea97fce",
+  "lock_sha256": "2aa1588dfa1795e838f8042d23980d54fdacab9ddc2e687892d10dc30afd243b",
   "approval_basis": "Autonomous technical validation authorized by project owner; NOT human final review",
   "human_review": "pending",
   "python_tested": "3.12.14",
   "packages": 50,
   "scope": "runtime + dev + build",
   "provenance": "Each selected artifact matched PyPI HTTPS SHA-256; private wheel verified separately",
-  "evidence": "Lock refresh 2026-12-08 (PR #7, owner-approved): pillow 13.0.0, filelock 4.3.3, setuptools 84.1.0, certifi 2026.10.18, msgpack 1.2.3, opentelemetry-api 1.45.2; hashes matched PyPI, pip check, pip-audit clean, Linux 3.12 suite/gateway/wheel gates; Windows validated by CI"
+  "evidence": "Lock refresh 2026-12-08 (PR #7, owner-approved): pillow 13.0.0, filelock 4.3.3, setuptools 84.1.0, certifi 2026.10.18, msgpack 1.2.3, opentelemetry-api 1.45.2, platformdirs 4.12.2; hashes matched PyPI, pip check, pip-audit clean, Linux 3.12 suite/gateway/wheel gates; Windows validated by CI"
 }

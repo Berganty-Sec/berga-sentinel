@@ -218,10 +218,10 @@
   },
   {
     "name": "platformdirs",
-    "version": "4.12.1",
-    "filename": "platformdirs-4.12.1-py3-none-any.whl",
-    "sha256": "7f251621befae78b2cb74616f9fc99d3fa3db0afba5035987731f8dcd430337d",
-    "origin": "https://files.pythonhosted.org/packages/40/31/1521c38d175108ac395941adbcb9f11e085340bed81ad166e8ad8c21c17b/platformdirs-4.12.1-py3-none-any.whl"
+    "version": "4.12.2",
+    "filename": "platformdirs-4.12.2-py3-none-any.whl",
+    "sha256": "29dbf06d96c500bc6bdbce75fb0a14d63279c93b1842f97e72a135b33e856983",
+    "origin": "https://files.pythonhosted.org/packages/d0/89/446044f33aba0348d35e433f56d12206d010a5281a1df54054d4cfb82388/platformdirs-4.12.2-py3-none-any.whl"
   },
   {
     "name": "py-serializable",
