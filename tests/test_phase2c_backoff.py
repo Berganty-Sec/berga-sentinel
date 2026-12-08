@@ -79,6 +79,66 @@ class BackoffTests(unittest.TestCase):
             self.assertEqual(queue.connection.execute('SELECT snapshot_id,payload,digest FROM entries').fetchone(), original)
         self.assertEqual(requester.call_count, 3)
 
+    def _exhaust_then_recover(self, queue, failure):
+        """The first entry exhausts its budget while the backend is down; a second
+        entry, collected later, is then acknowledged once the backend is back."""
+        acknowledge = transport().requester
+        state = {'down': True}
+        def requester(url, thumbprint, *, body, **kwargs):
+            if state['down']:
+                return failure
+            return acknowledge(url, thumbprint, body=body, **kwargs)
+        self.enqueue(queue)
+        first = queue.connection.execute('SELECT snapshot_id FROM entries').fetchone()[0]
+        for _ in range(10):
+            self.due(queue, transport(requester))
+            self.tick += 100
+        exhausted = self.schedule(queue)
+        queue.enqueue(queue.reserve(), replace(fixture(), snapshot_id=OTHER))
+        state['down'] = False
+        return first, exhausted, transport(requester)
+
+    def budget(self, queue, reference):
+        return queue.connection.execute(
+            'SELECT attempts,next_at,stopped FROM retry_schedule WHERE snapshot_id=?', (reference,)).fetchone()
+
+    def test_backend_recovery_rearms_entries_exhausted_during_outage(self):
+        with self.open() as queue:
+            first, exhausted, sender = self._exhaust_then_recover(queue, (503, b'{}'))
+            self.assertEqual(exhausted[::2], (3, 1))  # stopped after the 3-attempt budget
+            # Backend back: the fresh entry is acknowledged, which re-arms the exhausted one.
+            self.assertEqual(self.due(queue, sender)['acknowledged'], 1)
+            self.assertEqual(self.budget(queue, first), (0, 0, 0))
+            self.tick += 100
+            self.assertEqual(self.due(queue, sender)['acknowledged'], 1)
+            self.assertEqual(queue.inspect()['states'], {'acknowledged': 2})
+
+    def test_entry_exhausted_by_crashes_is_rearmed_after_success(self):
+        with self.open() as queue:
+            self.enqueue(queue)
+            first = queue.connection.execute('SELECT snapshot_id FROM entries').fetchone()[0]
+        def interrupted(*args, **kwargs):
+            raise KeyboardInterrupt()
+        for _ in range(3):  # each crash mid-send consumes one attempt; restart recovers
+            with self.open() as queue, self.assertRaises(KeyboardInterrupt):
+                self.due(queue, transport(interrupted))
+            self.tick += 100
+        with self.open() as queue:
+            self.assertEqual(self.budget(queue, first)[::2], (3, 0))
+            self.assertEqual(self.due(queue, transport())['attempted'], 0)  # exhausted: no resend loop
+            queue.enqueue(queue.reserve(), replace(fixture(), snapshot_id=OTHER))
+            self.assertEqual(self.due(queue, transport())['acknowledged'], 1)
+            self.assertEqual(self.budget(queue, first), (0, 0, 0))
+
+    def test_permanent_rejection_is_not_rearmed_by_later_success(self):
+        with self.open() as queue:
+            first, exhausted, sender = self._exhaust_then_recover(queue, (403, b'{}'))
+            self.assertEqual(exhausted[::2], (1, 1))  # rejected on the first attempt
+            self.assertEqual(self.due(queue, sender)['acknowledged'], 1)
+            self.tick += 100
+            self.assertEqual(self.due(queue, sender)['attempted'], 0)
+            self.assertEqual(self.budget(queue, first)[::2], (1, 1))
+            self.assertEqual(queue.inspect()['states'], {'pending': 1, 'acknowledged': 1})
     def test_crash_reserves_attempt_and_cooldown_before_post(self):
         def interrupted(*args, **kwargs):
             raise KeyboardInterrupt()

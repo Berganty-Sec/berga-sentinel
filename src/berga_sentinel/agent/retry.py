@@ -59,6 +59,7 @@ def retry_due(queue, transport, policy, *, authorized=False, before_send=None,
 
     Shared cooldown prevents other items bypassing backend unavailability. Policy
     is pinned on first use; restarting or changing configuration cannot reset it.
+    Only a validated ACK re-arms entries that exhausted their attempt budget.
     """
     if authorized is not True or not callable(before_send) or not isinstance(policy, RetryPolicy):
         raise ValueError('Explicit retry authorization, gate and policy required')
@@ -126,6 +127,14 @@ def retry_due(queue, transport, policy, *, authorized=False, before_send=None,
         with queue._transaction():
             queue.connection.execute('UPDATE retry_control SET next_at=? WHERE id=1',
                                      (_tick_time(clock) + policy.min_interval_seconds,))
+            # A validated ACK proves the backend is reachable again. Entries that
+            # spent their whole budget during the outage (retryable failures or
+            # crashes mid-send) get one fresh bounded budget; otherwise a long
+            # outage would strand every snapshot collected during it. Permanent
+            # rejections stop before exhausting the budget and stay stopped.
+            queue.connection.execute('''UPDATE retry_schedule SET attempts=0,next_at=0,stopped=0
+                WHERE attempts>=? AND snapshot_id IN (SELECT snapshot_id FROM entries WHERE state='pending')''',
+                (policy.max_attempts,))
         result['acknowledged'] += 1
     return result
 
