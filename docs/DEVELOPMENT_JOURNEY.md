@@ -165,8 +165,10 @@ No real endpoint, certificate store, or laboratory database was accessed for 2C.
 The historical 213-test run is not a result of this delivery.
 
 The canonical Python source is `src/`; the lab exporter selects it explicitly.
-The older independent `lab/mtls/mtls_lab/windows_probe.py` copy is preserved,
-while the canonical probe delegates to the shared WinHTTP transport. This does
+The older independent `lab/mtls/mtls_lab/windows_probe.py` copy was preserved
+at the time (it was removed from the repository on 2026-12-08, together with
+the stale `lab/mtls/berga_sentinel/` copy), while the canonical probe delegates
+to the shared WinHTTP transport. This does
 not establish which package is currently installed in either VM.
 
 Queue, retry, retention, per-client quotas, and the minimized collection profile
