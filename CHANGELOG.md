@@ -1,0 +1,44 @@
+# Changelog
+
+Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
+
+## 0.2.0rc1 — em andamento (dezembro de 2026)
+
+### Adicionado
+- Renovação de certificados da frota: `registry enroll-batch --renew` emite um
+  certificado novo para agentes já cadastrados, sem interromper a coleta.
+- `registry list`: agentes e credenciais cadastrados, somente leitura.
+- Administração de operadores: `admin list-operators`, `admin revoke-read` e
+  `admin disable-operator`.
+- Backup online, verificação e restauração do banco do backend:
+  `admin backup`, `admin verify` e `admin restore`.
+- Inventário de licenças de terceiros em `docs/THIRD_PARTY_NOTICES.md`.
+- Cadastro em lote da frota com CA offline (`registry enroll-batch`).
+- Fila do agente cifrada com DPAPI no Windows (`protect_queue`, ligado por padrão).
+- Último contato de cada endpoint no dashboard, com aviso de agentes em silêncio.
+- Candidata integrada H1-B: runner periódico do agente, host de serviço Windows,
+  worker e análises centrais, gateway OIDC, dashboard, instalador Windows e
+  pacote offline Ubuntu.
+
+### Corrigido
+- Snapshots que esgotavam as tentativas durante uma queda longa do backend
+  ficavam parados; agora voltam a ser enviados quando o backend responde.
+- A coleta parava depois de cerca de 8 horas porque as entradas já confirmadas
+  não saíam da fila; agora são apagadas a cada ciclo.
+- Condição de corrida quando dois processos criavam a mesma pasta de fila.
+- CSR gerado no Windows (BOM, UTF-16, CRLF) era recusado pelo assinador.
+
+### Segurança
+- Dependências atualizadas para versões sem vulnerabilidades conhecidas
+  (pillow 13.0.0, filelock 4.3.3, setuptools 84.1.0, certifi 2026.10.18,
+  msgpack 1.2.3, opentelemetry-api 1.45.2, platformdirs 4.12.2).
+
+### Testado
+- No Windows real: corte de energia em HDD e SSD sem perda de dados, kills
+  forçados repetidos e reenvio depois de 90 s de backend fora do ar.
+- CI no Windows (Python 3.11 a 3.14) e no Ubuntu (Python 3.12, com UDS real).
+
+## 0.1.0 — Fase 2C.3 (12/10/2026)
+- Homologação técnica de laboratório: 51 de 51 gates em Windows 11 e
+  Ubuntu 24.04.5, com dados sintéticos. Detalhes em
+  `docs/PHASE_2C_3_CLOSEOUT.md`.
