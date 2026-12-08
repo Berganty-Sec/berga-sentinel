@@ -1,10 +1,10 @@
-> **H1-B publication candidate: 0.2.0rc1, pending operational approval.**
-> This branch adds the integrated agent, backend and dashboard candidate. See
-> [current candidate capabilities and installation prerequisites](docs/H1_B_CANDIDATE.md)
-> and [H1-B safety gates](docs/H1_B11_CHECKPOINT.md).
-> The README below is preserved in full from the official Phase 2C.3 main;
-> its 0.1.0 milestone limits and requirements are historical, not a claim that
-> the H1-B candidate is operationally or commercially homologated.
+> **Current release candidate: 0.2.0rc1 (December 2026).** Agent, backend and
+> dashboard are integrated on `main` and covered by CI on Windows and Ubuntu.
+> It is not yet approved for commercial deployment: a supervised pilot still
+> needs the items in [what is still pending](#what-is-still-pending-before-sale).
+> Changes are listed in the [changelog](CHANGELOG.md). Operation and
+> installation are in [docs/INSTALLATION_OPERATIONS.md](docs/INSTALLATION_OPERATIONS.md).
+> The Phase 2C.3 sections further down are historical milestone records.
 
 ---
 
@@ -58,18 +58,37 @@ The existing operational instructions remain in the sections below.
 
 ## Current status at a glance
 
-| Area | Status |
+| Area | Status (0.2.0rc1) |
 | --- | --- |
 | Authorized network discovery, inventory, risk heuristics, and reports | Implemented locally |
-| Read-only Windows endpoint collector and versioned snapshots | Implemented; explicit execution |
-| Authenticated Windows → Ubuntu laboratory delivery | Validated for the sealed 2C.3 candidate |
-| Persistent SQLite queue and bounded retry/backoff | Implemented; opt-in foreground execution |
-| Backend ACK, persistence, duplicate detection, and identity checks | Validated in the tested lab matrix |
-| Automatic fleet enrollment, centralized scheduling, continuous monitoring, and commercial deployment | **Not yet delivered or approved** |
+| Read-only Windows endpoint collector and versioned snapshots | Implemented |
+| Periodic agent runner and Windows service host | Implemented; service registration on a real SCM account still needs operational sign-off |
+| Persistent agent queue, bounded retry, purge of acknowledged entries | Implemented; queue entries encrypted with DPAPI on Windows |
+| Recovery after power loss and process kill | Passed on a real Windows PC (HDD and SSD): one real power cut and repeated hard kills; a longer power-cut run is planned |
+| Resend after a long backend outage | Implemented and tested end to end on real Windows |
+| Fleet enrollment and certificate renewal | Batch enrollment and renewal with an offline CA (`registry enroll-batch [--renew]`) |
+| Backend ingestion, worker, analyses, OIDC gateway and dashboard | Implemented; tested with a synthetic IdP, not yet with a customer IdP |
+| Backend backup, verification and restore | `admin backup`, `admin verify`, `admin restore` |
+| Windows installer and Ubuntu offline package | Built and tested in the lab; installer not code-signed |
+| Commercial terms, licence, signing, external IdP, pilot | **Pending owner decisions** (see below) |
 
-**Validation boundary:** 51/51 sealed gates passed on Ubuntu, with real lab integration scenarios including reconnect, cooldown, worker restart and idempotency. The ACK-loss scenario was simulated by discarding the client-side ACK after validation; physical power-loss/reboot and post-commit TCP-loss injection were not tested. The declared package version remains `0.1.0`; **Phase 2C.3 is a milestone, not a SemVer release number**.
+## What is still pending before sale
 
-For the exact candidate identity, evidence scope and limitations, read [Phase 2C.3 closeout](docs/PHASE_2C_3_CLOSEOUT.md).
+These items depend on decisions, accounts or hardware that the code cannot
+provide:
+
+- Product licence and customer terms (there is no `LICENSE` yet), privacy terms
+  for customer inventory data, support model and pricing.
+- A code-signing certificate for the Windows installer.
+- A production offline CA and its key custody procedure.
+- Homologation with a real customer identity provider and a real Ubuntu server
+  (TLS certificate, NGINX, systemd) and Windows service account.
+- A supervised pilot with a customer and an independent security review.
+- A data-retention period agreed with customers (the backend keeps every
+  snapshot until then).
+
+Third-party licences shipped with the packages are listed in
+[docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
 
 ## Features
 
