@@ -15,6 +15,9 @@ def signing_options(args):
     opts={k:Path(getattr(args,k)).resolve(strict=True) for k in SIGN_KEYS}
     opts['timestamp_url']=getattr(args,'timestamp_url',None)
     return opts
+def ps_env():
+    """Windows PowerShell 5.1 must not inherit PowerShell 7 module paths (its Security module fails to load)."""
+    env=os.environ.copy();env.pop('PSModulePath',None);return env
 def powershell():
     return str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe')
 def codesign(root,files,opts):
@@ -24,9 +27,9 @@ def codesign(root,files,opts):
         command=base+['-Action','Sign','-SigningPfx',str(opts['codesign_pfx']),'-SigningPasswordFile',str(opts['codesign_password_file']),
                       '-RootCer',str(opts['codesign_root_cer']),'-Path',str(f)]
         if opts.get('timestamp_url'):command+=['-TimestampUrl',opts['timestamp_url']]
-        subprocess.run(command,check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(command,check=True,stdout=subprocess.DEVNULL,env=ps_env())
     for f in files:
-        subprocess.run(base+['-Action','Verify','-RootCer',str(opts['codesign_root_cer']),'-Path',str(f)],check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(base+['-Action','Verify','-RootCer',str(opts['codesign_root_cer']),'-Path',str(f)],check=True,stdout=subprocess.DEVNULL,env=ps_env())
 def main():
     p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True)
     p.add_argument('--python-base',type=Path,required=True);p.add_argument('--linux-wheelhouse',type=Path,required=True)

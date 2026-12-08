@@ -13,9 +13,10 @@ SCRIPT=ROOT/'packaging/CodeSigning.ps1'
 PS=str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe')
 CSC=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 checks=[]
+ENV={k:v for k,v in os.environ.items() if k.upper()!='PSMODULEPATH'}  # 5.1 must not load PowerShell 7 modules
 
 def ps(*args,expect=0):
-    result=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(SCRIPT),*args],capture_output=True,text=True)
+    result=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(SCRIPT),*args],capture_output=True,text=True,env=ENV)
     if result.returncode!=expect:
         raise AssertionError('CodeSigning.ps1 %s returned %s, expected %s\n%s\n%s'%(args[:2],result.returncode,expect,result.stdout,result.stderr))
     return result.stdout
@@ -32,7 +33,7 @@ def authority(work,name):
 def store_has(thumb):
     out=subprocess.run([PS,'-NoProfile','-NonInteractive','-Command',
         "@('Root','TrustedPublisher','My')|%%{Test-Path ('Cert:\\LocalMachine\\'+$_+'\\%s')};Test-Path 'Cert:\\CurrentUser\\My\\%s'"%(thumb,thumb)],
-        capture_output=True,text=True,check=True).stdout.split()
+        capture_output=True,text=True,check=True,env=ENV).stdout.split()
     return [x=='True' for x in out]
 
 def main():
@@ -110,15 +111,15 @@ def main():
         check('trusted_tamper_still_rejected',v[0]['status']=='HashMismatch',v)
         if signtool:
             for f in (exe,dll):
-                r=subprocess.run([str(signtool),'verify','/pa',str(f)],capture_output=True,text=True)
+                r=subprocess.run([str(signtool),'verify','/pa',str(f)],capture_output=True,text=True,env=ENV)
                 check('signtool_verify_'+f.suffix[1:],r.returncode==0,r.stdout+r.stderr)
-            r=subprocess.run([str(signtool),'verify','/pa',str(tampered_exe)],capture_output=True,text=True)
+            r=subprocess.run([str(signtool),'verify','/pa',str(tampered_exe)],capture_output=True,text=True,env=ENV)
             check('signtool_rejects_tamper',r.returncode!=0,r.stdout)
-            r=subprocess.run([str(signtool),'verify','/pa',str(other)],capture_output=True,text=True)
+            r=subprocess.run([str(signtool),'verify','/pa',str(other)],capture_output=True,text=True,env=ENV)
             check('signtool_rejects_untrusted_foreign',r.returncode!=0,r.stdout)
-        r=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',str(script)],capture_output=True,text=True)
+        r=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',str(script)],capture_output=True,text=True,env=ENV)
         check('allsigned_runs_signed_script',r.returncode==0 and r.stdout.strip()=='signed-ok',r.stdout+r.stderr)
-        r=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',str(unsigned)],capture_output=True,text=True)
+        r=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','AllSigned','-File',str(unsigned)],capture_output=True,text=True,env=ENV)
         check('allsigned_blocks_unsigned_script',r.returncode!=0 and 'signed-ok' not in r.stdout,r.stdout)
     finally:
         ps('-Action','Untrust','-RootCer',str(ours['root']),'-PublisherCer',str(ours['publisher']))
