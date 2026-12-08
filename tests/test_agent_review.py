@@ -182,6 +182,37 @@ class ReviewCollectorAndStorageTests(unittest.TestCase):
             self.assertEqual(len(path.read_bytes()), 36)
             self.assertEqual(list(Path(directory).iterdir()), [path])
 
+    def test_identity_read_retries_windows_sharing_violation_during_publication(self):
+        # On Windows a concurrent rename can briefly hold the new identity open.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'identity'
+            expected = load_or_create_identity(path)
+            original_open, failures = Path.open, iter([PermissionError(13, 'sharing'), None])
+
+            def contended_open(target, *args, **kwargs):
+                error = next(failures, None)
+                if error is not None:
+                    raise error
+                return original_open(target, *args, **kwargs)
+
+            with patch('berga_sentinel.agent.local_storage._SHARING_VIOLATIONS', True), \
+                 patch('berga_sentinel.agent.local_storage.time.sleep') as sleep, \
+                 patch.object(Path, 'open', contended_open):
+                self.assertEqual(load_or_create_identity(path), expected)
+            sleep.assert_called_once()
+
+    def test_identity_read_does_not_retry_persistent_or_posix_permission_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'identity'
+            load_or_create_identity(path)
+            for windows, attempts in ((True, 20), (False, 1)):
+                denied = Mock(side_effect=PermissionError(13, 'denied'))
+                with patch('berga_sentinel.agent.local_storage._SHARING_VIOLATIONS', windows), \
+                     patch('berga_sentinel.agent.local_storage.time.sleep'), \
+                     patch.object(Path, 'open', denied), self.assertRaises(PermissionError):
+                    load_or_create_identity(path)
+                self.assertEqual(denied.call_count, attempts)
+
     def test_publication_failure_leaves_no_partial_target(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'identity'
