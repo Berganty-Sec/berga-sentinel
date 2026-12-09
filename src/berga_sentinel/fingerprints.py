@@ -4,6 +4,8 @@ from .models import Device
 from .service_catalog import LIKELY_PRINTER_PORTS, WINDOWS_PORTS
 
 MOBILE_VENDOR_HINTS = ("samsung", "xiaomi", "google", "motorola", "oneplus", "oppo", "vivo", "huawei", "hon hai")
+ANDROID_NAME_HINTS = ("android", "galaxy", "redmi", "xiaomi", "poco", "pixel", "moto", "oneplus")
+APPLE_MOBILE_NAME_HINTS = ("iphone", "ipad")
 PRINTER_VENDOR_HINTS = ("hewlett", "hp inc", "brother", "canon", "epson", "lexmark", "xerox", "ricoh", "kyocera", "konica")
 
 def is_private_mac(mac_address: str) -> bool:
@@ -25,9 +27,12 @@ def classify_device(device: Device) -> None:
         device.device_type_confidence = 0.85 if ports.intersection(LIKELY_PRINTER_PORTS) else 0.65
         if any(word in vendor for word in PRINTER_VENDOR_HINTS):
             device.device_type_confidence = 0.95
-    elif "android" in hostname or (any(word in vendor for word in MOBILE_VENDOR_HINTS) and not ports.intersection(WINDOWS_PORTS)):
+    elif any(word in hostname for word in APPLE_MOBILE_NAME_HINTS):
+        device.device_type = "iPhone ou iPad provável"
+        device.device_type_confidence = 0.85
+    elif any(word in hostname for word in ANDROID_NAME_HINTS) or (any(word in vendor for word in MOBILE_VENDOR_HINTS) and not ports.intersection(WINDOWS_PORTS)):
         device.device_type = "Android provável"
-        device.device_type_confidence = 0.9 if "android" in hostname else 0.65
+        device.device_type_confidence = 0.9 if any(word in hostname for word in ANDROID_NAME_HINTS) else 0.65
     elif is_private_mac(device.mac_address) and not ports.intersection(WINDOWS_PORTS):
         # Android, iOS e Windows 10+ usam MAC aleatório por rede Wi-Fi; sem portas de
         # Windows, um celular ou tablet é o caso mais comum.
@@ -59,6 +64,8 @@ def client_device_type(device: Device) -> str:
     return {
         "Windows provável": "Computador Windows",
         "Android provável": "Celular ou tablet Android",
+        "iPhone ou iPad provável": "iPhone ou iPad",
+        "Celular ou tablet provável (MAC privado)": "Celular ou tablet",
         "Impressora de rede provável": "Impressora de rede",
         "Linux/Unix provável": "Dispositivo Linux/Unix",
         "Equipamento de rede provável": "Equipamento de rede",

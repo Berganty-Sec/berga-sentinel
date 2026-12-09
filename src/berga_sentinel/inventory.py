@@ -20,8 +20,9 @@ def build_inventory(snapshot: ScanSnapshot, audit_id: str | None = None) -> Audi
                    "confidence": 1.0},
         }
         if item.hostname != "Não identificado":
-            provenance["hostname"] = {"method": "DNS reverso", "observed_at": item.observed_at,
-                                      "confidence": 0.65}
+            provenance["hostname"] = {"method": item.hostname_source or "DNS reverso",
+                                      "observed_at": item.observed_at,
+                                      "confidence": 0.65 if item.hostname_source in ("", "DNS reverso") else 0.8}
         if item.mac_address != "Não identificado":
             provenance["mac_address"] = {"method": mac_method, "observed_at": item.observed_at,
                                          "confidence": 0.99 if "ARP" in item.discovery_methods else 0.65}

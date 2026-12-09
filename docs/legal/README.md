@@ -68,7 +68,9 @@
     § 1º, do CPC, Lei 14.879/2024).
 11. **Auditor de rede:** varredura só de rede autorizada (art. 154-A do Código
     Penal); o aviso de privacidade tem um trecho opcional porque o auditor
-    registra IP e MAC de dispositivos, inclusive celulares no Wi-Fi. Desde a
+    registra IP, MAC e nome de dispositivos, inclusive celulares no Wi-Fi (o
+    nome vem do DNS reverso ou do que o aparelho anuncia por NetBIOS ou mDNS,
+    perguntado só a ele e só em rede privada). Desde a
     1.1 o cliente pode ligar o envio da varredura ao servidor (`[server]` no
     `berga-sentinel.toml`): IP e MAC passam a ficar no servidor, com a mesma
     retenção e a mesma permissão de inventário no painel. MAC e nome de

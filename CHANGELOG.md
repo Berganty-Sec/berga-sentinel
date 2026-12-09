@@ -25,6 +25,10 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   scanner com 3 rodadas de ARP, nova rodada no fim e pings extras para quem só
   está no cache (celulares em economia de energia); MAC aleatório classificado
   como celular ou tablet provável.
+- Auditor: nome do dispositivo também pelo nome que ele anuncia na rede local
+  (NetBIOS e mDNS, pergunta unicast só ao próprio aparelho, só em rede privada)
+  quando o DNS reverso não tem nome; nomes como "Galaxy-S23" e "iPhone" ajudam
+  a dizer o tipo provável.
 - Agente: grupos opcionais `hostname` (nome do computador e tempo ligado),
   `disks` e `interfaces`, todos somente leitura. O modelo
   `deploy/agent.json.example` agora liga todos os grupos, para o dashboard não
