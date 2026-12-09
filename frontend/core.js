@@ -1,5 +1,5 @@
 // Pure contracts and lifecycle helpers. No tokens or persistent browser storage.
-export const labels = Object.freeze({completed:'Concluída',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha',fresh:'Recente',stale:'Antigo',future:'Data futura',current:'Atual',superseded:'Substituído',historical_version:'Versão histórica',ok:'Coletado',error:'Erro',missing:'Ausente',unknown:'Não verificado',on_schedule:'Em dia',overdue:'Atrasado',silent:'Sem contato',never_received:'Nunca enviou'});
+export const labels = Object.freeze({completed:'Concluída',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha',fresh:'Recente',stale:'Antigo',future:'Data futura',current:'Atual',superseded:'Substituído',historical_version:'Versão histórica',ok:'Coletado',error:'Erro',missing:'Ausente',unknown:'Não verificado',on_schedule:'Em dia',overdue:'Atrasado',silent:'Sem contato',never_received:'Nunca enviou',not_available:'Não disponível',collection_failed:'Falha na coleta',not_applicable:'Não se aplica'});
 export const label = value => labels[value] ?? String(value ?? 'Não disponível');
 export const date = value => value ? new Date(value).toLocaleString('pt-BR') : 'Não disponível';
 export function currentAnalysis(items) {
@@ -157,4 +157,43 @@ export function historyPage(items,state='',after='') {
   const from=after?Date.parse(after+'T00:00:00Z'):null;
   return items.filter(row=>(!state||row.state===state)&&(!after||Number.isFinite(from)&&Date.parse(row.analyzed_at)>=from))
     .slice().sort((a,b)=>Date.parse(b.analyzed_at)-Date.parse(a.analyzed_at)||a.snapshot_id.localeCompare(b.snapshot_id)||a.analysis_id.localeCompare(b.analysis_id));
+}
+
+// Inventory observations: readable names and values instead of raw JSON/null.
+const fieldNames=Object.freeze({'identity.hostname':'Nome do computador','identity.windows_edition':'Edição do Windows','identity.windows_version':'Versão do Windows','identity.windows_build':'Build do Windows','identity.architecture':'Arquitetura','identity.uptime_seconds':'Tempo ligado','inventory.cpu':'Processador','inventory.ram_total_bytes':'Memória RAM','inventory.disks_status':'Discos locais','inventory.interfaces_status':'Adaptadores de rede físicos'});
+const itemNames=Object.freeze({disks:'Disco',interfaces:'Adaptador'});
+const propertyNames=Object.freeze({name:'nome',total_bytes:'capacidade',free_bytes:'espaço livre',used_bytes:'espaço usado',description:'descrição',enabled:'ativo'});
+const errorNames=Object.freeze({timeout:'tempo esgotado',source_unavailable:'fonte indisponível',permission_denied:'permissão negada',output_limit:'saída acima do limite',windows_api_failed:'falha da API do Windows',output_read_failed:'falha ao ler a saída',unexpected_output:'resposta inesperada',collector_failed:'falha do coletor',snapshot_limit:'snapshot acima do limite'});
+export const POLICY_SOURCE='Local/collection-policy';
+export function fieldLabel(path) {
+  if (fieldNames[path]) return fieldNames[path];
+  const item=/^inventory\.(disks|interfaces)\[(\d+)\]\.(\w+)$/.exec(String(path??''));
+  return item?`${itemNames[item[1]]} ${Number(item[2])+1} · ${propertyNames[item[3]]??item[3]}`:String(path??'');
+}
+export function bytes(value) {
+  if (typeof value!=='number' || !Number.isFinite(value) || value<0) return String(value);
+  const units=['B','KB','MB','GB','TB','PB'];let index=0,amount=value;
+  while (amount>=1024 && index<units.length-1) {amount/=1024;index++;}
+  return `${amount.toLocaleString('pt-BR',{maximumFractionDigits:index?1:0})} ${units[index]}`;
+}
+export function duration(seconds) {
+  if (!Number.isInteger(seconds) || seconds<0) return String(seconds);
+  const days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
+  return days?`${days} d ${hours} h`:hours?`${hours} h ${minutes} min`:`${minutes} min`;
+}
+export function observationValue(o) {
+  if (o?.status!=='ok') {
+    if (o?.source===POLICY_SOURCE) return 'Não coletado · grupo desativado na configuração do agente';
+    if (o?.status==='not_available') return 'Não informado pelo Windows';
+    if (o?.status==='not_applicable') return 'Não se aplica a este sistema';
+    if (o?.status==='collection_failed') return `Falha na coleta · ${errorNames[o.collection_error]??label(o.collection_error)}`;
+    return 'Não verificado';
+  }
+  const path=String(o.field),value=o.value;
+  if (typeof value==='boolean') return value?'Sim':'Não';
+  if (path.endsWith('_bytes')) return bytes(value);
+  if (path==='identity.uptime_seconds') return duration(value);
+  if (path==='inventory.disks_status') return `${value} ${value===1?'disco':'discos'}`;
+  if (path==='inventory.interfaces_status') return `${value} ${value===1?'adaptador':'adaptadores'}`;
+  return String(value);
 }

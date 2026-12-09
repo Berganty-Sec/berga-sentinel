@@ -18,6 +18,27 @@ thumbprint de certificado existente, grupos explícitos, referência/responsáve
 propósito/expiração e três declarações separadas authorized_collection,
 authorized_storage e authorized_transmission. Não colocar chaves ou senhas nela.
 
+## Grupos de coleta e o que aparece no dashboard
+Cada grupo em `groups` liga um coletor somente leitura. Grupo fora da lista não é
+coletado e aparece no dashboard como "Não coletado · grupo desativado na
+configuração do agente". O modelo `deploy/agent.json.example` já vem com todos.
+
+| Grupo | O que preenche |
+|---|---|
+| `identity` | Edição, versão, build e arquitetura do Windows |
+| `hostname` | Nome do computador e tempo ligado (exige `identity`) |
+| `cpu`, `ram` | Processador e memória total |
+| `disks` | Discos locais: capacidade, livre e usado |
+| `interfaces` | Adaptadores de rede físicos: nome, descrição e se estão ativos |
+| `firewall`, `active_profiles` | Perfis do Firewall do Windows e perfil de rede ativo |
+| `defender`, `uac` | Antivírus, proteção em tempo real, assinatura e UAC |
+| `updates_service`, `updates_last` | Serviço do Windows Update e última instalação |
+| `services` | Estado dos serviços de segurança da lista fixa |
+
+Sem `defender`, `uac` e `firewall` a análise de postura fica sem evidência e o
+endpoint aparece como não analisável. Para mudar os grupos de um agente
+instalado, edite `state\agent.json` como administrador e reinicie o serviço.
+
 ## Fila local criptografada (DPAPI)
 No Windows o runner grava cada snapshot da fila (`spool/queue.sqlite3`) cifrado com
 DPAPI no escopo da conta do serviço (`protect_queue`, padrão `true`). A cifra é

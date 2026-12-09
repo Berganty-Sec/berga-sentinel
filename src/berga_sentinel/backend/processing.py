@@ -17,6 +17,24 @@ from .processing_storage import require_processing_schema
 from .registry import resolve_principal
 
 
+POLICY_SOURCE = 'Local/collection-policy'
+
+
+def _collection_states(observations):
+    """(current, legacy) quality of a projection.
+
+    A group the agent configuration did not request is a scope choice, not a
+    collection gap: it is UNKNOWN, valueless and sourced from the local policy.
+    Every other non-OK field still makes the snapshot partial. Projections
+    stored before this rule used the legacy all-OK rule and stay readable.
+    """
+    legacy = 'complete' if all(o.field.status == CollectionStatus.OK for o in observations) else 'partial'
+    current = 'complete' if all(o.field.status == CollectionStatus.OK or (
+        o.field.status == CollectionStatus.UNKNOWN and o.field.source == POLICY_SOURCE
+        and o.field.value is None and o.field.error is None) for o in observations) else 'partial'
+    return current, legacy
+
+
 def _authorize(db, principal):
     if not isinstance(principal, AgentPrincipal) or principal.client_id is None or principal.endpoint_id is None:
         raise UnauthorizedAgent('Client not authorized')
@@ -75,7 +93,7 @@ class SnapshotProcessor:
                     snapshot_id, ProcessingState.FAILED, False, 0, None, 'snapshot_integrity_failed')
             observations = tuple(sorted((InventoryObservation(path, item)
                 for path, item in iter_collected_fields(snapshot)), key=lambda item: item.field_path))
-            collection_state = 'complete' if all(o.field.status == CollectionStatus.OK for o in observations) else 'partial'
+            collection_state = _collection_states(observations)[0]
             if existing is not None:
                 projection = self._read_projection(db, principal, existing)
                 if (projection.digest != prepared.digest or projection.observations != observations
@@ -84,7 +102,7 @@ class SnapshotProcessor:
                     raise ProjectionIntegrityError('Stored projection integrity failed')
                 db.commit()
                 return ProcessingReceipt(principal.client_id, principal.endpoint_id, principal.agent_id,
-                    snapshot_id, ProcessingState.PROCESSED, False, len(observations), collection_state)
+                    snapshot_id, ProcessingState.PROCESSED, False, len(observations), projection.collection_state)
             projected_at = now()
             db.execute('''INSERT INTO inventory_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                 (*key, principal.endpoint_id, prepared.digest, snapshot.schema_version, snapshot.agent_version,
@@ -181,8 +199,7 @@ class SnapshotProcessor:
                 raise ValueError('Projection differs from authenticated source')
             timestamp(row['received_at'])
             timestamp(row['projected_at'])
-            state = 'complete' if all(o.field.status == CollectionStatus.OK for o in observations) else 'partial'
-            if state != row['collection_state']:
+            if row['collection_state'] not in _collection_states(observations):
                 raise ValueError('Invalid collection quality')
         except (InvalidSnapshot, ValueError, TypeError, UnicodeError):
             raise ProjectionIntegrityError('Stored projection integrity failed') from None

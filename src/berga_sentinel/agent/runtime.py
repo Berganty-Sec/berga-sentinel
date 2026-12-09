@@ -20,9 +20,10 @@ def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collector
     from .policy import CollectionPolicy
     if policy is not None and not isinstance(policy, CollectionPolicy):
         raise ValueError('Invalid collection policy')
-    selected = policy.groups if policy is not None else set(QUERIES)
+    selected = policy.collectors if policy is not None else set(QUERIES)
     collectors = collectors if collectors is not None else {
-        name: WindowsCollector(name, minimized_identity=policy is not None and name == 'identity')
+        name: WindowsCollector(name, minimized_identity=(policy is not None and name == 'identity'
+                                                      and policy.minimized_identity))
         for name in QUERIES if name in selected}
     if set(collectors) != set(selected):
         raise ValueError('All known collectors must be provided')
