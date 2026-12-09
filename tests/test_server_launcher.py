@@ -143,3 +143,33 @@ class ServerGuideTests(unittest.TestCase):
         roles = re.findall(r'launch\.py (maintenance|backup|status)\b', text + (repository / 'deploy/maintenance.service.example').read_text()
                            + (repository / 'deploy/backup.service.example').read_text())
         self.assertEqual(set(roles), {'maintenance', 'backup', 'status'})
+
+
+class NginxTemplateTests(unittest.TestCase):
+    """deploy/nginx-sentinel.conf.template: what each public name exposes."""
+    TEMPLATE = GUIDE.parents[1] / 'deploy' / 'nginx-sentinel.conf.template'
+
+    def servers(self):
+        text = self.TEMPLATE.read_text(encoding='utf-8')
+        blocks = re.split(r'\nserver \{\n', text)[1:]
+        return {re.search(r'server_name (__\w+__);', b).group(1): b for b in blocks}
+
+    def test_every_server_hides_the_nginx_version(self):
+        servers = self.servers()
+        self.assertEqual(set(servers), {'__AGENT_NAME__', '__PANEL_NAME__', '__IDP_NAME__'})
+        for name, block in servers.items():
+            with self.subTest(server=name):
+                self.assertIn('server_tokens off;', block)
+                self.assertIn('ssl_protocols TLSv1.2 TLSv1.3;', block)
+
+    def test_identity_provider_publishes_only_the_operator_realm(self):
+        idp = self.servers()['__IDP_NAME__']
+        locations = re.findall(r'location ([^{]+?) \{', idp)
+        self.assertEqual(locations, ['/', '/realms/sentinel/', '/resources/'])
+        self.assertIn('location / { return 404; }', idp)
+        self.assertEqual(idp.count('proxy_pass http://127.0.0.1:8080;'), 2)
+
+    def test_guide_realm_matches_the_published_location(self):
+        text = GUIDE.read_text(encoding='utf-8')
+        self.assertIn('-s realm=sentinel ', text)
+        self.assertIn('"issuer": "https://IDP/realms/sentinel"', text)

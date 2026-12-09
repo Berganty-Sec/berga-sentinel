@@ -52,6 +52,10 @@ class ScriptGuardTests(unittest.TestCase):
         self.assertIn("1.3.6.1.5.5.7.3.3",SCRIPT)
         self.assertIn('SignerNotFromPinnedRoot',SCRIPT)
         self.assertIn('HashMismatch',SCRIPT)
+    def test_root_is_limited_to_code_signing(self):
+        # A root installed in Trusted Root must not be able to vouch for TLS sites.
+        root=SCRIPT[SCRIPT.index('Code Signing Root'):SCRIPT.index('$leaf=New-SelfSignedCertificate')]
+        self.assertIn('2.5.29.37={text}$CodeSigningEku',root)
     def test_private_keys_are_removed_from_the_store(self):
         self.assertIn('-DeleteKey',SCRIPT)
         self.assertIn('Distribute only the public root certificate',SCRIPT)

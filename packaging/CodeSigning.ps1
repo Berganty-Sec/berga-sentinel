@@ -81,10 +81,11 @@ switch($Action) {
   $null=New-Item -ItemType Directory -Path $OutDir
   $root=$null;$leaf=$null
   try {
+   # EKU on the root limits it to code signing: installed in Trusted Root, it still cannot vouch for TLS sites.
    $root=New-SelfSignedCertificate -Type Custom -Subject "CN=$Organization Sentinel Code Signing Root, O=$Organization" `
     -KeyAlgorithm RSA -KeyLength 4096 -HashAlgorithm SHA256 -KeyUsage CertSign,CRLSign,DigitalSignature `
     -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(10) -CertStoreLocation 'Cert:\CurrentUser\My' `
-    -TextExtension @('2.5.29.19={critical}{text}ca=1&pathlength=0')
+    -TextExtension @('2.5.29.19={critical}{text}ca=1&pathlength=0',"2.5.29.37={text}$CodeSigningEku")
    $leaf=New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$Organization Sentinel, O=$Organization" -Signer $root `
     -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable `
     -NotAfter (Get-Date).AddYears($SigningYears) -CertStoreLocation 'Cert:\CurrentUser\My' `

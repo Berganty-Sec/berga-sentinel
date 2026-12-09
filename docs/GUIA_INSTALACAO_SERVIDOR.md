@@ -278,6 +278,14 @@ entregue junto com o pacote. O NGINX não grava log de acesso (nada de inventár
 ou certificado em log) e só aceita na porta dos agentes certificados assinados
 diretamente pela CA do Sentinel.
 
+No nome do IdP o NGINX publica só o realm `sentinel` e os arquivos estáticos da
+tela de login (`/resources/`). O realm `master` (administradores do Keycloak),
+o console `/admin` e qualquer outro caminho respondem 404 de fora; a
+administração do Keycloak é feita no próprio servidor, pelo `kcadm.sh` em
+`http://127.0.0.1:8080`, como nos passos acima. Se o seu realm tiver outro nome,
+troque `/realms/sentinel/` no modelo. Nenhum dos três nomes mostra a versão do
+NGINX (`server_tokens off`).
+
 ## 7. Serviços do Sentinel
 
     cd /tmp
@@ -435,6 +443,44 @@ data, usuário do sistema, UUIDs e quantidade de linhas apagadas, sem nenhum dad
 de inventário. Guarde esse arquivo: ele comprova a eliminação. Os backups
 anteriores ainda têm os dados e somem pela rotação de 30 dias (passo 11),
 inclusive as cópias externas.
+
+## 14. Endurecimento do servidor
+
+Faça estes passos depois que o painel e os agentes estiverem funcionando.
+
+**SSH só com chave.** Antes, confirme numa segunda janela que você entra com a
+sua chave SSH (`ssh -i SUA_CHAVE usuario@servidor`). Sem isso você fica de fora.
+
+    printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nMaxAuthTries 3\n' \
+      | sudo tee /etc/ssh/sshd_config.d/90-berga.conf
+    sudo sshd -t && sudo systemctl reload ssh
+    sudo sshd -T | grep -E '^(passwordauthentication|permitrootlogin|maxauthtries) '
+
+A última linha deve mostrar `passwordauthentication no`, `permitrootlogin no` e
+`maxauthtries 3`.
+
+**Bloqueio de senha no realm `master`.** O realm dos operadores já nasce com
+proteção contra força bruta; o `master` (o administrador do Keycloak) não. Mesmo
+fechado pelo NGINX, ligue a proteção nele também:
+
+    sudo -E sh -s <<'EOF'
+    set -eu; umask 077
+    KC=/opt/keycloak/bin/kcadm.sh; CFG=$(mktemp -d)/kcadm.config
+    ADM=$(sed -n 's/^KC_BOOTSTRAP_ADMIN_USERNAME=//p' /etc/berga-sentinel/keycloak.env)
+    PW=$(sed -n 's/^KC_BOOTSTRAP_ADMIN_PASSWORD=//p' /etc/berga-sentinel/keycloak.env)
+    $KC config credentials --config $CFG --server http://127.0.0.1:8080 --realm master \
+      --user "$ADM" --password "$PW" >/dev/null
+    $KC update realms/master --config $CFG -s bruteForceProtected=true -s failureFactor=5 \
+      -s permanentLockout=false -s waitIncrementSeconds=60 -s maxFailureWaitSeconds=900
+    rm -rf "$(dirname $CFG)"
+    EOF
+
+**Senha inicial do operador.** Depois de entregar a senha temporária, apague o
+arquivo: `sudo rm -f /etc/berga-sentinel/operador-senha-inicial.txt`.
+
+**Servidor sem desktop.** Instale o Ubuntu Server, sem interface gráfica. Num
+Ubuntu com desktop, desligue o que o Sentinel não usa:
+`sudo systemctl disable --now avahi-daemon cups cups-browsed` **(não homologado)**.
 
 ## Problemas comuns
 

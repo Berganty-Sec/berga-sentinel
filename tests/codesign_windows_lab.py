@@ -36,6 +36,35 @@ def store_has(thumb):
         capture_output=True,text=True,check=True,env=ENV).stdout.split()
     return [x=='True' for x in out]
 
+ROOT_LIMITS=r'''
+param($Cer,$Pfx,$PwFile)
+$ErrorActionPreference='Stop'
+$c=New-Object Security.Cryptography.X509Certificates.X509Certificate2 $Cer
+$eku=@($c.Extensions|Where-Object{$_.Oid.Value -eq '2.5.29.37'}|ForEach-Object{$_.EnhancedKeyUsages}|ForEach-Object{$_.Value})
+$pw=ConvertTo-SecureString -String ([IO.File]::ReadAllText($PwFile)).Trim() -AsPlainText -Force
+$r=Import-PfxCertificate -FilePath $Pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pw
+$leaf=$null
+try {
+ # What a thief holding the root key would try: a TLS server certificate for an unrelated site.
+ $leaf=New-SelfSignedCertificate -Type SSLServerAuthentication -DnsName 'bank.example.test' -Signer $r -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 2048
+ $chain=New-Object Security.Cryptography.X509Certificates.X509Chain
+ $chain.ChainPolicy.RevocationMode='NoCheck'
+ [void]$chain.ChainPolicy.ApplicationPolicy.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.1'))
+ $built=$chain.Build($leaf)
+ $status=@($chain.ChainStatus|ForEach-Object{[string]$_.Status})
+ [pscustomobject]@{eku=$eku;tls_chain_valid=$built;status=$status}|ConvertTo-Json -Compress
+} finally {
+ foreach($x in @($leaf,$r)){if($x){Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$x.Thumbprint) -DeleteKey -ErrorAction SilentlyContinue}}
+}
+'''
+def root_limits(work,auth):
+    script=work/'root-limits.ps1';script.write_text(ROOT_LIMITS,encoding='ascii')
+    out=subprocess.run([PS,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(script),
+        '-Cer',str(auth['root']),'-Pfx',str(auth['dir']/'sentinel-codesign-root.OFFLINE.pfx'),'-PwFile',str(work/'ours-root.pw')],
+        capture_output=True,text=True,env=ENV)
+    if out.returncode!=0:raise AssertionError('root limits probe failed\n'+out.stdout+out.stderr)
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--lab',action='store_true',required=True);p.parse_args()
     if os.name!='nt':raise SystemExit('Windows only')
@@ -107,6 +136,10 @@ def main():
         for f in targets[1:]:
             v=verdicts(ps('-Action','Verify','-RequireTrusted','-RootCer',str(ours['root']),'-Path',str(f)))
             check('trusted_valid_'+f.suffix[1:],v[0]['ok'] and v[0]['status']=='Valid',v)
+        limits=root_limits(work,ours)
+        eku=limits['eku'] if isinstance(limits['eku'],list) else [limits['eku']]
+        check('root_eku_code_signing_only',eku==['1.3.6.1.5.5.7.3.3'],limits)
+        check('trusted_root_cannot_vouch_for_tls',limits['tls_chain_valid'] is False and 'NotValidForUsage' in str(limits['status']),limits)
         v=verdicts(ps('-Action','Verify','-RequireTrusted','-RootCer',str(ours['root']),'-Path',str(tampered_exe),expect=3))
         check('trusted_tamper_still_rejected',v[0]['status']=='HashMismatch',v)
         if signtool:
