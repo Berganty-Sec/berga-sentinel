@@ -71,6 +71,7 @@ BASE_FILES = (
     'src/berga_sentinel/backend/ingestion.py',
     'src/berga_sentinel/backend/migrations.py',
     'src/berga_sentinel/backend/models.py',
+    'src/berga_sentinel/backend/production_ca.py',
     'src/berga_sentinel/backend/registry.py',
     'src/berga_sentinel/backend/storage.py',
     'src/berga_sentinel/checks.py',

@@ -35,3 +35,32 @@ class OperationalIngestionTests(unittest.IsolatedAsyncioTestCase):
   app=create_authenticated_app(self.repo.path,'a'*64,allowlist)
   async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app,client=None),base_url='https://fixture') as client:
    self.assertEqual((await client.get('/lab/mtls-probe',headers=self.headers)).status_code,200)
+import os,socket,stat
+from berga_sentinel.backend import ingestion_runtime as runtime
+@unittest.skipUnless(os.name=='posix','POSIX sockets and setgid directories')
+class GroupSocketTests(unittest.TestCase):
+ def setUp(self):
+  self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+  self.run_dir=Path(self.temp.name)/'run';self.run_dir.mkdir();os.chmod(self.run_dir,0o2750);self.gid=os.getgid()
+  self.path=self.run_dir/'ingestion.sock'
+ def test_socket_is_owner_and_proxy_group_only(self):
+  with runtime.group_uds_runtime(self.path,self.gid):
+   sock=runtime.bind_group_uds(self.path,self.gid)
+   try:
+    info=self.path.lstat()
+    self.assertEqual((stat.S_IMODE(info.st_mode),info.st_gid),(0o660,self.gid))
+    client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);client.connect(str(self.path));client.close()
+    self.assertRaises(ValueError,runtime.recover_group_socket,self.path,self.gid)  # active socket kept
+   finally:sock.close()
+   self.assertTrue(runtime.recover_group_socket(self.path,self.gid))  # stale socket removed
+   self.assertFalse(self.path.exists())
+ def test_directory_must_be_setgid_and_closed_to_others(self):
+  for mode in (0o750,0o2770,0o2755,0o2700|0o007):
+   os.chmod(self.run_dir,mode)
+   self.assertRaises(ValueError,runtime.group_directory,self.run_dir,self.gid)
+  os.chmod(self.run_dir,0o2750)
+  runtime.group_directory(self.run_dir,self.gid)
+  self.assertRaises(ValueError,runtime.group_directory,self.run_dir,self.gid+1)
+ def test_group_name_is_validated(self):
+  for bad in ('root','../x','Www-Data',7):
+   self.assertRaises((ValueError,KeyError),runtime.proxy_group,bad)
