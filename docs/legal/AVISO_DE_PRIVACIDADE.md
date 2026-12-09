@@ -1,19 +1,27 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> **RASCUNHO para revisão jurídica. Não usar sem revisão de advogado.**
-> Versão do rascunho: 0.1 (dezembro de 2026). Modelo para a empresa cliente
-> adaptar e divulgar aos usuários dos computadores monitorados. Apague as
-> linhas dos grupos de coleta que não estiverem ativados.
+> Versão 1.0 (dezembro de 2026). Modelo revisado com base na legislação
+> brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
+> [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
+> usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
+> grupos de coleta que não estiverem ativados e os trechos entre colchetes que
+> não se aplicarem.
 
 ## Quem é responsável
 
 [RAZÃO SOCIAL DA EMPRESA], CNPJ [NÚMERO] ("Empresa"), é a controladora dos
-dados descritos aqui. Contato para assuntos de privacidade: [NOME OU FUNÇÃO DO
-ENCARREGADO], [E-MAIL DE PRIVACIDADE].
+dados descritos aqui.
 
-A Empresa usa o software Berga Sentinel, fornecido por [RAZÃO SOCIAL DO
-LICENCIANTE]. [Se hospedado pelo fornecedor: o fornecedor opera o servidor em
-nome da Empresa e só pode usar os dados para prestar esse serviço.]
+Contato para assuntos de privacidade:
+[Se a Empresa indicou encarregado: NOME COMPLETO DO ENCARREGADO (ou nome
+empresarial e nome do responsável, se for pessoa jurídica), E-MAIL.]
+[Se a Empresa é agente de pequeno porte dispensado de encarregado: CANAL DE
+COMUNICAÇÃO, por exemplo e-mail de privacidade.]
+
+A Empresa usa o software Berga Sentinel, licenciado por [RAZÃO SOCIAL DO
+LICENCIANTE]. O servidor do Sentinel é operado pela própria Empresa.
+[Se o fornecedor hospeda o servidor ou tem acesso para suporte: o fornecedor
+trata os dados em nome da Empresa e só pode usá-los para prestar esse serviço.]
 
 ## O que fazemos e por quê
 
@@ -24,7 +32,9 @@ antivírus desligado, firewall desativado, atualizações atrasadas ou outras
 falhas de configuração, e corrigi-las antes que causem um incidente.
 
 O agente **só lê** configurações. Ele não executa comandos remotos, não muda
-nada no computador e não permite que alguém veja a sua tela.
+nada no computador e não permite que alguém veja a sua tela. O agente só é
+instalado em computadores da Empresa [ou em computador pessoal cujo dono
+concordou por escrito].
 
 ## O que é coletado
 
@@ -44,48 +54,64 @@ Cada computador recebe um código aleatório; ele não é ligado ao seu CPF, e-m
 ou conta de usuário. Se o nome do computador incluir o seu nome, essa
 informação pode identificar você.
 
+[Se a Empresa usa o auditor de rede do Sentinel: periodicamente a equipe de TI
+faz uma varredura autorizada da rede da Empresa, que registra endereço IP,
+endereço MAC, fabricante da placa de rede, nome e portas abertas dos
+dispositivos conectados, inclusive celulares ligados ao Wi-Fi da Empresa. Esses
+dados ficam no computador da equipe de TI e nos relatórios internos.]
+
 ## O que NÃO é coletado
 
 Documentos e arquivos, e-mails, mensagens, sites visitados, cookies, senhas,
 teclas digitadas, capturas de tela, câmera, microfone, localização, conta de
 usuário do Windows, lista de programas instalados e endereços IP e MAC do
-computador.
+computador (pelo agente).
 
 ## Base legal
 
-[A revisar pelo advogado da Empresa. Sugestão: legítimo interesse da Empresa
-em proteger seus equipamentos e informações (art. 7º, IX, da LGPD), e o dever
-de adotar medidas de segurança (art. 46 da LGPD). O tratamento é limitado ao
-mínimo necessário.]
+Tratamos esses dados com base no legítimo interesse da Empresa em proteger seus
+equipamentos, sistemas e informações (art. 7º, IX, e art. 10 da LGPD), e para
+cumprir o dever de adotar medidas de segurança (art. 46 da LGPD). A Empresa
+registrou um teste de balanceamento que conclui que a coleta é limitada ao
+mínimo necessário e não prejudica seus direitos. Não usamos o seu consentimento
+como base, porque a coleta é necessária para a segurança de todos.
 
-## Quem tem acesso
+## Quem tem acesso e com quem compartilhamos
 
-Somente pessoas autorizadas da equipe de TI e segurança da Empresa
-[e o fornecedor, quando hospeda o servidor], com login individual. Os dados não
-são vendidos nem usados para avaliar desempenho de pessoas.
-[Os alertas são enviados por e-mail e/ou webhook à equipe de TI e contêm apenas
-o código do computador, a regra, a severidade e a data.]
+Somente pessoas autorizadas da equipe de TI e segurança da Empresa, com login
+individual. Os dados não são vendidos nem usados para avaliar desempenho,
+produtividade ou comportamento de pessoas.
+
+Os alertas vão por [e-mail e/ou webhook] para a equipe de TI e contêm apenas o
+código do computador, o nome e a severidade do problema e a data.
+[O provedor de e-mail PROVEDOR transporta esses alertas.]
+[O fornecedor do Sentinel, quando hospeda o servidor ou presta suporte.]
+Também podemos fornecer dados quando a lei, uma autoridade ou uma ordem
+judicial exigir.
 
 ## Onde e como os dados ficam protegidos
 
 O envio usa conexão cifrada com certificado individual para cada computador
 (TLS mútuo). Se o servidor estiver fora do ar, o resumo fica numa fila cifrada
 no próprio computador até ser entregue. O servidor fica em [LOCAL/PAÍS DO
-SERVIDOR].
+SERVIDOR]. [Se algum dado sair do Brasil: os dados vão para PAÍS, com a
+proteção exigida pelo art. 33 da LGPD.]
 
 ## Por quanto tempo
 
 Os resumos são apagados automaticamente após [90] dias. O resumo mais recente
 de cada computador fica guardado enquanto ele estiver em uso, e é apagado em
 até [30] dias depois que o computador deixar de ser monitorado. Cópias de
-segurança seguem o mesmo prazo.
+segurança seguem o mesmo prazo, mais até [30] dias de rotação.
 
 ## Seus direitos
 
 Você pode pedir confirmação de que tratamos seus dados, acesso, correção,
-informações sobre compartilhamento e, quando aplicável, eliminação ou oposição
-(art. 18 da LGPD), pelo contato [E-MAIL DE PRIVACIDADE]. Também pode
-reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
+informações sobre compartilhamento e, quando aplicável, eliminação, anonimização
+ou oposição ao tratamento (art. 18 da LGPD), pelo contato acima. Respondemos de
+forma simplificada logo após o pedido, ou com uma declaração completa em até 15
+dias (art. 19 da LGPD). Você também pode reclamar à Autoridade Nacional de
+Proteção de Dados (ANPD), em https://www.gov.br/anpd.
 
 ## Mudanças
 
