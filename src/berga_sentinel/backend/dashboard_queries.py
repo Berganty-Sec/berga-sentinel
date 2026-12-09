@@ -466,17 +466,43 @@ class DashboardReader:
             return {'schema_version': SCHEMA_VERSION, 'as_of': reference.isoformat(),
                     'analysis_version': self.analyzer.analysis_id, 'metrics': metrics}
 
-    def network(self, context, client_id, *, limit=20, cursor=None, reference_time=None):
-        """Devices of the client's latest network auditor scan (network_scan.v1).
+    # Presence across scans: devices seen answering earlier scans of the same scope
+    # within this window, but absent or silent in the latest one, are listed as offline.
+    NETWORK_HISTORY_DAYS = 30
+    NETWORK_HISTORY_SCANS = 50
 
-        Observations sent by the desktop auditor, never associated with an endpoint
-        by IP or hostname. Requires the same inventory permission as endpoint inventory.
+    def network(self, context, client_id, *, limit=20, cursor=None, reference_time=None):
+        """Devices of the client's latest network auditor scan (network_scan.v1), with presence.
+
+        presence: online (answered the latest scan), no_response (in the latest scan only
+        through the ARP cache) or offline (answered an earlier scan of the same scope in
+        the last NETWORK_HISTORY_DAYS days, absent now). last_seen_at is the completion
+        time of the newest scan in which the device answered. Devices are matched across
+        scans by MAC, or by IP when no MAC was observed; never associated with an endpoint.
+        Requires the same inventory permission as endpoint inventory.
         """
         import ipaddress
+        import re
+        from datetime import timedelta
         from ..agent.models import validate_network_scan
         from .authenticated_storage import network_schema_present, require_network_schema
         self._limit(limit)
         reference = _reference(reference_time)
+
+        def load(row):
+            if hashlib.sha256(row['content']).hexdigest() != row['digest']:
+                raise ValueError('Network scan integrity failure')
+            scan = validate_network_scan(strict_json(row['content'].decode('utf-8')))
+            if (scan['scan_id'] != row['scan_id'] or scan['agent_id'] != row['agent_id']
+                    or len(scan['devices']) != row['device_count'] or scan['scope'] != row['scope']):
+                raise ValueError('Network scan integrity failure')
+            return scan
+
+        def identity(device):
+            return device['mac'] or 'ip:' + device['ip']
+
+        joined = ('SELECT n.* FROM network_scans n JOIN agents a ON a.client_id=n.client_id '
+                  'AND a.agent_id=n.agent_id AND a.endpoint_id=n.endpoint_id WHERE n.client_id=?')
         with self.repository._connection() as db:
             db.execute('BEGIN')
             authorize_operator(db, context, client_id, 'inventory:read')
@@ -487,16 +513,15 @@ class DashboardReader:
             after, scan_id = '', None
             if decoded:
                 if (len(decoded['last']) != 1 or not isinstance(decoded['last'][0], str)
-                        or len(decoded['last'][0]) != 10 or not decoded['last'][0].isdecimal()):
+                        or not re.fullmatch(r'\d{10}\|(ip:[0-9.]{7,15}|[0-9a-f]{2}(:[0-9a-f]{2}){5})',
+                                            decoded['last'][0])):
                     raise InvalidDashboardRequest('Invalid network cursor')
                 try:
                     scan_id = canonical_uuid(decoded['snapshot'])
                 except ValueError:
                     raise InvalidDashboardRequest('Invalid network cursor') from None
                 after = decoded['last'][0]
-            query = '''SELECT n.* FROM network_scans n JOIN agents a ON a.client_id=n.client_id
-                AND a.agent_id=n.agent_id AND a.endpoint_id=n.endpoint_id WHERE n.client_id=?'''
-            args = [client_id]
+            query, args = joined, [client_id]
             if scan_id is not None:
                 query += ' AND n.scan_id=?'
                 args.append(scan_id)
@@ -504,21 +529,42 @@ class DashboardReader:
                              args).fetchone()
             if row is None:
                 raise DashboardNotAvailable('Resource not available')
-            if hashlib.sha256(row['content']).hexdigest() != row['digest']:
-                raise ValueError('Network scan integrity failure')
-            scan = validate_network_scan(strict_json(row['content'].decode('utf-8')))
-            if (scan['scan_id'] != row['scan_id'] or scan['agent_id'] != row['agent_id']
-                    or len(scan['devices']) != row['device_count']):
-                raise ValueError('Network scan integrity failure')
-            entries = []
+            scan = load(row)
+            since = (timestamp(scan['completed_at']) - timedelta(days=self.NETWORK_HISTORY_DAYS)).isoformat()
+            history = db.execute(joined + ''' AND n.scope=? AND n.scan_id!=? AND n.completed_at<=?
+                AND n.completed_at>=? ORDER BY n.completed_at DESC,n.scan_id DESC LIMIT ?''',
+                (client_id, scan['scope'], scan['scan_id'], scan['completed_at'], since,
+                 self.NETWORK_HISTORY_SCANS)).fetchall()
+            last_seen, earlier = {}, {}
+            for old_row in history:  # newest first
+                old = load(old_row)
+                for device in old['devices']:
+                    if device['active']:
+                        key = identity(device)
+                        last_seen.setdefault(key, old['completed_at'])
+                        earlier.setdefault(key, device)
+            current = {identity(d) for d in scan['devices']}
+            current_ips = {d['ip'] for d in scan['devices']}
+            listed = []
             for device in scan['devices']:
-                key = '%010d' % int(ipaddress.IPv4Address(device['ip']))
+                seen = scan['completed_at'] if device['active'] else last_seen.get(identity(device))
+                listed.append({**device, 'presence': 'online' if device['active'] else 'no_response',
+                               'last_seen_at': seen})
+            for key, device in earlier.items():
+                if key in current or (not device['mac'] and device['ip'] in current_ips):
+                    continue
+                listed.append({**device, 'active': False, 'presence': 'offline', 'last_seen_at': last_seen[key]})
+            keyed = sorted((('%010d' % int(ipaddress.IPv4Address(d['ip']))) + '|' + identity(d), d) for d in listed)
+            entries = []
+            for key, device in keyed:
                 if key <= after:
                     continue
                 entries.append(([key], device))
                 if len(entries) >= limit + 1:
                     break
             policy = AnalysisPolicy()
+            counts = {state: sum(d['presence'] == state for d in listed)
+                      for state in ('online', 'no_response', 'offline')}
             metadata = {'client_id': client_id, 'scan_id': scan['scan_id'], 'agent_id': row['agent_id'],
                         'endpoint_id': row['endpoint_id'], 'scope': scan['scope'],
                         'started_at': scan['started_at'], 'completed_at': scan['completed_at'],
@@ -526,6 +572,8 @@ class DashboardReader:
                         'gateway': scan['gateway'], 'local_ipv4': scan['local_ipv4'],
                         'device_count': len(scan['devices']),
                         'active_count': sum(d['active'] for d in scan['devices']),
+                        'presence_counts': counts, 'listed_count': len(listed),
+                        'history': {'days': self.NETWORK_HISTORY_DAYS, 'scans_compared': len(history)},
                         'freshness': _freshness(scan['completed_at'], reference, policy),
                         'scans_stored': db.execute('SELECT count(*) FROM network_scans WHERE client_id=?',
                                                    (client_id,)).fetchone()[0],

@@ -4,12 +4,15 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from .models import AuditResult, Device, ScanObservation, ScanSnapshot
+from .fingerprints import is_private_mac
 from .oui import lookup_vendor
 
 def build_inventory(snapshot: ScanSnapshot, audit_id: str | None = None) -> AuditResult:
     """Consolida evidências ARP/ICMP/TCP por IP e envia cada host uma vez ao pipeline."""
     def to_device(item: ScanObservation) -> Device:
         vendor = lookup_vendor(item.mac_address) if item.mac_address != "Não identificado" else "Não identificado"
+        if item.mac_address != "Não identificado" and is_private_mac(item.mac_address):
+            vendor = "MAC privado (aleatório)"
         mac_method = ("ARP ativo" if "ARP" in item.discovery_methods else
                       f"Tabela local de vizinhos ({item.mac_state})" if item.mac_address != "Não identificado" else "")
         provenance = {

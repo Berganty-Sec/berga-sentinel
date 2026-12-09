@@ -329,7 +329,8 @@ class DashboardNetworkTests(unittest.IsolatedAsyncioTestCase):
                           meta['endpoint_id'], meta['scans_stored']),
                          (latest['scan_id'], 3, 2, '192.168.0.0/24', '192.168.0.1', self.principal.endpoint_id, 2))
         self.assertEqual([d['ip'] for d in body['items']], ['192.168.0.1', '192.168.0.10'])
-        self.assertEqual(body['items'][0], latest['devices'][0])
+        self.assertEqual(body['items'][0], {**latest['devices'][0], 'presence': 'online',
+                                            'last_seen_at': latest['completed_at']})
         following = await self.client.get(self.url, headers=self.headers, params={'cursor': body['page']['next_cursor']})
         self.assertEqual([d['ip'] for d in following.json()['items']], ['192.168.0.23'])
         self.assertIsNone(following.json()['page']['next_cursor'])
@@ -352,6 +353,51 @@ class DashboardNetworkTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get(self.url, headers=self.headers)
         self.assertEqual(response.status_code, 503)
         self.assertNotIn('r0teador', response.text)
+
+    async def test_presence_across_scans(self):
+        first = audit(audit_id='aaaaaaaaaaa1', started_at='2026-12-09T18:00:00+00:00', completed_at='2026-12-09T19:00:00+00:00')
+        first['devices'].append(json.loads(json.dumps(asdict(Device(
+            ip='192.168.0.114', mac_address='da:a1:19:00:00:72', discovered_by=['ARP'], hostname='android.lan')))))
+        self.store(**first)
+        second = audit(audit_id='aaaaaaaaaaa2', started_at='2026-12-09T18:00:00+00:00', completed_at='2026-12-09T20:00:00+00:00')
+        second['devices'][0]['is_active'] = False  # router: only in the ARP cache now
+        second['devices'][0]['discovered_by'] = ['ARP cache']
+        self.store(**second)
+        other_scope = audit(audit_id='aaaaaaaaaaa3', started_at='2026-12-09T18:00:00+00:00', completed_at='2026-12-09T19:30:00+00:00', scope='192.168.5.0/24',
+                            gateway=None, local_ipv4=None)
+        for device, ip in zip(other_scope['devices'], ('192.168.5.1', '192.168.5.10', '192.168.5.23')):
+            device['ip'] = ip
+        self.store(**other_scope)
+        body = (await self.client.get(self.url, headers=self.headers)).json()
+        by_ip = {d['ip']: d for d in body['items']}
+        self.assertEqual(set(by_ip), {'192.168.0.1', '192.168.0.10', '192.168.0.23', '192.168.0.114'})
+        self.assertEqual((by_ip['192.168.0.114']['presence'], by_ip['192.168.0.114']['last_seen_at'],
+                          by_ip['192.168.0.114']['active']), ('offline', '2026-12-09T19:00:00+00:00', False))
+        self.assertEqual((by_ip['192.168.0.1']['presence'], by_ip['192.168.0.1']['last_seen_at']),
+                         ('no_response', '2026-12-09T19:00:00+00:00'))
+        self.assertEqual((by_ip['192.168.0.10']['presence'], by_ip['192.168.0.10']['last_seen_at']),
+                         ('online', '2026-12-09T20:00:00+00:00'))
+        self.assertEqual((by_ip['192.168.0.23']['presence'], by_ip['192.168.0.23']['last_seen_at']),
+                         ('no_response', None))  # never answered: no last-seen
+        meta = body['metadata']
+        self.assertEqual((meta['presence_counts'], meta['history']['scans_compared'], meta['listed_count']),
+                         ({'online': 1, 'no_response': 2, 'offline': 1}, 1, 4))
+        # A device that changed IP is matched by MAC, not listed twice.
+        third = audit(audit_id='aaaaaaaaaaa4', started_at='2026-12-09T18:00:00+00:00', completed_at='2026-12-09T21:00:00+00:00')
+        third['devices'].append(json.loads(json.dumps(asdict(Device(
+            ip='192.168.0.115', mac_address='da:a1:19:00:00:72', discovered_by=['ARP'])))))
+        self.store(**third)
+        items = (await self.client.get(self.url, headers=self.headers, params={'limit': 2})).json()
+        seen = []
+        while True:
+            seen.extend(items['items'])
+            if not items['page']['next_cursor']:
+                break
+            items = (await self.client.get(self.url, headers=self.headers,
+                                           params={'limit': 2, 'cursor': items['page']['next_cursor']})).json()
+        macs = [d['mac'] for d in seen if d['mac'] == 'da:a1:19:00:00:72']
+        self.assertEqual(len(macs), 1)
+        self.assertEqual({d['ip']: d['presence'] for d in seen}['192.168.0.115'], 'online')
 
     def test_gateway_forwards_only_the_read_route(self):
         client_id = str(uuid4())
@@ -460,6 +506,39 @@ class ClientTests(unittest.TestCase):
         def boom(*a, **k):
             raise OSError('no python')
         self.assertIn('falhou', upload_scan(Path('a.json'), 'C:/agent.json', runner=boom))
+
+    def test_headless_periodic_scan_keeps_only_the_last_result(self):
+        from types import SimpleNamespace
+        from berga_sentinel.pipeline import scan_and_send_main
+        config = self.root / 'berga-sentinel.toml'
+        config.write_text('[server]\nagent_config = "%s"\nsend_after_scan = true\n' % (self.root / 'agent.json').as_posix(),
+                          encoding='utf-8')
+        result = AuditResult(scope='192.168.0.0/24', devices=[Device(ip='192.168.0.1', discovered_by=['ARP'])],
+                             completed_at='2026-12-09T20:01:30+00:00')
+        profile = SimpleNamespace(scope='192.168.0.0/24')
+        uploads = []
+
+        def upload(path, agent_config):
+            uploads.append((json.loads(Path(path).read_text(encoding='utf-8'))['scope'], agent_config))
+            return 'Envio ao servidor: 1 dispositivos enviados.'
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
+                                      detect=lambda: profile, audit=lambda *a: result, upload=upload)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.getvalue())['event'], 'network_scan_sent')
+        self.assertEqual(uploads, [('192.168.0.0/24', (self.root / 'agent.json').as_posix())])
+        self.assertEqual(sorted(p.name for p in (self.root / 'out').iterdir()), ['ultima-varredura.json'])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
+                detect=lambda: profile, audit=lambda *a: result,
+                upload=lambda *a: 'Envio ao servidor falhou (x). Os relatórios locais foram gerados normalmente.'), 1)
+            cancelled = AuditResult(scope='192.168.0.0/24', cancelled=True)
+            self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
+                detect=lambda: profile, audit=lambda *a: cancelled, upload=lambda *a: self.fail('no upload')), 1)
+            config.write_text('[scan]\nmax_hosts = 256\n', encoding='utf-8')
+            self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
+                detect=lambda: self.fail('no scan'), upload=lambda *a: self.fail('no upload')), 1)
 
     def test_server_section_in_auditor_configuration(self):
         path = self.root / 'berga-sentinel.toml'

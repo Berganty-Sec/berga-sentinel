@@ -17,6 +17,7 @@ from .service_catalog import COMMON_PORTS
 
 LOG = logging.getLogger(__name__)
 MAX_ADDRESSES = 256
+ARP_ROUNDS = 3  # rodadas iniciais de ARP ativo; só reconsulta quem não respondeu
 MAX_CONCURRENT_TCP = 192
 MAX_CONCURRENT_PER_HOST = 6
 MAX_CONCURRENT_PINGS = 32
@@ -186,7 +187,7 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
         try:
             active_neighbors = await asyncio.to_thread(
                 probe_arp_network, str(network), network_profile.ipv4, network_profile.name,
-                scan_config.arp_workers)
+                scan_config.arp_workers, ARP_ROUNDS)
             initial_neighbors.update(active_neighbors)
         except (OSError, ValueError, RuntimeError) as exc:
             snapshot.discovery_errors.append(f"ARP ativo: {type(exc).__name__}: {exc}")
@@ -261,6 +262,39 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
         snapshot.notes.append("Auditoria cancelada pelo operador; resultados parciais não representam cobertura completa do escopo.")
 
     snapshot.observations.sort(key=lambda item: ipaddress.ip_address(item.ip))
+    # Segunda chance ARP no fim: o ping e as conexões TCP podem ter acordado o
+    # Wi-Fi de um celular que não respondeu às rodadas iniciais.
+    silent = [item.ip for item in snapshot.observations
+              if item.ip not in active_neighbors and not item.discovery_methods and not item.icmp_reachable]
+    if (silent and not cancelled and network_profile and network_profile.network == network
+            and platform.system().lower() in {"windows", "linux"}):
+        try:
+            late = await asyncio.to_thread(probe_arp_network, str(network), network_profile.ipv4,
+                                           network_profile.name, scan_config.arp_workers, 2, 1.0, silent)
+            active_neighbors.update(late)
+            initial_neighbors.update(late)
+            if late:
+                LOG.info("Sonda ARP final encontrou %d host(s) que não tinham respondido", len(late))
+        except (OSError, ValueError, RuntimeError) as exc:
+            snapshot.discovery_errors.append(f"ARP final: {type(exc).__name__}: {exc}")
+    # Quem só está no cache ARP ganha mais duas chances de ICMP com prazo maior:
+    # Wi-Fi em economia de energia responde ao primeiro ping com atraso.
+    cached = [item for item in snapshot.observations
+              if item.ip in initial_neighbors and item.ip not in active_neighbors and not item.icmp_reachable]
+    if cached and not cancelled:
+        retry_timeout = max(1.5, scan_config.icmp_timeout_seconds)
+
+        async def ping_again(item: ScanObservation):
+            for _ in range(2):
+                active, os_hint, ttl, _timeout = await _ping(item.ip, ping_limit, retry_timeout)
+                if active:
+                    item.icmp_reachable, item.operating_system_hint, item.ttl = True, os_hint, ttl
+                    if "ICMP" not in item.discovery_methods:
+                        item.discovery_methods.append("ICMP")
+                    return
+        await asyncio.gather(*(ping_again(item) for item in cached))
+        LOG.info("Nova tentativa ICMP para %d entrada(s) só no cache: %d responderam", len(cached),
+                 sum(item.icmp_reachable for item in cached))
     LOG.info("Enriquecendo inventário com tabela local de vizinhos após ICMP/TCP")
     neighbor_map = dict(initial_neighbors)
     if not cancelled:

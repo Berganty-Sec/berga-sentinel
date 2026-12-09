@@ -14,7 +14,7 @@ function el(tag,attrs={},...children) {
   for (const child of children.flat(Infinity)) if (child!=null) node.append(child instanceof Node?child:document.createTextNode(String(child)));
   return node;
 }
-const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown','overdue','silent','never_received','collection_failed','not_available'].includes(value)?'warning':''}`},label(value));
+const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','offline','no_response','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown','overdue','silent','never_received','collection_failed','not_available'].includes(value)?'warning':''}`},label(value));
 const button=(text,action,disabled=false)=>el('button',{type:'button',onclick:action,disabled},text);
 const perms=()=>s.clients.find(c=>c.client_id===s.client)?.permissions ?? [];
 const base=()=>`/dashboard/v1/clients/${s.client}`;
@@ -263,14 +263,15 @@ function networkView() {
   const meta=s.network?.metadata,items=s.network?.items??[];
   if(!meta)return [card('Rede do cliente',el('p',{class:'notice'},'Nenhuma varredura de rede recebida, ou sem permissão de inventário. Rode o auditor de rede com o envio ao servidor ligado.'))];
   const rows=items.map(d=>el('tr',{},el('td',{},el('strong',{class:'mono'},d.ip),el('small',{},roleNames[d.role]??d.role)),el('td',{},d.hostname??'Sem nome'),el('td',{class:'mono'},d.mac??'—'),el('td',{},d.vendor??'—'),
-    el('td',{},d.device_type??d.os_hint??'—'),el('td',{},d.open_ports.length?d.open_ports.join(', '):'Nenhuma da lista'),el('td',{},d.discovered_by.join(', ')||'—'),el('td',{},badge(d.active?'responding':'cache_only'))));
+    el('td',{},d.device_type??d.os_hint??'—'),el('td',{},d.open_ports.length?d.open_ports.join(', '):'Nenhuma da lista'),el('td',{},d.discovered_by.join(', ')||'—'),el('td',{},badge(d.presence??(d.active?'online':'no_response')),el('small',{},d.last_seen_at?`Visto por último: ${date(d.last_seen_at)}`:'Nunca respondeu'))));
   return [el('section',{class:'scope-strip','aria-label':'Resumo da varredura de rede'},
     el('div',{},el('strong',{id:'network-devices'},meta.device_count),el('span',{},'Dispositivos encontrados')),
-    el('div',{},el('strong',{id:'network-active'},meta.active_count),el('span',{},'Respondendo na varredura')),
+    el('div',{},el('strong',{id:'network-active'},meta.presence_counts?.online??meta.active_count),el('span',{},'Online agora')),
+    el('div',{},el('strong',{id:'network-offline'},(meta.presence_counts?.offline??0)+(meta.presence_counts?.no_response??0)),el('span',{},'Offline ou sem resposta')),
     el('div',{},el('strong',{class:'mono compact'},meta.scope),el('span',{},'Rede varrida')),
     el('div',{},el('strong',{class:'compact'},date(meta.completed_at)),el('span',{},'Varredura concluída')),
     el('div',{},el('strong',{class:'compact'},badge(meta.freshness)),el('span',{},'Frescor da varredura'))),
-    el('p',{class:'muted view-note'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado.`),
+    el('p',{class:'muted view-note'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado. Offline: respondeu numa varredura dos últimos ${meta.history?.days??30} dias desta rede e não agora.`),
     card('Dispositivos na rede',rows.length?table(['Endereço','Nome','MAC','Fabricante','Tipo provável','Portas abertas','Descoberto por','Situação'],rows):el('p',{class:'muted'},'A varredura não encontrou dispositivos.')),
     el('div',{class:'pager'},button('Início da lista',()=>{s.networkCursor=null;restart();},s.busy||!s.networkCursor),button('Mais dispositivos',()=>{s.networkCursor=s.network.page.next_cursor;restart();},!s.network?.page.next_cursor||s.busy))];
 }

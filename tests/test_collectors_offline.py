@@ -89,6 +89,31 @@ class LocalNeighborTests(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs["shell"])
         self.assertLessEqual(run.call_args.kwargs["timeout"], 2.5)
 
+    def test_arp_rounds_retry_only_silent_addresses(self):
+        answers = {"198.51.100.2": [True], "198.51.100.3": [False, False, True]}
+        calls = []
+
+        def run(command, **kwargs):
+            address = command[-1]
+            calls.append(address)
+            replies = answers.get(address, [False])
+            ok = replies.pop(0) if len(replies) > 1 else replies[0]
+            return SimpleNamespace(returncode=0 if ok else 1, stdout=f"Reply [AA:BB:CC:DD:EE:0{address[-1]}]" if ok else "",
+                                   stderr="")
+        with patch("berga_sentinel.neighbors.platform.system", return_value="Linux"), \
+             patch("berga_sentinel.neighbors.shutil.which", return_value="/usr/sbin/arping"), \
+             patch("berga_sentinel.neighbors.subprocess.run", side_effect=run), \
+             patch("time.sleep") as sleep:
+            found = probe_arp_network("198.51.100.0/29", "198.51.100.1", "eth-test", max_workers=1, rounds=3,
+                                      pause_seconds=0.5, targets=["198.51.100.2", "198.51.100.3", "192.0.2.9"])
+        self.assertEqual(set(found), {"198.51.100.2", "198.51.100.3"})
+        self.assertEqual(calls.count("198.51.100.2"), 1)
+        self.assertEqual(calls.count("198.51.100.3"), 3)
+        self.assertNotIn("192.0.2.9", calls)  # outside the confirmed scope
+        self.assertEqual(sleep.call_count, 2)
+        with self.assertRaises(ValueError):
+            probe_arp_network("198.51.100.0/29", "198.51.100.1", "eth-test", rounds=9)
+
     def test_arp_probe_rejects_source_outside_confirmed_scope(self):
         with self.assertRaises(ValueError):
             probe_arp_network("198.51.100.0/24", "192.0.2.20")
