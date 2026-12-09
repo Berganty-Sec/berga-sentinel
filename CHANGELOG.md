@@ -5,6 +5,14 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Rede no painel: o auditor de rede pode enviar cada varredura concluída ao
+  servidor (`[server]` no `berga-sentinel.toml`, ou
+  `agent.runner --send-network-scan`), usando o certificado mTLS do agente do
+  mesmo computador. Rota `/v1/network-scans` com validação estrita
+  (`network_scan.v1`: só rede privada, IP dentro do escopo, sem banners nem
+  credenciais), tabela própria criada pelo `install.py`, 100 varreduras por
+  cliente, retenção e `erase-endpoint` cobrindo as varreduras, e aba **Rede** no
+  painel com a varredura mais recente. Textos legais 1.1.
 - Agente: grupos opcionais `hostname` (nome do computador e tempo ligado),
   `disks` e `interfaces`, todos somente leitura. O modelo
   `deploy/agent.json.example` agora liga todos os grupos, para o dashboard não

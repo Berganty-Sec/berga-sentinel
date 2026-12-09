@@ -84,6 +84,51 @@ def _application(repository, max_snapshot_bytes, proxy=None):
             raise HTTPException(503, 'Storage unavailable') from None
         return JSONResponse(asdict(receipt), status_code=201 if receipt.created else 200)
 
+    if proxy is not None:
+        # Network discovery from the desktop auditor; authenticated mTLS only, never
+        # through the unauthenticated local test factory.
+        from ..agent.models import MAX_NETWORK_SCAN_BYTES
+        from .ingestion import ingest_network_scan
+
+        @app.post('/v1/network-scans')
+        async def ingest_network(request: Request):
+            try:
+                principal = await run_in_threadpool(proxy.authenticate, request)
+                validate_expected_binding(request.headers.getlist('x-berga-expected-client'),
+                                          request.headers.getlist('x-berga-expected-endpoint'), principal)
+            except UnauthorizedAgent:
+                raise HTTPException(403, 'Client not authorized') from None
+            except StorageUnavailable:
+                raise HTTPException(503, 'Storage unavailable') from None
+            if request.headers.get('content-encoding', 'identity').lower() != 'identity':
+                raise HTTPException(415, 'Unsupported content encoding')
+            if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/json':
+                raise HTTPException(415, 'Expected application/json')
+            declared_length = request.headers.get('content-length')
+            if declared_length is not None:
+                if not declared_length.isascii() or not declared_length.isdecimal():
+                    raise HTTPException(400, 'Invalid content length')
+                if len(declared_length) > 10 or int(declared_length) > MAX_NETWORK_SCAN_BYTES:
+                    raise HTTPException(413, 'Payload too large')
+            content = bytearray()
+            async for chunk in request.stream():
+                if len(content) + len(chunk) > MAX_NETWORK_SCAN_BYTES:
+                    raise HTTPException(413, 'Payload too large')
+                content.extend(chunk)
+            try:
+                receipt = await run_in_threadpool(ingest_network_scan, repository, bytes(content), principal)
+            except (IdentityMismatch, UnauthorizedAgent):
+                raise HTTPException(403, 'Client not authorized') from None
+            except InvalidSnapshot:
+                raise HTTPException(422, 'Invalid network scan') from None
+            except SnapshotConflict:
+                raise HTTPException(409, 'Network scan conflict') from None
+            except StorageCapacityExceeded:
+                raise HTTPException(507, 'Storage capacity exceeded') from None
+            except (StorageUnavailable, ValueError):
+                raise HTTPException(503, 'Storage unavailable') from None
+            return JSONResponse(receipt, status_code=201 if receipt['created'] else 200)
+
     return app
 
 

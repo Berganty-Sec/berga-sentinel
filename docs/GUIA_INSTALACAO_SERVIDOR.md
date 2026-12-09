@@ -276,7 +276,9 @@ do servidor não resolver os nomes, adicione-os ao `/etc/hosts`:
 Se o modelo não estiver na release instalada, use o `deploy/nginx-sentinel.conf.template`
 entregue junto com o pacote. O NGINX não grava log de acesso (nada de inventário
 ou certificado em log) e só aceita na porta dos agentes certificados assinados
-diretamente pela CA do Sentinel.
+diretamente pela CA do Sentinel. Na porta dos agentes há duas rotas: os
+snapshots (`/v1/snapshots`) e as varreduras do auditor de rede
+(`/v1/network-scans`, limite de 1 MiB), as duas com o mesmo certificado.
 
 No nome do IdP o NGINX publica só o realm `sentinel` e os arquivos estáticos da
 tela de login (`/resources/`). O realm `master` (administradores do Keycloak),
@@ -411,6 +413,12 @@ A versão anterior fica guardada. Se algo der errado, pare os serviços e volte:
 
 O rollback não desfaz mudanças de banco. Se as notas da versão disserem que o
 banco mudou, restaure o backup feito antes da atualização.
+
+Ao atualizar de uma versão sem a aba Rede, o `install.py update` cria a tabela
+de varreduras de rede (só acrescenta; nada existente muda) e o NGINX precisa
+ganhar a rota nova: gere de novo `/etc/nginx/conf.d/berga-sentinel.conf` como na
+seção 6 e rode `sudo nginx -t && sudo systemctl reload nginx`. Sem isso o envio
+do auditor recebe 404 e o resto continua funcionando.
 
 ## 13. Desativar um computador e apagar os dados dele
 

@@ -17,7 +17,7 @@ from .output_layout import AuditOutputLayout
 from .reporting import write_audit_json, write_html, write_inventory_csv, write_pdf
 from .scanner import validate_scope
 from .network_interface import NetworkInterface, detect_active_interface
-from .pipeline import run_audit
+from .pipeline import run_audit, upload_scan
 
 LOG = logging.getLogger(__name__)
 
@@ -257,6 +257,10 @@ class AuditUI:
                     elif third:
                         self.status.set("Auditoria concluída; houve falha ao gerar os relatórios.")
                         self._write("Falha na geração dos relatórios: " + third)
+                    self._start_upload(self.result)
+                elif kind == "upload":
+                    self._write(first)
+                    append_client_log(self.customer_log_path, first)
                 elif kind == "error":
                     self.running = False
                     self.start_button.configure(state="normal")
@@ -268,6 +272,30 @@ class AuditUI:
         except queue.Empty:
             pass
         self.root.after(150, self._poll_events)
+
+    def _start_upload(self, result):
+        """Send the finished scan to the Sentinel server when configured ([server] in the TOML)."""
+        server = self.config.server
+        if not server.send_after_scan:
+            return
+        if result.cancelled:
+            self.events.put(("upload", "Envio ao servidor: não enviado porque a varredura foi cancelada.", None, None))
+            return
+        audit_file = next((Path(p) for p in self.generated_paths or () if Path(p).name == "auditoria-completa.json"), None)
+        try:
+            if audit_file is None and self.output_layout is not None:
+                audit_file = write_audit_json(result, self.output_layout.directory / "auditoria-completa.json")
+        except OSError as exc:
+            self.events.put(("upload", f"Envio ao servidor falhou: não foi possível gravar a varredura ({exc}).", None, None))
+            return
+        if audit_file is None:
+            return
+        threading.Thread(target=self._upload, args=(audit_file, server.agent_config),
+                         daemon=True, name="sentinel-upload").start()
+
+    def _upload(self, audit_file, agent_config):
+        """Runs the installed agent's runner, so the mTLS identity and its checks stay in one place."""
+        self.events.put(("upload", upload_scan(audit_file, agent_config), None, None))
 
     def export(self):
         if not self.result or not self.output_layout:

@@ -85,3 +85,56 @@ def collect_and_send(config: DeliveryConfig, *, authorized_collection=False,
         raise ValueError('Installation identity changed during collection')
     transport.send(snapshot)
     return snapshot  # caller must not log/dump inventory; success means validated ACK only
+
+
+def network_scan_url(snapshot_url):
+    """Same host as the configured snapshot route; only the fixed scan route."""
+    host, _ = validate_target(snapshot_url, '0' * 40, 'POST')
+    return f'https://{host.lower()}/v1/network-scans'
+
+
+def send_network_scan(config: DeliveryConfig, audit, *, requester=None):
+    """POST one completed auditor scan over the agent's mTLS identity; no retry loop.
+
+    Returns the server receipt. The local authorization declaration and the
+    existing installation identity gate the transmission, as for snapshots.
+    """
+    import hashlib
+    from .models import canonical_network_scan, network_scan_from_audit, strict_json
+    from .local_storage import load_existing_identity
+    from .transport.https import DeliveryError
+    from .transport.winhttp import ProbeError, request
+    if not isinstance(config, DeliveryConfig):
+        raise ValueError('Explicit delivery configuration required')
+    config.check_authorization_time()
+    if load_existing_identity(config.identity_file) != config.agent_id:
+        raise ValueError('Existing installation binding differs')
+    if isinstance(audit, dict) and audit.get('cancelled'):
+        raise ValueError('Cancelled scans are not sent')
+    scan, content = network_scan_from_audit(audit, config.agent_id)
+    digest = hashlib.sha256(content).hexdigest()
+    url = network_scan_url(config.url)
+    send = requester or request
+    try:
+        status, response = send(url, config.thumbprint, method='POST', body=content, route='/v1/network-scans',
+                                expected_client_id=config.client_id, expected_endpoint_id=config.endpoint_id)
+        if status not in (200, 201):
+            raise DeliveryError(f'Network scan rejected (HTTP {status})',
+                                retryable=status in {408, 425, 429, 500, 502, 503, 504})
+        if not isinstance(response, bytes) or len(response) > 4096:
+            raise ValueError('Invalid receipt')
+        receipt = strict_json(response)
+        expected = {'created', 'received_at', 'authenticated', 'agent_id', 'endpoint_id', 'scan_id', 'digest',
+                    'device_count'}
+        if (not isinstance(receipt, dict) or set(receipt) != expected or receipt['created'] != (status == 201)
+                or receipt['authenticated'] is not True or receipt['agent_id'] != config.agent_id
+                or receipt['endpoint_id'] != config.endpoint_id or receipt['scan_id'] != scan['scan_id']
+                or receipt['digest'] != digest or receipt['device_count'] != len(scan['devices'])):
+            raise ValueError('Invalid receipt')
+        timestamp(receipt['received_at'])
+    except (ProbeError, OSError):
+        raise DeliveryError('Network scan delivery unavailable', retryable=True) from None
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise DeliveryError('Network scan delivery failed or receipt invalid') from None
+    return receipt
+

@@ -24,3 +24,9 @@ profiles = ["developer", "analyst", "client"]
 
 [logging]
 level = "INFO"
+
+# Optional: send each completed network scan to the Sentinel server (dashboard "Rede" tab).
+# Uses the agent installed on this computer (same mTLS certificate and server).
+# [server]
+# agent_config = "C:\\Users\\YOU\\AppData\\Local\\berga-sentinel-prod-agent\\agent.json"
+# send_after_scan = true

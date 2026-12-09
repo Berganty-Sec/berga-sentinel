@@ -1,8 +1,8 @@
 import {label,date,fieldLabel,observationValue,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
 
 const root=document.getElementById('app');
-const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
-const views={overview:'Visão geral',devices:'Dispositivos',security:'Segurança',history:'Histórico',session:'Clientes e sessão'};
+const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
+const views={overview:'Visão geral',devices:'Dispositivos',network:'Rede',security:'Segurança',history:'Histórico',session:'Clientes e sessão'};
 function el(tag,attrs={},...children) {
   const node=document.createElement(tag);
   for (const [key,value] of Object.entries(attrs)) {
@@ -45,8 +45,8 @@ async function optional(path,permission,signal) {
 }
 async function refresh(signal) {
   return recoverPagination(refreshOnce,()=>{
-    if(!s.cursor&&!s.inventoryCursor&&!s.analysisCursor)return false;
-    s.cursor=null;s.back=[];s.inventoryCursor=null;s.analysisCursor=null;
+    if(!s.cursor&&!s.inventoryCursor&&!s.analysisCursor&&!s.networkCursor)return false;
+    s.cursor=null;s.back=[];s.inventoryCursor=null;s.analysisCursor=null;s.networkCursor=null;
     return true;
   },signal);
 }
@@ -58,7 +58,7 @@ async function refreshOnce(signal) {
   s.session=session;s.clients=allowed;s.total=allowedPage.total;
   if (!allowed.some(c=>c.client_id===s.client)) {
     s.client=allowed[0]?.client_id ?? null;s.cursor=null;s.back=[];s.detail=null;
-    s.records=[];s.page=null;s.worker=null;s.inventory=null;s.analyses=null;s.currentDetail=null;s.last=null;
+    s.records=[];s.page=null;s.worker=null;s.network=null;s.networkCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;s.last=null;
   }
   if (!s.client) { s.busy=false;s.error=null;s.last=new Date();render();return; }
   const page=await optional(pagePath(`${base()}/endpoints`,s.cursor), 'endpoints:read',signal);
@@ -71,6 +71,7 @@ async function refreshOnce(signal) {
     records.push({...endpoint,name:typeof name==='string'?name:null,inventory,analysis:currentAnalysis(analysis?.items ?? []),analysisHasMore:!!analysis?.page.next_cursor});
   }
   const worker=await optional(`${base()}/worker`,'worker:read',signal);
+  const network=await optional(pagePath(`${base()}/network`,s.networkCursor,50),'inventory:read',signal);
   let inventory=null,analyses=null,currentDetail=null;
   if(s.detail) {
     currentDetail=records.find(row=>row.endpoint_id===s.detail)?.analysis??null;
@@ -78,17 +79,17 @@ async function refreshOnce(signal) {
     analyses=await optional(pagePath(`${detailsBase()}/analyses`,s.analysisCursor,5),'analyses:read',signal);
   }
   if (signal.aborted) return;
-  Object.assign(s,{page,records,worker,inventory,analyses,currentDetail,last:new Date(),error:null,busy:false});render();
+  Object.assign(s,{page,records,worker,network,inventory,analyses,currentDetail,last:new Date(),error:null,busy:false});render();
 }
 const poller=new Poller(refresh,handle);
 function restart({clear=false}={}) {
   poller.stop();s.busy=true;s.error=null;
-  if(clear) Object.assign(s,{records:[],page:null,worker:null,inventory:null,analyses:null,currentDetail:null,last:null});
+  if(clear) Object.assign(s,{records:[],page:null,worker:null,network:null,inventory:null,analyses:null,currentDetail:null,last:null});
   render();poller.start();
 }
 function selectClient(value) {
   if(value===s.client){s.scopeOpen=false;render();}
-  else {s.client=value;s.cursor=null;s.back=[];s.detail=null;s.inventoryCursor=null;s.analysisCursor=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
+  else {s.client=value;s.cursor=null;s.back=[];s.detail=null;s.inventoryCursor=null;s.analysisCursor=null;s.networkCursor=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
   document.getElementById('scope-toggle')?.focus();
 }
 function selectDetail(value,view=s.view) { s.detail=value;s.view=view;s.inventoryCursor=null;s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart(); }
@@ -225,6 +226,22 @@ function devices() {
     el('label',{},'Estado na página',el('select',{id:'status',onchange:e=>{s.filter=e.target.value;render();}},...['','completed','partial','not_analyzable','failed','unknown'].map(value=>el('option',{value,selected:s.filter===value},value?label(value):'Todos'))))),
     card('Endpoints autorizados',rows.length?table(['Dispositivo','Cliente','Análise','Frescor','Coleta','Recebimento','Projeção','Análise realizada'],rows):el('p',{class:'muted'},'Nenhum endpoint disponível nesta página ou filtro.')),pager(),s.detail?inventoryDetail():null];
 }
+function networkView() {
+  const meta=s.network?.metadata,items=s.network?.items??[];
+  if(!meta)return [card('Rede do cliente',el('p',{class:'notice'},'Nenhuma varredura de rede recebida, ou sem permissão de inventário. Rode o auditor de rede com o envio ao servidor ligado.'))];
+  const rows=items.map(d=>el('tr',{},el('td',{},el('strong',{class:'mono'},d.ip),el('small',{},roleNames[d.role]??d.role)),el('td',{},d.hostname??'Sem nome'),el('td',{class:'mono'},d.mac??'—'),el('td',{},d.vendor??'—'),
+    el('td',{},d.device_type??d.os_hint??'—'),el('td',{},d.open_ports.length?d.open_ports.join(', '):'Nenhuma da lista'),el('td',{},d.discovered_by.join(', ')||'—'),el('td',{},badge(d.active?'responding':'cache_only'))));
+  return [el('section',{class:'scope-strip','aria-label':'Resumo da varredura de rede'},
+    el('div',{},el('strong',{id:'network-devices'},meta.device_count),el('span',{},'Dispositivos encontrados')),
+    el('div',{},el('strong',{id:'network-active'},meta.active_count),el('span',{},'Respondendo na varredura')),
+    el('div',{},el('strong',{class:'mono'},meta.scope),el('span',{},'Rede varrida')),
+    el('div',{},el('strong',{},date(meta.completed_at)),el('span',{},'Varredura concluída')),
+    el('div',{},badge(meta.freshness),el('span',{},'Frescor'))),
+    el('p',{class:'muted'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado.`),
+    card('Dispositivos na rede',rows.length?table(['Endereço','Nome','MAC','Fabricante','Tipo provável','Portas abertas','Descoberto por','Situação'],rows):el('p',{class:'muted'},'A varredura não encontrou dispositivos.')),
+    el('div',{class:'pager'},button('Início da lista',()=>{s.networkCursor=null;restart();},s.busy||!s.networkCursor),button('Mais dispositivos',()=>{s.networkCursor=s.network.page.next_cursor;restart();},!s.network?.page.next_cursor||s.busy))];
+}
+const roleNames={gateway:'Gateway',auditor:'Computador do auditor',host:'Dispositivo'};
 function inventoryDetail() {
   const meta=s.inventory?.metadata;
   return card('Inventário do endpoint',el('div',{},el('p',{class:'mono'},s.detail),meta?el('div',{},badge(meta.collection_state),' ',badge(meta.freshness),timestamps(meta,s.currentDetail),
@@ -285,7 +302,7 @@ function render() {
     el('div',{class:'status-line'},el('span',{},s.busy?'Consultando…':`Última consulta bem-sucedida: ${s.last?date(s.last.toISOString()):'nenhuma'}`),el('span',{class:'muted'},'Consulta recente ≠ coleta recente'),button('Atualizar',()=>restart(),s.busy))]),
     s.error?el('div',{role:'alert',class:'notice'},s.error):null,
     !s.clients.length&&!s.busy?card('Sem clientes autorizados',el('p',{class:'muted'},'Solicite concessões ao administrador. Nenhum cliente é enumerado sem permissão.')):null,
-    ...(s.view==='overview'?overview():s.view==='devices'?devices():s.view==='security'?security():s.view==='history'?security(true):sessionView()));
+    ...(s.view==='overview'?overview():s.view==='devices'?devices():s.view==='network'?networkView():s.view==='security'?security():s.view==='history'?security(true):sessionView()));
   root.replaceChildren(el('div',{class:'overview-shell'+(s.view==='overview'?'':' technical-shell')+(s.busy&&!s.last?' is-loading':''),'aria-busy':String(s.busy)},overviewTopbar(),main));
   restoreInteraction(root,interaction);
 }

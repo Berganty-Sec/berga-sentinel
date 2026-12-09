@@ -39,6 +39,42 @@ Sem `defender`, `uac` e `firewall` a análise de postura fica sem evidência e o
 endpoint aparece como não analisável. Para mudar os grupos de um agente
 instalado, edite `state\agent.json` como administrador e reinicie o serviço.
 
+## Rede: varredura do auditor no painel
+
+O auditor de rede (aplicativo desktop) pode enviar cada varredura concluída ao
+servidor, e o painel mostra os dispositivos na aba **Rede**: IP, nome, MAC,
+fabricante, tipo provável, portas abertas, como foi descoberto e se respondeu.
+O envio usa o agente instalado no mesmo computador: o mesmo certificado mTLS, o
+mesmo servidor e a mesma data de autorização do `agent.json`. Sem agente nesse
+computador não há envio. O servidor só aceita redes privadas (10/8, 172.16/12,
+192.168/16, de /16 até um endereço), no máximo 4096 dispositivos e 1 MiB por
+varredura, e guarda as 100 mais recentes de cada cliente; `admin purge` aplica
+o mesmo prazo de retenção (a mais recente fica) e `admin erase-endpoint` apaga
+as varreduras enviadas pelo endpoint apagado. Quem tem `inventory:read` no
+cliente vê a aba Rede.
+
+Para ligar, crie `berga-sentinel.toml` na pasta de onde o auditor é aberto:
+
+    [server]
+    agent_config = "C:\\Users\\VOCE\\AppData\\Local\\berga-sentinel-prod-agent\\agent.json"
+    send_after_scan = true
+
+Ao fim de cada varredura (não cancelada), o auditor grava `auditoria-completa.json`
+e chama o agente; o resultado aparece no log da tela e no log do cliente. Para
+reenviar uma varredura já feita, ou enviar sem o desktop:
+
+    python -m berga_sentinel.agent.runner --config C:\...\agent.json --send-network-scan C:\...\auditoria-completa.json
+
+A saída é uma linha JSON (`network_scan_sent` com o número de dispositivos, ou
+`network_scan_not_sent` com o motivo). Reenviar a mesma varredura não duplica:
+o servidor responde que ela já existia. O servidor precisa da versão com a rota
+`/v1/network-scans` no NGINX (veja o guia do servidor, seção 6) e do esquema de
+rede, criado pelo `install.py` na instalação e na atualização.
+
+Antes de ligar, atualize o aviso de privacidade e o teste de legítimo interesse
+(`docs/legal/`, versão 1.1): a varredura registra IP e MAC de todos os
+dispositivos da rede, inclusive celulares e visitantes no Wi-Fi.
+
 ## Fila local criptografada (DPAPI)
 No Windows o runner grava cada snapshot da fila (`spool/queue.sqlite3`) cifrado com
 DPAPI no escopo da conta do serviço (`protect_queue`, padrão `true`). A cifra é

@@ -364,3 +364,180 @@ def validate_snapshot(raw):
     if result.security.updates_service_state.status == CollectionStatus.OK and result.security.updates_service_state.value not in UPDATE_STATES:
         raise ValueError('Unexpected update service state')
     return result
+
+
+# ---------------------------------------------------------------------------
+# Network discovery contract (network_scan.v1). The desktop network auditor
+# sends the devices it found in an authorized private IPv4 scope, over the same
+# mTLS identity as the agent installed on the auditor's computer. Read-only
+# observations only: no credentials, banners, payloads or remote configuration.
+NETWORK_SCAN_SCHEMA = 'network_scan.v1'
+MAX_NETWORK_SCAN_BYTES = 1024 * 1024
+MAX_NETWORK_DEVICES = 4096
+MAX_DEVICE_PORTS = 64
+MAX_DEVICE_TEXT = 255
+DISCOVERY_METHODS = frozenset({'ARP', 'ARP cache', 'ICMP', 'TCP', 'LOCAL HOST'})
+DEVICE_ROLES = frozenset({'gateway', 'auditor', 'host'})
+NETWORK_SCAN_KEYS = frozenset({'schema_version', 'scan_id', 'agent_id', 'scope', 'started_at', 'completed_at',
+                               'addresses_scanned', 'cancelled', 'local_ipv4', 'gateway', 'devices'})
+NETWORK_DEVICE_KEYS = frozenset({'ip', 'mac', 'vendor', 'hostname', 'os_hint', 'device_type', 'open_ports',
+                                 'discovered_by', 'role', 'active'})
+_UNKNOWN_TEXT = ('não identificado', 'nao identificado', 'não classificado', 'não disponível',
+                 'mac inválido', 'unknown')
+
+
+def _scan_text(value, *, optional=True):
+    if value is None and optional:
+        return None
+    if (not isinstance(value, str) or not value or len(value) > MAX_DEVICE_TEXT or value != value.strip()
+            or any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 or c in '  ' for c in value)):
+        raise ValueError('Invalid network scan text')
+    return value
+
+
+def _scan_ipv4(value, network=None, *, optional=False):
+    import ipaddress
+    if value is None and optional:
+        return None
+    if not isinstance(value, str) or len(value) > 15:
+        raise ValueError('Invalid IPv4 address')
+    address = ipaddress.IPv4Address(value)
+    if str(address) != value or (network is not None and address not in network):
+        raise ValueError('IPv4 address outside the scanned scope')
+    return value
+
+
+def network_scope(value):
+    """Private RFC 1918 CIDR, canonical, at most 65536 addresses."""
+    import ipaddress
+    if not isinstance(value, str) or len(value) > 18:
+        raise ValueError('Invalid network scope')
+    network = ipaddress.IPv4Network(value, strict=True)
+    private = (ipaddress.IPv4Network('10.0.0.0/8'), ipaddress.IPv4Network('172.16.0.0/12'),
+               ipaddress.IPv4Network('192.168.0.0/16'))
+    if str(network) != value or network.prefixlen < 16 or not any(network.subnet_of(p) for p in private):
+        raise ValueError('Only private RFC 1918 scopes of /16 or smaller are accepted')
+    return network
+
+
+def validate_network_scan(raw):
+    """Strict structural validation; returns the canonical form (devices sorted by IP)."""
+    import ipaddress
+    import re
+    if not isinstance(raw, dict) or set(raw) != NETWORK_SCAN_KEYS or raw['schema_version'] != NETWORK_SCAN_SCHEMA:
+        raise ValueError('Invalid network scan contract')
+    canonical_uuid(raw['scan_id'])
+    canonical_uuid(raw['agent_id'])
+    network = network_scope(raw['scope'])
+    started, completed = timestamp(raw['started_at']), timestamp(raw['completed_at'])
+    if completed < started:
+        raise ValueError('Scan completed before it started')
+    if type(raw['addresses_scanned']) is not int or not 0 <= raw['addresses_scanned'] <= network.num_addresses:
+        raise ValueError('Invalid scanned address count')
+    if type(raw['cancelled']) is not bool:
+        raise ValueError('Invalid cancelled flag')
+    local_ipv4 = _scan_ipv4(raw['local_ipv4'], network, optional=True)
+    gateway = _scan_ipv4(raw['gateway'], network, optional=True)
+    devices = raw['devices']
+    if not isinstance(devices, list) or len(devices) > MAX_NETWORK_DEVICES:
+        raise ValueError('Invalid device list')
+    result, seen = [], set()
+    for device in devices:
+        if not isinstance(device, dict) or set(device) != NETWORK_DEVICE_KEYS:
+            raise ValueError('Invalid device contract')
+        ip = _scan_ipv4(device['ip'], network)
+        if ip in seen:
+            raise ValueError('Duplicate device')
+        seen.add(ip)
+        mac = device['mac']
+        if mac is not None and (not isinstance(mac, str) or not re.fullmatch('[0-9a-f]{2}(:[0-9a-f]{2}){5}', mac)):
+            raise ValueError('Invalid MAC address')
+        ports = device['open_ports']
+        if (not isinstance(ports, list) or len(ports) > MAX_DEVICE_PORTS
+                or any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or ports != sorted(set(ports))):
+            raise ValueError('Invalid port list')
+        methods = device['discovered_by']
+        if (not isinstance(methods, list) or len(methods) > len(DISCOVERY_METHODS)
+                or len(set(methods)) != len(methods) or any(m not in DISCOVERY_METHODS for m in methods)):
+            raise ValueError('Invalid discovery methods')
+        if device['role'] not in DEVICE_ROLES or type(device['active']) is not bool:
+            raise ValueError('Invalid device role or state')
+        if (device['role'] == 'gateway') != (ip == gateway) or (device['role'] == 'auditor') != (ip == local_ipv4):
+            raise ValueError('Device role disagrees with scan metadata')
+        result.append({'ip': ip, 'mac': mac, 'vendor': _scan_text(device['vendor']),
+                       'hostname': _scan_text(device['hostname']), 'os_hint': _scan_text(device['os_hint']),
+                       'device_type': _scan_text(device['device_type']), 'open_ports': list(ports),
+                       'discovered_by': sorted(methods), 'role': device['role'], 'active': device['active']})
+    result.sort(key=lambda d: ipaddress.IPv4Address(d['ip']))
+    return {**{k: raw[k] for k in NETWORK_SCAN_KEYS - {'devices'}}, 'devices': result}
+
+
+def canonical_network_scan(raw):
+    scan = validate_network_scan(raw)
+    content = json.dumps(scan, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+                         allow_nan=False).encode('utf-8')
+    if len(content) > MAX_NETWORK_SCAN_BYTES:
+        raise ValueError('Network scan too large')
+    return scan, content
+
+
+def network_scan_from_audit(audit, agent_id):
+    """Map the auditor's auditoria-completa.json (AuditResult.to_dict()) to network_scan.v1.
+
+    The scan id is derived from the installation and the local audit id, so sending
+    the same audit twice is idempotent on the server.
+    """
+    import ipaddress
+    import re
+    from uuid import NAMESPACE_URL, uuid5
+    canonical_uuid(agent_id)
+    if not isinstance(audit, dict) or not isinstance(audit.get('devices'), list):
+        raise ValueError('Audit result required')
+    audit_id = audit.get('audit_id')
+    if not isinstance(audit_id, str) or not re.fullmatch('[0-9a-f]{12,32}', audit_id):
+        raise ValueError('Invalid audit id')
+    if not audit.get('completed_at'):
+        raise ValueError('Only completed audits can be sent')
+
+    def text(value):
+        if not isinstance(value, str):
+            return None
+        value = ' '.join(value.split())[:MAX_DEVICE_TEXT].strip()
+        return None if not value or value.lower().startswith(_UNKNOWN_TEXT) else value
+
+    def mac(value):
+        if not isinstance(value, str):
+            return None
+        compact = re.sub('[^0-9a-f]', '', value.lower())
+        if len(compact) != 12 or compact in ('000000000000', 'ffffffffffff'):
+            return None
+        return ':'.join(compact[i:i + 2] for i in range(0, 12, 2))
+
+    network = network_scope(audit.get('scope'))
+
+    def in_scope(value):
+        try:
+            return value if _scan_ipv4(value, network) else None
+        except (ValueError, TypeError):
+            return None
+    gateway = in_scope(audit.get('gateway'))
+    local_ipv4 = in_scope(audit.get('local_ipv4'))
+    devices = []
+    for device in audit['devices']:
+        ip = device.get('ip')
+        methods = [m for m in device.get('discovered_by') or [] if m in DISCOVERY_METHODS]
+        ports = sorted({p for p in device.get('open_ports') or [] if type(p) is int and 1 <= p <= 65535})
+        devices.append({
+            'ip': ip, 'mac': mac(device.get('mac_address')), 'vendor': text(device.get('mac_vendor')),
+            'hostname': text(device.get('hostname')), 'os_hint': text(device.get('operating_system')),
+            'device_type': text(device.get('device_type')), 'open_ports': ports[:MAX_DEVICE_PORTS],
+            'discovered_by': sorted(dict.fromkeys(methods)),
+            'role': 'gateway' if ip == gateway else 'auditor' if ip == local_ipv4 else 'host',
+            'active': bool(device.get('is_active'))})
+    return canonical_network_scan({
+        'schema_version': NETWORK_SCAN_SCHEMA,
+        'scan_id': str(uuid5(NAMESPACE_URL, 'berga-sentinel:network-scan:' + agent_id + ':' + audit_id)),
+        'agent_id': agent_id, 'scope': audit.get('scope'), 'started_at': audit.get('started_at'),
+        'completed_at': audit.get('completed_at'), 'addresses_scanned': audit.get('addresses_scanned'),
+        'cancelled': bool(audit.get('cancelled')), 'local_ipv4': local_ipv4, 'gateway': gateway,
+        'devices': devices})

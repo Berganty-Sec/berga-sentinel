@@ -465,3 +465,69 @@ class DashboardReader:
                 'next_delay_seconds': max(0.0, min(due) - tick) if due and not unregistered else 0.0}
             return {'schema_version': SCHEMA_VERSION, 'as_of': reference.isoformat(),
                     'analysis_version': self.analyzer.analysis_id, 'metrics': metrics}
+
+    def network(self, context, client_id, *, limit=20, cursor=None, reference_time=None):
+        """Devices of the client's latest network auditor scan (network_scan.v1).
+
+        Observations sent by the desktop auditor, never associated with an endpoint
+        by IP or hostname. Requires the same inventory permission as endpoint inventory.
+        """
+        import ipaddress
+        from ..agent.models import validate_network_scan
+        from .authenticated_storage import network_schema_present, require_network_schema
+        self._limit(limit)
+        reference = _reference(reference_time)
+        with self.repository._connection() as db:
+            db.execute('BEGIN')
+            authorize_operator(db, context, client_id, 'inventory:read')
+            if not network_schema_present(db):
+                raise DashboardNotAvailable('Resource not available')
+            require_network_schema(db)
+            scope, decoded = self._cursor(context, 'network', client_id, None, cursor, reference)
+            after, scan_id = '', None
+            if decoded:
+                if (len(decoded['last']) != 1 or not isinstance(decoded['last'][0], str)
+                        or len(decoded['last'][0]) != 10 or not decoded['last'][0].isdecimal()):
+                    raise InvalidDashboardRequest('Invalid network cursor')
+                try:
+                    scan_id = canonical_uuid(decoded['snapshot'])
+                except ValueError:
+                    raise InvalidDashboardRequest('Invalid network cursor') from None
+                after = decoded['last'][0]
+            query = '''SELECT n.* FROM network_scans n JOIN agents a ON a.client_id=n.client_id
+                AND a.agent_id=n.agent_id AND a.endpoint_id=n.endpoint_id WHERE n.client_id=?'''
+            args = [client_id]
+            if scan_id is not None:
+                query += ' AND n.scan_id=?'
+                args.append(scan_id)
+            row = db.execute(query + ' ORDER BY n.completed_at DESC,n.received_at DESC,n.scan_id DESC LIMIT 1',
+                             args).fetchone()
+            if row is None:
+                raise DashboardNotAvailable('Resource not available')
+            if hashlib.sha256(row['content']).hexdigest() != row['digest']:
+                raise ValueError('Network scan integrity failure')
+            scan = validate_network_scan(strict_json(row['content'].decode('utf-8')))
+            if (scan['scan_id'] != row['scan_id'] or scan['agent_id'] != row['agent_id']
+                    or len(scan['devices']) != row['device_count']):
+                raise ValueError('Network scan integrity failure')
+            entries = []
+            for device in scan['devices']:
+                key = '%010d' % int(ipaddress.IPv4Address(device['ip']))
+                if key <= after:
+                    continue
+                entries.append(([key], device))
+                if len(entries) >= limit + 1:
+                    break
+            policy = AnalysisPolicy()
+            metadata = {'client_id': client_id, 'scan_id': scan['scan_id'], 'agent_id': row['agent_id'],
+                        'endpoint_id': row['endpoint_id'], 'scope': scan['scope'],
+                        'started_at': scan['started_at'], 'completed_at': scan['completed_at'],
+                        'received_at': row['received_at'], 'addresses_scanned': scan['addresses_scanned'],
+                        'gateway': scan['gateway'], 'local_ipv4': scan['local_ipv4'],
+                        'device_count': len(scan['devices']),
+                        'active_count': sum(d['active'] for d in scan['devices']),
+                        'freshness': _freshness(scan['completed_at'], reference, policy),
+                        'scans_stored': db.execute('SELECT count(*) FROM network_scans WHERE client_id=?',
+                                                   (client_id,)).fetchone()[0],
+                        'order': 'ip:asc'}
+            return self._page(entries, scope, scan['scan_id'], limit, reference, metadata=metadata)
