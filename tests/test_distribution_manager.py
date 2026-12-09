@@ -41,3 +41,6 @@ class InstallerTests(unittest.TestCase):
   with patch('berga_sentinel.agent.runner._local_path',side_effect=lambda p:Path(p)):
    settings=load_settings(f)
   self.assertEqual(settings.delivery.authorization_responsible,'FICTITIOUS-OPERATOR')
+  # The template enables every group the dashboard shows, so no panel stays null by default.
+  from berga_sentinel.agent.policy import ALLOWED_GROUPS
+  self.assertEqual(settings.delivery.policy.groups,ALLOWED_GROUPS)

@@ -5,6 +5,12 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Agente: grupos opcionais `hostname` (nome do computador e tempo ligado),
+  `disks` e `interfaces`, todos somente leitura. O modelo
+  `deploy/agent.json.example` agora liga todos os grupos, para o dashboard não
+  mostrar campos vazios por configuração.
+- Dashboard: inventário com nomes legíveis, tamanhos em GB, tempo ligado em
+  dias/horas, Sim/Não e o motivo de cada campo não coletado no lugar de `null`.
 - Assinatura de código com CA própria do Sentinel, separada da CA mTLS
   (`packaging/CodeSigning.ps1`): o build assina instalador, host de serviço,
   DLL e scripts, publica os certificados públicos no `SHA256SUMS.txt` e o TI do

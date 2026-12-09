@@ -1,4 +1,4 @@
-import {label,date,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
+import {label,date,fieldLabel,observationValue,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
 
 const root=document.getElementById('app');
 const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
@@ -14,7 +14,7 @@ function el(tag,attrs={},...children) {
   for (const child of children.flat(Infinity)) if (child!=null) node.append(child instanceof Node?child:document.createTextNode(String(child)));
   return node;
 }
-const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown','overdue','silent','never_received'].includes(value)?'warning':''}`},label(value));
+const badge=(value)=>el('span',{class:`badge ${value==='Crítica'?'critical':['Alta','Média','partial','failed','stale','future','superseded','historical_version','not_analyzable','unknown','overdue','silent','never_received','collection_failed','not_available'].includes(value)?'warning':''}`},label(value));
 const button=(text,action,disabled=false)=>el('button',{type:'button',onclick:action,disabled},text);
 const perms=()=>s.clients.find(c=>c.client_id===s.client)?.permissions ?? [];
 const base=()=>`/dashboard/v1/clients/${s.client}`;
@@ -103,7 +103,7 @@ function timestamps(meta,analysis) {
 const stateNames={completed:'Completa e atual',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha de processamento',unknown:'Não verificada'};
 const stateTones={completed:'blue',partial:'amber',not_analyzable:'slate',failed:'red',unknown:'dim'};
 const chartColors={blue:'#79cdb7',amber:'#d8b077',slate:'#8799b2',red:'#e68d94',dim:'#394963'};
-const clientName=()=>{const c=s.clients.find(c=>c.client_id===s.client);return c?.name??c?.display_name??(s.client?'Cliente '+shortId(s.client):'Nenhum cliente autorizado');};
+const clientName=()=>s.client?'Cliente '+shortId(s.client):'Nenhum cliente autorizado';
 function overview() {
   const data=overviewMetrics(s.records),available=!!s.page,value=n=>available?n:'—';
   const panelHead=(overline,title,extra)=>el('div',{class:'panel-heading'},el('div',{},el('p',{class:'section-overline'},overline),el('h2',{},title)),extra);
@@ -195,7 +195,7 @@ function overviewTopbar() {
     el('nav',{'aria-label':'Navegação principal'},Object.entries(views).filter(([id])=>id!=='session').map(([id,name])=>el('button',{type:'button',id:'nav-'+id,class:'nav-item '+(s.view===id?'active':''),'aria-current':s.view===id?'page':null,onclick:()=>nav(id)},name))),
     el('div',{class:'account-controls'},matchMedia('(max-width:600px)').matches?overviewRefresh():null,
       el('button',{type:'button',class:'scope-button',id:'scope-toggle','aria-label':'Selecionar cliente autorizado','aria-expanded':String(s.scopeOpen),'aria-controls':'scope-menu',title:clientName(),onclick:()=>{s.scopeOpen=!s.scopeOpen;render();if(s.scopeOpen)document.getElementById('client')?.focus();}},icon('scope'),el('span',{},clientName()),el('span',{class:'chevron','aria-hidden':true},'⌄')),
-      el('div',{class:'scope-menu',id:'scope-menu',hidden:!s.scopeOpen},el('label',{for:'client'},'Cliente autorizado'),el('select',{id:'client',onchange:e=>selectClient(e.target.value),'aria-label':'Cliente autorizado'},s.clients.map(c=>el('option',{value:c.client_id,selected:c.client_id===s.client},c.name??c.display_name??c.client_id))),el('p',{},'Somente clientes com permissões concedidas ao operador.')),
+      el('div',{class:'scope-menu',id:'scope-menu',hidden:!s.scopeOpen},el('label',{for:'client'},'Cliente autorizado'),el('select',{id:'client',onchange:e=>selectClient(e.target.value),'aria-label':'Cliente autorizado'},s.clients.map(c=>el('option',{value:c.client_id,selected:c.client_id===s.client},c.client_id))),el('p',{},'Somente clientes com permissões concedidas ao operador.')),
       el('button',{type:'button',class:'account-button',id:'nav-session','aria-label':'Clientes e sessão',title:'Clientes e sessão',onclick:()=>nav('session')},account))));
 }
 function overviewHeader() {
@@ -229,7 +229,7 @@ function inventoryDetail() {
   const meta=s.inventory?.metadata;
   return card('Inventário do endpoint',el('div',{},el('p',{class:'mono'},s.detail),meta?el('div',{},badge(meta.collection_state),' ',badge(meta.freshness),timestamps(meta,s.currentDetail),
     el('p',{class:'muted'},`Snapshot ${meta.snapshot_id} · ${meta.is_latest_received_snapshot?'último snapshot recebido':'há um recebimento posterior'}`),
-    table(['Observação','Valor','Coleta','Procedência','Observado em','Frescor'],s.inventory.items.map(o=>el('tr',{},el('td',{},o.field),el('td',{},JSON.stringify(o.value)),el('td',{},badge(o.status),o.collection_error?el('small',{},JSON.stringify(o.collection_error)):null),el('td',{},JSON.stringify(o.source)),el('td',{},date(o.observed_at)),el('td',{},badge(o.freshness)))))):el('p',{class:'notice'},'Inventário ausente ou não autorizado. Não representa configuração segura.'),
+    table(['Observação','Valor','Coleta','Procedência','Observado em','Frescor'],s.inventory.items.map(o=>el('tr',{},el('td',{},fieldLabel(o.field),el('small',{class:'mono field-path'},o.field)),el('td',{},observationValue(o)),el('td',{},badge(o.status)),el('td',{},o.source),el('td',{},date(o.observed_at)),el('td',{},badge(o.freshness)))))):el('p',{class:'notice'},'Inventário ausente ou não autorizado. Não representa configuração segura.'),
     button('Mais observações',()=>{s.inventoryCursor=s.inventory.page.next_cursor;restart();},!s.inventory?.page.next_cursor||s.busy),button('Início do inventário',()=>{s.inventoryCursor=null;restart();},s.busy),button('Ver segurança',()=>selectDetail(s.detail,'security'))));
 }
 function security(history=false) {

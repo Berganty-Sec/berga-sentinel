@@ -45,7 +45,7 @@ class WindowsBackendFlowTests(unittest.TestCase):
         migrate(self.repository)
         self.registry = AgentRegistry(self.repository)
         certificate = (self.root / 'pki/client-a.pem').read_bytes()
-        self.registry.register(certificate, CLIENT, ENDPOINT, AGENT)
+        self.fingerprint = self.registry.register(certificate, CLIENT, ENDPOINT, AGENT)
         self.headers = {'content-type': 'application/json', 'x-berga-proxy-token': 'a' * 64,
                         'x-berga-lab-verify': 'SUCCESS',
                         'x-berga-lab-cert': quote(certificate.decode('ascii'), safe='')}
@@ -71,8 +71,13 @@ class WindowsBackendFlowTests(unittest.TestCase):
         def synthetic(name, config):
             self.collected.append(name)
             return {key: FIXTURES[name][key] for key in self.config.policy.query(name).fields}
-        return {name: WindowsCollector(name, synthetic, lambda: 'Windows',
-                minimized_identity=name == 'identity') for name in self.config.policy.groups}
+        def synthetic_list(name, config):
+            self.collected.append(name)
+            return FIXTURES[name]
+        policy = self.config.policy
+        return {name: WindowsCollector(name, synthetic_list if policy.query(name).list_type else synthetic,
+                lambda: 'Windows', minimized_identity=name == 'identity' and policy.minimized_identity)
+                for name in policy.collectors}
 
     def request(self, url, thumbprint, *, method, body, expected_client_id, expected_endpoint_id):
         import httpx
@@ -121,6 +126,44 @@ class WindowsBackendFlowTests(unittest.TestCase):
         self.repository = AuthenticatedSnapshotRepository(self.repository.path)
         self.assertEqual(self.rows(), [row])
         self.assertEqual(self.config.identity_file.read_text(), AGENT)
+
+    def test_full_profile_reaches_dashboard_inventory_without_null_values(self):
+        """Agent groups -> authenticated ingestion -> projection -> dashboard inventory API."""
+        from datetime import datetime
+        from uuid import uuid4
+        from berga_sentinel.agent.policy import ALLOWED_GROUPS
+        from berga_sentinel.backend.dashboard_queries import DashboardReader
+        from berga_sentinel.backend.dashboard_storage import DashboardRepository
+        from berga_sentinel.backend.models import AgentPrincipal
+        from berga_sentinel.backend.operator_storage import (OperatorRegistry, PERMISSIONS,
+            initialize_operators, resolve_operator)
+        from berga_sentinel.backend.processing import SnapshotProcessor
+        from berga_sentinel.backend.processing_storage import initialize_processing
+        self.config = replace(self.config, policy=CollectionPolicy(ALLOWED_GROUPS))
+        item = self.deliver()
+        self.assertEqual(self.posts[0][1], 201)
+        initialize_processing(self.repository)
+        SnapshotProcessor(self.repository).process(
+            AgentPrincipal(self.fingerprint, AGENT, CLIENT, ENDPOINT), item.snapshot_id)
+        initialize_operators(self.repository)
+        operator = str(uuid4())
+        OperatorRegistry(self.repository).register(operator, 'https://idp.example.test', 'fixture-operator')
+        OperatorRegistry(self.repository).grant(operator, CLIENT, PERMISSIONS)
+        with self.repository._connection() as db:
+            context = resolve_operator(db, 'https://idp.example.test', 'fixture-operator')
+        reader = DashboardReader(DashboardRepository(self.repository.path), cursor_secret=b'\x22' * 32)
+        page = reader.inventory(context, CLIENT, ENDPOINT, limit=50,
+                                reference_time=datetime.fromisoformat(item.completed_at))
+        fields = {row['field']: row for row in page['items']}
+        for path in ('identity.hostname', 'identity.uptime_seconds', 'identity.windows_edition',
+                     'identity.architecture', 'inventory.cpu', 'inventory.ram_total_bytes',
+                     'inventory.disks_status', 'inventory.disks[0].free_bytes',
+                     'inventory.interfaces_status', 'inventory.interfaces[0].description'):
+            self.assertEqual(fields[path]['status'], 'ok', path)
+            self.assertIsNotNone(fields[path]['value'], path)
+        self.assertEqual(fields['identity.hostname']['value'], FIXTURES['identity']['hostname'])
+        self.assertEqual(fields['inventory.disks_status']['value'], 1)
+        self.assertEqual([row['field'] for row in page['items'] if row['value'] is None], [])
 
     def test_same_payload_replay_is_idempotent_without_recollection(self):
         item = self.deliver()
