@@ -59,6 +59,8 @@ faz uma varredura autorizada da rede da Empresa, que registra endereço IP,
 endereço MAC, fabricante da placa de rede, nome e portas abertas dos
 dispositivos conectados, inclusive celulares ligados ao Wi-Fi da Empresa. O
 nome de um celular pode conter o nome do dono (por exemplo, "iPhone de Ana").
+O nome vem do DNS da rede ou do nome que o próprio aparelho anuncia na rede
+local (NetBIOS ou mDNS), perguntado diretamente a ele.
 A varredura não acessa o conteúdo dos dispositivos, não tenta senhas e não
 altera nada neles. Esses dados ficam no computador da equipe de TI, nos
 relatórios internos e[, com o envio ao servidor ligado,] no servidor do

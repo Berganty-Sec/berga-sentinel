@@ -44,6 +44,9 @@ instalado, edite `state\agent.json` como administrador e reinicie o serviço.
 O auditor de rede (aplicativo desktop) pode enviar cada varredura concluída ao
 servidor, e o painel mostra os dispositivos na aba **Rede**: IP, nome, MAC,
 fabricante, tipo provável, portas abertas, como foi descoberto e se respondeu.
+O nome vem do DNS reverso e, se ele não souber, do nome que o próprio aparelho
+anuncia na rede local: o auditor pergunta só a ele por NetBIOS (UDP 137) e mDNS
+(UDP 5353), e só em redes privadas.
 O envio usa o agente instalado no mesmo computador: o mesmo certificado mTLS, o
 mesmo servidor e a mesma data de autorização do `agent.json`. Sem agente nesse
 computador não há envio. O servidor só aceita redes privadas (10/8, 172.16/12,

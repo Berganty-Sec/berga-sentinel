@@ -10,12 +10,16 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from berga_sentinel.evidence import collect_network_evidence
+from berga_sentinel.fingerprints import classify_device
 from berga_sentinel.inventory import build_inventory
 from berga_sentinel.models import ScanObservation, ScanSnapshot
 from berga_sentinel.network_interface import _valid_profile, detect_active_interface
 from berga_sentinel.neighbors import _neighbor_state
 from berga_sentinel.reporting import write_html
-from berga_sentinel.scanner import _connect_port, _probe_host, _scan_async, scan_network
+from berga_sentinel.scanner import (_connect_port, _probe_host, _resolve_local_name, _resolve_name,
+                                    _scan_async, mdns_reverse_query, netbios_status_query,
+                                    parse_mdns_reverse, parse_netbios_status, scan_network)
 
 
 class NetworkProfileTests(unittest.TestCase):
@@ -161,6 +165,98 @@ class FailureHandlingTests(unittest.IsolatedAsyncioTestCase):
             snapshot = await _scan_async(ipaddress.ip_network("198.51.100.0/30"))
         self.assertEqual(snapshot.addresses_scanned, 2)
         self.assertEqual(build_inventory(snapshot).devices, [])
+
+
+def _netbios_answer(transaction_id, names):
+    body = bytes([len(names)]) + b"".join(
+        name.ljust(15).encode("ascii") + bytes([suffix]) + flags.to_bytes(2, "big")
+        for name, suffix, flags in names) + b"\x00" * 46
+    question = netbios_status_query(transaction_id)[12:12 + 34]
+    return (transaction_id.to_bytes(2, "big") + b"\x84\x00\x00\x00\x00\x01\x00\x00\x00\x00"
+            + question + b"\x00\x21\x00\x01\x00\x00\x00\x00" + len(body).to_bytes(2, "big") + body)
+
+
+def _mdns_answer(ip, target):
+    owner = ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
+    encode = lambda name: b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\x00"
+    rdata = encode(target)
+    return (b"\x00\x00\x84\x00\x00\x00\x00\x01\x00\x00\x00\x00" + encode(owner)
+            + b"\x00\x0c\x80\x01\x00\x00\x00\x78" + len(rdata).to_bytes(2, "big") + rdata)
+
+
+class LocalNameTests(unittest.IsolatedAsyncioTestCase):
+    def test_netbios_query_is_a_wildcard_node_status_request(self):
+        packet = netbios_status_query(0x0172)
+        self.assertEqual(packet[:2], b"\x01\x72")
+        self.assertEqual(packet[12], 0x20)
+        self.assertEqual(packet[13:15], b"CK")  # '*' codificado
+        self.assertEqual(packet[-4:], b"\x00\x21\x00\x01")
+
+    def test_netbios_status_returns_station_name_and_skips_groups(self):
+        answer = _netbios_answer(7, [("WORKGROUP", 0x00, 0x8400), ("NOTEBOOK-SALA", 0x00, 0x0400),
+                                     ("NOTEBOOK-SALA", 0x20, 0x0400)])
+        self.assertEqual(parse_netbios_status(answer, 7), "NOTEBOOK-SALA")
+        self.assertIsNone(parse_netbios_status(answer, 8))
+        self.assertIsNone(parse_netbios_status(answer[:30], 7))
+        self.assertIsNone(parse_netbios_status(_netbios_answer(7, [("<script>", 0x00, 0)]), 7))
+
+    def test_mdns_reverse_query_asks_ptr_with_unicast_bit(self):
+        packet = mdns_reverse_query("192.168.1.114", 9)
+        self.assertIn(b"\x03114\x011\x03168\x03192\x07in-addr\x04arpa\x00", packet)
+        self.assertEqual(packet[-4:], b"\x00\x0c\x80\x01")
+
+    def test_mdns_reverse_reads_ptr_and_drops_local_suffix(self):
+        answer = _mdns_answer("192.168.1.114", "Galaxy-S23.local")
+        self.assertEqual(parse_mdns_reverse(answer, "192.168.1.114"), "Galaxy-S23")
+        self.assertIsNone(parse_mdns_reverse(answer, "192.168.1.115"))
+        self.assertIsNone(parse_mdns_reverse(b"\x00" * 5, "192.168.1.114"))
+
+    async def test_local_names_only_inside_private_networks(self):
+        ask = AsyncMock(return_value=b"")
+        with patch("berga_sentinel.scanner._ask", new=ask):
+            self.assertEqual(await _resolve_local_name("198.51.100.20"), ("Não identificado", ""))
+            self.assertEqual(await _resolve_local_name("8.8.8.8"), ("Não identificado", ""))
+        ask.assert_not_awaited()
+
+    async def test_netbios_first_then_mdns(self):
+        ip = "192.168.1.114"
+        transaction_id = 0x0172
+        with patch("berga_sentinel.scanner._ask", new=AsyncMock(side_effect=[
+                b"", _mdns_answer(ip, "iPhone-de-Ana.local")])) as ask:
+            self.assertEqual(await _resolve_local_name(ip), ("iPhone-de-Ana", "mDNS"))
+        self.assertEqual([call.args[1] for call in ask.await_args_list], [137, 5353])
+        with patch("berga_sentinel.scanner._ask", new=AsyncMock(return_value=_netbios_answer(
+                transaction_id, [("PC-ESCRITORIO", 0x00, 0x0400)]))) as ask:
+            self.assertEqual(await _resolve_local_name(ip), ("PC-ESCRITORIO", "NetBIOS"))
+        self.assertEqual(ask.await_count, 1)
+
+    async def test_dns_name_wins_and_local_name_is_fallback(self):
+        with patch("berga_sentinel.scanner._resolve_hostname", new=AsyncMock(return_value="nas.casa")), \
+             patch("berga_sentinel.scanner._resolve_local_name", new=AsyncMock()) as local:
+            self.assertEqual(await _resolve_name("192.168.1.10"), ("nas.casa", "DNS reverso"))
+        local.assert_not_awaited()
+        with patch("berga_sentinel.scanner._resolve_hostname", new=AsyncMock(return_value="Não identificado")), \
+             patch("berga_sentinel.scanner._resolve_local_name",
+                   new=AsyncMock(return_value=("Galaxy-S23", "mDNS"))):
+            self.assertEqual(await _resolve_name("192.168.1.114"), ("Galaxy-S23", "mDNS"))
+
+    def test_name_source_reaches_inventory_and_type(self):
+        snapshot = ScanSnapshot(scope="192.168.1.0/24", started_at="2026-12-09T23:00:00+00:00", addresses_scanned=1, observations=[
+            ScanObservation("192.168.1.114", True, hostname="Galaxy-S23", hostname_source="mDNS",
+                            mac_address="3a:11:22:33:44:55", discovery_methods=["ARP"]),
+            ScanObservation("192.168.1.115", True, hostname="iPhone-de-Ana", hostname_source="mDNS",
+                            mac_address="3a:11:22:33:44:56", discovery_methods=["ARP"])])
+        result = build_inventory(snapshot)
+        with patch("berga_sentinel.evidence.collect_service_fingerprints", return_value=None):
+            collect_network_evidence(result, snapshot)
+        devices = {device.ip: device for device in result.devices}
+        for device in devices.values():
+            classify_device(device)
+        phone = devices["192.168.1.114"]
+        self.assertEqual(phone.attribute_provenance["hostname"]["method"], "mDNS")
+        self.assertEqual(phone.device_type, "Android provável")
+        self.assertIn("mdns.name", [item.kind for item in phone.evidence])
+        self.assertEqual(devices["192.168.1.115"].device_type, "iPhone ou iPad provável")
 
 
 if __name__ == "__main__":

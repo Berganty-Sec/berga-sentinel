@@ -66,7 +66,9 @@ Dados pessoais sensíveis (art. 5º, II, da LGPD) não são tratados.
 
 2.5. O auditor de rede, quando usado, registra IP, MAC, fabricante, nome e
 portas abertas dos dispositivos da rede auditada, inclusive celulares e
-dispositivos de visitantes. Esses dados ficam no computador do auditor e nos
+dispositivos de visitantes. O nome vem do DNS reverso ou do nome que o próprio
+dispositivo anuncia na rede local (NetBIOS ou mDNS), só em redes privadas e sem
+login. Esses dados ficam no computador do auditor e nos
 relatórios entregues ao Cliente. Se o Cliente ligar o envio ao servidor, cada
 varredura concluída também é enviada ao servidor pela identidade mTLS do agente
 instalado no computador do auditor e mostrada na aba "Rede" do painel. O
