@@ -46,7 +46,7 @@ $r=Import-PfxCertificate -FilePath $Pfx -CertStoreLocation 'Cert:\CurrentUser\My
 $leaf=$null
 try {
  # What a thief holding the root key would try: a TLS server certificate for an unrelated site.
- $leaf=New-SelfSignedCertificate -Type SSLServerCert -DnsName 'bank.example.test' -Signer $r -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 2048
+ $leaf=New-SelfSignedCertificate -Type SSLServerAuthentication -DnsName 'bank.example.test' -Signer $r -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 2048
  $chain=New-Object Security.Cryptography.X509Certificates.X509Chain
  $chain.ChainPolicy.RevocationMode='NoCheck'
  [void]$chain.ChainPolicy.ApplicationPolicy.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.1'))
