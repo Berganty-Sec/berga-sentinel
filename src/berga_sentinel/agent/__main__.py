@@ -53,7 +53,7 @@ def main(argv=None):
 
 def explicit_delivery_main(argv):
     from .delivery import DeliveryConfig, collect_and_send
-    from .policy import BASIC_GROUPS, CollectionPolicy
+    from .policy import ALLOWED_GROUPS, CollectionPolicy
     from .transport.https import DeliveryError
     parser = argparse.ArgumentParser(description='One explicitly authorized minimized collection and mTLS POST')
     parser.add_argument('--authorized-collection', action='store_true')
@@ -62,7 +62,7 @@ def explicit_delivery_main(argv):
     for name in ('agent-id', 'client-id', 'endpoint-id', 'url', 'thumbprint',
                  'authorization-reference', 'authorization-responsible', 'purpose', 'authorization-until'):
         parser.add_argument('--' + name, required=True)
-    parser.add_argument('--group', action='append', choices=sorted(BASIC_GROUPS), required=True)
+    parser.add_argument('--group', action='append', choices=sorted(ALLOWED_GROUPS), required=True)
     parser.add_argument('--output', type=Path, help='Optional new exclusive local export; not a queue')
     args = parser.parse_args(argv)
     if not args.authorized_collection or not args.authorized_transmission:

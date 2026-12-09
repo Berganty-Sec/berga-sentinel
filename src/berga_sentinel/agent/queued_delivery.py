@@ -89,7 +89,7 @@ def collect_and_queue(config: DeliveryConfig, directory: Path, *, authorized_col
 
 def queue_main(argv):
     import argparse
-    from .policy import CollectionPolicy, BASIC_GROUPS
+    from .policy import CollectionPolicy, ALLOWED_GROUPS
     from .queue import QueueError
     from .queue_security import QueueBusy, QueueSecurityError
     from .transport.https import DeliveryError
@@ -101,7 +101,7 @@ def queue_main(argv):
     for name in ('agent-id', 'client-id', 'endpoint-id', 'url', 'thumbprint',
                  'authorization-reference', 'authorization-responsible', 'purpose', 'authorization-until'):
         parser.add_argument('--' + name, required=True)
-    parser.add_argument('--group', action='append', choices=sorted(BASIC_GROUPS), required=True)
+    parser.add_argument('--group', action='append', choices=sorted(ALLOWED_GROUPS), required=True)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--max-items', type=int, default=32)
     parser.add_argument('--max-payload-bytes', type=int, default=64 * 1024 * 1024)

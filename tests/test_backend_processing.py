@@ -298,6 +298,40 @@ class ProcessingTests(unittest.TestCase):
         app = create_authenticated_app(self.database, 'c' * 64, {self.principal.subject: 'client-a'})
         self.assertEqual({route.path for route in app.routes}, {'/v1/snapshots', '/lab/mtls-probe'})
 
+    def test_groups_left_out_by_the_agent_policy_do_not_make_collection_partial(self):
+        omitted = CollectedField(None, self.item.inventory.ram_total_bytes.observed_at,
+                                 'Local/collection-policy', CollectionStatus.UNKNOWN)
+        scoped = replace(self.item, inventory=replace(self.item.inventory, ram_total_bytes=omitted))
+        self.persist(scoped)
+        self.assertEqual(self.processor.process(self.principal, scoped.snapshot_id).collection_state, 'complete')
+        self.assertEqual(self.processor.get_inventory(self.principal).collection_state, 'complete')
+
+    def test_projection_stored_with_the_legacy_quality_rule_stays_readable(self):
+        omitted = CollectedField(None, self.item.inventory.ram_total_bytes.observed_at,
+                                 'Local/collection-policy', CollectionStatus.UNKNOWN)
+        scoped = replace(self.item, inventory=replace(self.item.inventory, ram_total_bytes=omitted))
+        self.persist(scoped)
+        self.processor.process(self.principal, scoped.snapshot_id)
+        with self.repository._connection() as db:
+            db.execute("UPDATE inventory_snapshots SET collection_state='partial' WHERE client_id=?",
+                       (self.principal.client_id,))
+        self.assertEqual(self.processor.get_inventory(self.principal).collection_state, 'partial')
+        receipt = self.processor.process(self.principal, scoped.snapshot_id)
+        self.assertFalse(receipt.created)
+        self.assertEqual(receipt.collection_state, 'partial')
+
+    def test_real_gap_cannot_be_stored_as_complete(self):
+        unknown = CollectedField(None, self.item.inventory.ram_total_bytes.observed_at,
+                                 'Fictitious/RAM', CollectionStatus.UNKNOWN)
+        gap = replace(self.item, inventory=replace(self.item.inventory, ram_total_bytes=unknown))
+        self.persist(gap)
+        self.assertEqual(self.processor.process(self.principal, gap.snapshot_id).collection_state, 'partial')
+        with self.repository._connection() as db:
+            db.execute("UPDATE inventory_snapshots SET collection_state='complete' WHERE client_id=?",
+                       (self.principal.client_id,))
+        with self.assertRaises(ProjectionIntegrityError):
+            self.processor.get_inventory(self.principal)
+
     def test_partial_stored_projection_is_not_returned_as_complete(self):
         self.persist()
         self.processor.process(self.principal, self.item.snapshot_id)

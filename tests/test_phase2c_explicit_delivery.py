@@ -22,7 +22,7 @@ from berga_sentinel.agent.config import AgentConfig
 from berga_sentinel.agent.delivery import DeliveryConfig, collect_and_send
 from berga_sentinel.agent.local_storage import load_existing_identity
 from berga_sentinel.agent.models import CollectionStatus as Status, encode, AgentSnapshot
-from berga_sentinel.agent.policy import CollectionPolicy, BASIC_GROUPS
+from berga_sentinel.agent.policy import CollectionPolicy, BASIC_GROUPS, ALLOWED_GROUPS
 from berga_sentinel.agent.runtime import collect_snapshot
 from berga_sentinel.agent.transport.https import DeliveryError
 from berga_sentinel.agent.transport.winhttp import ProbeError
@@ -56,7 +56,7 @@ class ExplicitDeliveryTests(unittest.TestCase):
             values = FIXTURES[name]
             return {key: values[key] for key in query.fields} if query.fields else values
         return {name: WindowsCollector(name, runner or synthetic, lambda: 'Windows',
-                minimized_identity=name == 'identity') for name in policy.groups}
+                minimized_identity=name == 'identity' and policy.minimized_identity) for name in policy.collectors}
 
     def requester(self, url, thumbprint, *, method, body, **expectations):
         item = AgentSnapshot.from_json(body)
@@ -107,11 +107,57 @@ class ExplicitDeliveryTests(unittest.TestCase):
         self.assertEqual(item.software_status.status, Status.UNKNOWN)
         self.assertEqual(item.services_status.status, Status.OK)
 
-    def test_policy_rejects_unknown_empty_mutable_and_extension_groups(self):
-        for groups in (frozenset(), frozenset({'hostname'}), frozenset({'software'}),
-                       frozenset({'disks'}), frozenset({'interfaces'}), {'cpu'}):
+    def test_policy_rejects_unknown_empty_mutable_and_unsupported_groups(self):
+        for groups in (frozenset(), frozenset({'hostname'}), frozenset({'hostname', 'cpu'}),
+                       frozenset({'software'}), frozenset({'agent_id'}), {'cpu'}):
             with self.subTest(groups=groups), self.assertRaises(ValueError):
                 CollectionPolicy(groups)
+
+    def test_extended_groups_collect_hostname_uptime_disks_and_interfaces(self):
+        policy = CollectionPolicy(ALLOWED_GROUPS)
+        item = collect_snapshot(AGENT, collectors=self.collectors(policy), policy=policy)
+        self.assertEqual(set(self.calls), ALLOWED_GROUPS - {'hostname'})
+        self.assertEqual(item.identity.hostname.status, Status.OK)
+        self.assertEqual(item.identity.hostname.value, FIXTURES['identity']['hostname'])
+        self.assertEqual(item.identity.uptime_seconds.status, Status.OK)
+        self.assertEqual(item.inventory.disks_status.status, Status.OK)
+        self.assertEqual(item.inventory.disks_status.value, len(FIXTURES['disks']))
+        self.assertEqual(item.inventory.interfaces_status.status, Status.OK)
+        self.assertEqual(item.inventory.interfaces_status.value, len(FIXTURES['interfaces']))
+        # Software stays outside every policy: it is not shown on the dashboard.
+        self.assertEqual(item.software_status.status, Status.UNKNOWN)
+        AgentSnapshot.from_json(item.to_json())
+
+    def test_hostname_group_selects_full_identity_query_only_when_requested(self):
+        from berga_sentinel.agent.collectors.queries import QUERIES
+        self.assertIs(CollectionPolicy(frozenset({'identity'})).query('identity'), MINIMIZED_IDENTITY_QUERY)
+        self.assertIs(CollectionPolicy(frozenset({'identity', 'hostname'})).query('identity'), QUERIES['identity'])
+        with self.assertRaises(ValueError):
+            CollectionPolicy(frozenset({'identity', 'hostname'})).query('hostname')
+        constructed = {}
+        def create(name, **kwargs):
+            constructed[name] = kwargs
+            return self.collectors(policy)[name]
+        policy = CollectionPolicy(frozenset({'identity', 'hostname', 'disks'}))
+        with patch('berga_sentinel.agent.runtime.WindowsCollector', side_effect=create):
+            collect_snapshot(AGENT, policy=policy)
+        self.assertEqual(constructed, {'identity': {'minimized_identity': False}, 'disks': {'minimized_identity': False}})
+
+    def test_cli_accepts_extended_groups_and_rejects_hostname_alone(self):
+        groups = ['--group', 'identity', '--group', 'hostname', '--group', 'disks', '--group', 'interfaces']
+        argv = self.cli_args()
+        index = argv.index('--group')
+        argv[index:index + 2] = groups
+        with patch('berga_sentinel.agent.delivery.collect_and_send') as run, patch('sys.stdout', new=io.StringIO()):
+            self.assertEqual(main(argv), 0)
+        self.assertEqual(run.call_args.args[0].policy.groups, frozenset({'identity', 'hostname', 'disks', 'interfaces'}))
+        argv = self.cli_args()
+        argv[index:index + 2] = ['--group', 'hostname']
+        with patch('berga_sentinel.agent.delivery.collect_and_send') as run, \
+                patch('sys.stderr', new=io.StringIO()), self.assertRaises(SystemExit) as result:
+            main(argv)
+        self.assertEqual(result.exception.code, 1)
+        run.assert_not_called()
 
     def test_no_authorization_means_no_collection_or_send(self):
         for collection, transmission in ((False, True), (True, False), (False, False)):

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage} from './core.js';
+import {Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -113,4 +113,28 @@ test('contact line never claims availability without a receipt',()=>{
 test('contact summary folds overdue and silent, absent metadata stays unknown',()=>{
  assert.equal(contactSummary({}),null);
  assert.deepEqual(contactSummary({contact_summary:{enabled_endpoints:5,on_schedule:2,overdue:1,silent:1,never_received:1,future:0}}),{enabled:5,onSchedule:2,late:2,never:1,future:0});
+});
+test('inventory observations never render a bare null',()=>{
+ const base={source:'CIM/Win32_OperatingSystem',collection_error:null,value:null};
+ assert.equal(observationValue({...base,field:'identity.hostname',status:'unknown',source:POLICY_SOURCE}),'Não coletado · grupo desativado na configuração do agente');
+ assert.equal(observationValue({...base,field:'identity.hostname',status:'not_available'}),'Não informado pelo Windows');
+ assert.equal(observationValue({...base,field:'inventory.cpu',status:'collection_failed',collection_error:'permission_denied'}),'Falha na coleta · permissão negada');
+ assert.equal(observationValue({...base,field:'inventory.cpu',status:'not_applicable'}),'Não se aplica a este sistema');
+ for(const status of ['unknown','not_available','collection_failed','not_applicable'])assert.doesNotMatch(observationValue({...base,field:'x',status}),/null|undefined/);
+ for(const status of ['not_available','collection_failed','not_applicable'])assert.notEqual(label(status),status);
+});
+test('inventory values are readable and field paths are named',()=>{
+ const ok=(field,value)=>observationValue({field,value,status:'ok',source:'s'});
+ assert.equal(ok('inventory.ram_total_bytes',34202464256),`${(34202464256/1024**3).toLocaleString('pt-BR',{maximumFractionDigits:1})} GB`);
+ assert.equal(ok('identity.uptime_seconds',83602),'23 h 13 min');
+ assert.equal(ok('identity.uptime_seconds',3*86400+7200),'3 d 2 h');
+ assert.equal(ok('inventory.interfaces[0].enabled',true),'Sim');
+ assert.equal(ok('inventory.disks_status',1),'1 disco');
+ assert.equal(ok('inventory.disks_status',2),'2 discos');
+ assert.equal(ok('identity.windows_build','26300'),'26300');
+ assert.equal(bytes(512),'512 B');assert.equal(duration(59),'0 min');
+ assert.equal(fieldLabel('identity.hostname'),'Nome do computador');
+ assert.equal(fieldLabel('inventory.disks[1].free_bytes'),'Disco 2 · espaço livre');
+ assert.equal(fieldLabel('inventory.interfaces[0].description'),'Adaptador 1 · descrição');
+ assert.equal(fieldLabel('inventory.unknown_field'),'inventory.unknown_field');
 });
