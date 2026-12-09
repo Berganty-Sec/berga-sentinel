@@ -65,6 +65,25 @@ reenviar uma varredura já feita, ou enviar sem o desktop:
 
     python -m berga_sentinel.agent.runner --config C:\...\agent.json --send-network-scan C:\...\auditoria-completa.json
 
+Para o painel saber quem está online agora, agende uma varredura sem tela, por
+exemplo a cada 15 minutos, no Agendador de Tarefas do Windows (conta do usuário
+que tem o certificado do agente, "não iniciar nova instância se já estiver em
+execução"):
+
+    python -m berga_sentinel scan-and-send --config C:\...\berga-sentinel.toml --output C:\...\varredura-automatica
+
+Ela varre a rede da interface ativa, guarda só o último resultado
+(`ultima-varredura.json`) e envia pelo agente. Na aba Rede cada aparelho fica
+**Online** (respondeu na última varredura), **Sem resposta** (só no cache ARP do
+Windows) ou **Offline** (respondeu numa varredura dos últimos 30 dias da mesma
+rede e não agora), com "visto por último". Aparelhos são reconhecidos entre
+varreduras pelo MAC; celulares com MAC aleatório mantêm o mesmo MAC na mesma
+rede Wi-Fi, e aparecem como "Celular ou tablet provável (MAC privado)".
+
+Celulares com a tela apagada respondem devagar: o scanner faz 3 rodadas de ARP,
+uma nova rodada no fim e mais 2 pings para quem só está no cache. Mesmo assim um
+celular dormindo pode ficar "Sem resposta" numa varredura e voltar na seguinte.
+
 A saída é uma linha JSON (`network_scan_sent` com o número de dispositivos, ou
 `network_scan_not_sent` com o motivo). Reenviar a mesma varredura não duplica:
 o servidor responde que ela já existia. O servidor precisa da versão com a rota

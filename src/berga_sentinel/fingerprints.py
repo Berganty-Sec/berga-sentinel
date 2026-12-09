@@ -6,6 +6,12 @@ from .service_catalog import LIKELY_PRINTER_PORTS, WINDOWS_PORTS
 MOBILE_VENDOR_HINTS = ("samsung", "xiaomi", "google", "motorola", "oneplus", "oppo", "vivo", "huawei", "hon hai")
 PRINTER_VENDOR_HINTS = ("hewlett", "hp inc", "brother", "canon", "epson", "lexmark", "xerox", "ricoh", "kyocera", "konica")
 
+def is_private_mac(mac_address: str) -> bool:
+    """MAC administrado localmente (bit 0x02 do primeiro octeto), típico de MAC aleatório."""
+    compact = "".join(c for c in mac_address.lower() if c in "0123456789abcdef")
+    return len(compact) == 12 and bool(int(compact[:2], 16) & 0x02) and not int(compact[:2], 16) & 0x01
+
+
 def classify_device(device: Device) -> None:
     """Preenche tipo estimado e confiança sem substituir hostname ou MAC observado."""
     vendor = device.mac_vendor.lower()
@@ -22,6 +28,11 @@ def classify_device(device: Device) -> None:
     elif "android" in hostname or (any(word in vendor for word in MOBILE_VENDOR_HINTS) and not ports.intersection(WINDOWS_PORTS)):
         device.device_type = "Android provável"
         device.device_type_confidence = 0.9 if "android" in hostname else 0.65
+    elif is_private_mac(device.mac_address) and not ports.intersection(WINDOWS_PORTS):
+        # Android, iOS e Windows 10+ usam MAC aleatório por rede Wi-Fi; sem portas de
+        # Windows, um celular ou tablet é o caso mais comum.
+        device.device_type = "Celular ou tablet provável (MAC privado)"
+        device.device_type_confidence = 0.55
     elif "windows" in device.operating_system.lower() or ports.intersection(WINDOWS_PORTS):
         device.device_type = "Windows provável"
         device.device_type_confidence = 0.9 if "windows" in device.operating_system.lower() else 0.72

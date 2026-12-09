@@ -13,6 +13,12 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   credenciais), tabela própria criada pelo `install.py`, 100 varreduras por
   cliente, retenção e `erase-endpoint` cobrindo as varreduras, e aba **Rede** no
   painel com a varredura mais recente. Textos legais 1.1.
+- Rede: estado Online / Sem resposta / Offline com "visto por último", comparando
+  com as varreduras dos últimos 30 dias da mesma rede (pelo MAC);
+  `python -m berga_sentinel scan-and-send` para varredura periódica sem tela;
+  scanner com 3 rodadas de ARP, nova rodada no fim e pings extras para quem só
+  está no cache (celulares em economia de energia); MAC aleatório classificado
+  como celular ou tablet provável.
 - Agente: grupos opcionais `hostname` (nome do computador e tempo ligado),
   `disks` e `interfaces`, todos somente leitura. O modelo
   `deploy/agent.json.example` agora liga todos os grupos, para o dashboard não

@@ -71,3 +71,45 @@ def upload_scan(audit_file, agent_config, runner=None) -> str:
     LOG.warning("Envio da varredura ao servidor recusado: %s", outcome.get("error", "sem detalhe"))
     return (f"Envio ao servidor falhou ({outcome.get('error', 'sem detalhe')}). "
             "Os relatórios locais foram gerados normalmente.")
+
+
+def scan_and_send_main(argv=None, *, detect=None, audit=None, upload=None) -> int:
+    """Headless scan of the active network, then upload with the local agent ([server] in the TOML).
+
+    For a periodic task (for example every 15 minutes in the Windows Task Scheduler), so the
+    dashboard knows which devices are online now. Only the last result is kept locally.
+    """
+    import argparse
+    import json
+    from pathlib import Path
+    from .config import load_config
+    from .network_interface import detect_active_interface
+    from .reporting import write_audit_json
+    parser = argparse.ArgumentParser(prog="berga_sentinel scan-and-send", description=scan_and_send_main.__doc__)
+    parser.add_argument("--config", type=Path, required=True, help="berga-sentinel.toml with a [server] section")
+    parser.add_argument("--output", type=Path, required=True, help="Folder for the last scan (ultima-varredura.json)")
+    args = parser.parse_args(argv)
+    try:
+        if not args.config.is_file():
+            raise ValueError("Configuração não encontrada")
+        config = load_config(args.config)
+        if not config.server.agent_config:
+            raise ValueError("A seção [server] com agent_config é obrigatória")
+        profile = (detect or detect_active_interface)()
+        result = (audit or run_audit)(profile.scope, None, None, None, profile, config)
+        if result.cancelled:
+            raise ValueError("Varredura cancelada")
+        args.output.mkdir(parents=True, exist_ok=True)
+        target = args.output / "ultima-varredura.json"
+        temporary = args.output / "ultima-varredura.json.tmp"
+        write_audit_json(result, temporary)
+        temporary.replace(target)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(json.dumps({"event": "network_scan_failed", "error": str(exc)}, ensure_ascii=False))
+        return 1
+    message = (upload or upload_scan)(target, config.server.agent_config)
+    sent = message.startswith("Envio ao servidor:")
+    print(json.dumps({"event": "network_scan_sent" if sent else "network_scan_not_sent", "scope": result.scope,
+                      "devices": len(result.devices), "active": sum(d.is_active for d in result.devices),
+                      "message": message}, ensure_ascii=False))
+    return 0 if sent else 1
