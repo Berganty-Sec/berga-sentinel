@@ -1,9 +1,10 @@
 # Acordo de Tratamento de Dados Pessoais (Anexo à Licença) — Berga Sentinel
 
-> **RASCUNHO para revisão jurídica. Não usar sem revisão de advogado.**
-> Versão do rascunho: 0.1 (dezembro de 2026). Aplica-se somente quando o
-> Licenciante hospeda ou opera o servidor do Sentinel, ou acessa os dados do
-> Cliente para suporte.
+> Versão 1.0 (dezembro de 2026). Texto revisado com base na legislação
+> brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
+> [README.md](README.md)). Aplica-se somente quando o Licenciante hospeda ou
+> opera o servidor do Sentinel, ou acessa os dados do Cliente para suporte
+> (por exemplo, acesso remoto ao servidor ou cópia do banco para diagnóstico).
 
 Este Acordo complementa o Contrato de Licença de Uso entre
 [RAZÃO SOCIAL DO LICENCIANTE] ("Operador") e o Cliente ("Controlador"), nos
@@ -19,6 +20,10 @@ de alerta.
 serviço contratado e segundo as instruções documentadas do Cliente (art. 39 da
 LGPD). A configuração do Sentinel feita ou aprovada pelo Cliente é considerada
 instrução documentada.
+
+1.3. O Operador responde solidariamente pelos danos a titulares quando
+descumprir a LGPD ou as instruções lícitas do Controlador (art. 42, § 1º, I, da
+LGPD).
 
 ## 2. Dados tratados
 
@@ -45,8 +50,12 @@ coleta e recebimento, análises e achados derivados, e o estado dos alertas.
 Para os operadores do painel, guarda o emissor e o identificador (`sub`)
 fornecidos pelo provedor de login, as permissões e sessões com prazo. Nome,
 e-mail e senha dos operadores ficam no provedor de identidade (por exemplo,
-Keycloak), não no banco do Sentinel. O servidor web registra endereço IP e
-horário das conexões em logs técnicos.
+Keycloak), não no banco do Sentinel. A configuração NGINX entregue com o
+Software desliga o log de acesso; o log de erros do NGINX e os eventos do
+provedor de identidade podem registrar endereço IP e horário das conexões.
+No modelo hospedado, o Operador liga o log de acesso do painel e o guarda, em
+sigilo e em ambiente controlado, por 6 meses, como pede o art. 15 da Lei nº
+12.965/2014 (Marco Civil da Internet) a provedores de aplicação.
 
 2.4. **Não são coletados:** documentos, arquivos pessoais, conteúdo de e-mails
 ou mensagens, histórico de navegação, cookies, senhas, capturas de tela,
@@ -63,7 +72,7 @@ computador do auditor e nos relatórios entregues ao Cliente, não no servidor.
 Inventário e avaliação da postura de segurança dos Endpoints do Cliente,
 geração de análises e alertas, e suporte técnico. Qualquer outro uso é vedado.
 
-## 4. Segurança (art. 46 da LGPD)
+## 4. Segurança e registro (arts. 37 e 46 da LGPD)
 
 O Operador mantém, no mínimo:
 
@@ -77,15 +86,18 @@ e) backups cifrados fora do servidor, com o mesmo prazo de retenção;
 f) atualizações de segurança do sistema operacional e do Software;
 g) acesso administrativo ao servidor restrito, com autenticação forte e
    registro de acesso;
-h) dever de sigilo para todas as pessoas autorizadas.
+h) dever de sigilo para todas as pessoas autorizadas;
+i) registro das operações de tratamento que realiza em nome do Controlador
+   (art. 37 da LGPD), disponível ao Controlador quando pedido.
 
 ## 5. Retenção e eliminação
 
 5.1. Os snapshots, análises e tarefas são eliminados automaticamente após
 [90] dias contados do recebimento (configurável de 7 a 3650 dias pelo Cliente).
-O snapshot mais recente de cada Endpoint é mantido, para o painel mostrar o
-estado atual; quando um Endpoint é desativado ou o Cliente pede a eliminação,
-o Operador remove também esse último snapshot em até [30] dias.
+O snapshot mais recente de cada Endpoint é mantido enquanto o Endpoint estiver
+ativo, para o painel mostrar o estado atual. Quando um Endpoint é desativado ou
+o Cliente pede a eliminação, o Operador elimina todos os dados desse Endpoint,
+inclusive o último snapshot, em até [30] dias.
 
 5.2. Backups seguem o mesmo prazo, mais no máximo [30] dias de rotação.
 
@@ -109,9 +121,16 @@ responde por eles perante o Cliente.
 
 ## 7. Transferência internacional
 
-Se algum dado for armazenado ou acessado fora do Brasil, as partes usam as
-cláusulas-padrão contratuais da Resolução CD/ANPD nº 19/2024 ou outro mecanismo
-do art. 33 da LGPD.
+7.1. Se algum dado for armazenado ou acessado fora do Brasil, o Operador só
+transfere com um mecanismo do art. 33 da LGPD:
+
+a) para países da União Europeia e do Espaço Econômico Europeu, a decisão de
+   adequação da Resolução CD/ANPD nº 32/2026;
+b) para os demais países, as cláusulas-padrão contratuais do Anexo II da
+   Resolução CD/ANPD nº 19/2024, adotadas por inteiro e sem alteração, ou outro
+   mecanismo reconhecido pela ANPD.
+
+7.2. O local de cada suboperador consta da tabela do item 6.1.
 
 ## 8. Incidentes de segurança
 
@@ -120,15 +139,21 @@ qualquer incidente que possa afetar os dados, com: natureza do incidente,
 dados e titulares possivelmente afetados, medidas tomadas e contato
 responsável.
 
-8.2. Cabe ao Cliente, como controlador, avaliar e comunicar à ANPD e aos
-titulares quando exigido (Resolução CD/ANPD nº 15/2024). O Operador colabora
-com as informações necessárias.
+8.2. Cabe ao Cliente, como controlador, avaliar o risco, registrar o incidente
+e comunicar à ANPD e aos titulares quando houver risco ou dano relevante, em
+até 3 dias úteis (Resolução CD/ANPD nº 15/2024, arts. 6º e 9º; prazo em dobro
+para agente de pequeno porte, art. 14 da Resolução CD/ANPD nº 2/2022). O
+Operador colabora com as informações necessárias e com as complementações
+pedidas, e guarda o próprio registro do incidente por pelo menos 5 anos.
 
 ## 9. Direitos dos titulares e cooperação
 
 O Operador encaminha ao Cliente, em até [5] dias úteis, qualquer pedido de
 titular recebido diretamente, e ajuda o Cliente a atendê-lo (acesso, correção,
 eliminação, informação), sem responder sozinho ao titular, salvo instrução.
+O Controlador tem até 15 dias para a declaração completa ao titular (art. 19,
+II, da LGPD; prazo em dobro para agente de pequeno porte), por isso o Operador
+entrega o que lhe for pedido em até [5] dias úteis.
 O Operador também fornece informações para relatórios de impacto e
 fiscalizações da ANPD relativos ao serviço.
 
@@ -139,10 +164,17 @@ cumprimento deste Acordo (relatórios, políticas, resultados de testes). Uma
 auditoria presencial é feita em horário comercial, às custas do Cliente, salvo
 se encontrar descumprimento relevante.
 
-## 11. Contato
+## 11. Vigência
 
-Encarregado ou canal de privacidade do Operador: [NOME OU FUNÇÃO],
-[E-MAIL DE PRIVACIDADE].
+Este Acordo vale enquanto o Operador tratar dados do Cliente e, depois disso,
+até a devolução ou eliminação do item 5.3. Os deveres de sigilo continuam
+valendo depois do término.
+
+## 12. Contato
+
+Canal de privacidade do Operador: [NOME OU FUNÇÃO], [E-MAIL DE PRIVACIDADE].
+(Para o operador, indicar encarregado é facultativo, art. 6º da Resolução
+CD/ANPD nº 18/2024.)
 
 [LOCAL], [DATA].
 

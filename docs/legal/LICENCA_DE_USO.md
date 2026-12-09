@@ -1,7 +1,8 @@
 # Contrato de Licença de Uso de Software — Berga Sentinel
 
-> **RASCUNHO para revisão jurídica. Não usar sem revisão de advogado.**
-> Versão do rascunho: 0.1 (dezembro de 2026). Campos entre colchetes devem ser preenchidos.
+> Versão 1.0 (dezembro de 2026). Texto revisado com base na legislação
+> brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
+> [README.md](README.md)). Campos entre colchetes devem ser preenchidos.
 
 **LICENCIANTE:** [RAZÃO SOCIAL OU NOME DO LICENCIANTE], inscrito no [CNPJ/CPF]
 sob nº [NÚMERO], com sede em [ENDEREÇO], doravante "Licenciante".
@@ -9,8 +10,10 @@ sob nº [NÚMERO], com sede em [ENDEREÇO], doravante "Licenciante".
 **LICENCIADO:** a pessoa jurídica identificada no Pedido de Compra, na proposta
 comercial aceita ou no formulário de contratação, doravante "Cliente".
 
-Ao instalar, copiar ou usar o Software, o Cliente declara que leu e aceita este
-Contrato. Quem aceita em nome do Cliente declara ter poderes para isso.
+O Cliente aceita este Contrato por assinatura (física ou eletrônica, inclusive
+sem certificado ICP-Brasil, conforme o art. 10, § 2º, da MP nº 2.200-2/2001) ou
+por aceite eletrônico registrado antes da instalação. Quem aceita em nome do
+Cliente declara ter poderes para isso.
 
 ## 1. Definições
 
@@ -29,14 +32,17 @@ prazo, o preço, o modelo de hospedagem e o nível de suporte contratados.
 ambientes do Cliente, incluindo inventário, configurações de segurança,
 análises, alertas e identificadores.
 
+1.5. **Prazo de validade técnica:** período em que uma versão do Software recebe
+correções, definido no item 6.1 (art. 7º da Lei nº 9.609/1998).
+
 ## 2. Objeto e concessão da licença
 
 2.1. O Licenciante concede ao Cliente, durante o prazo contratado, uma licença
-de uso **não exclusiva, intransferível, não sublicenciável e revogável** nos
-termos deste Contrato, limitada à quantidade de Endpoints do Pedido de Compra,
-para uso exclusivo em atividades internas do Cliente de inventário e auditoria
-de segurança dos seus próprios equipamentos ou de equipamentos que ele esteja
-autorizado por escrito a auditar.
+de uso **não exclusiva, intransferível e não sublicenciável**, limitada à
+quantidade de Endpoints do Pedido de Compra, para uso exclusivo em atividades
+internas do Cliente de inventário e auditoria de segurança dos seus próprios
+equipamentos ou de equipamentos que ele esteja autorizado por escrito a
+auditar. A licença só termina nos casos do item 11.
 
 2.2. Este Contrato é uma licença de uso, nos termos da Lei nº 9.609/1998 (Lei do
 Software). Não há venda nem cessão de direitos. Todos os direitos de propriedade
@@ -51,14 +57,16 @@ restringe direitos que essas licenças garantem.
 
 3.1. O Cliente não pode, nem permitir que terceiros:
 
-a) copiar o Software além do necessário para instalação, backup e recuperação;
+a) copiar o Software além do necessário para instalação, cópia de salvaguarda e
+   recuperação (art. 6º, I, da Lei nº 9.609/1998);
 b) descompilar, fazer engenharia reversa ou tentar obter o código-fonte, salvo
    quando a lei permitir expressamente;
 c) alugar, revender, sublicenciar ou oferecer o Software como serviço a
    terceiros sem autorização por escrito;
 d) remover avisos de autoria, marca ou licença;
 e) usar o Software para auditar redes, computadores ou pessoas sem autorização
-   do responsável, ou para fins ilícitos, de vigilância abusiva ou de
+   do responsável (o acesso indevido a dispositivo alheio é crime, art. 154-A
+   do Código Penal), ou para fins ilícitos, de vigilância abusiva ou de
    monitoramento de conteúdo pessoal;
 f) contornar limites técnicos de licença, de coleta ou de segurança do Software;
 g) instalar o agente em mais Endpoints do que os contratados.
@@ -74,13 +82,19 @@ não deve modificar o Software para mudar esse comportamento.
 os canais de alerta de acordo com a sua necessidade e com a lei.
 
 4.2. Como controlador dos dados pessoais (Lei nº 13.709/2018, LGPD), ter base
-legal para o tratamento, informar os usuários dos Endpoints (o modelo
-`AVISO_DE_PRIVACIDADE.md` pode ser adaptado) e atender aos titulares.
+legal para o tratamento, informar os usuários dos Endpoints antes de instalar o
+agente (o modelo `AVISO_DE_PRIVACIDADE.md` pode ser adaptado) e atender aos
+titulares. Quando usar o legítimo interesse, registrar o teste de
+balanceamento (modelo em `TESTE_DE_LEGITIMO_INTERESSE.md`).
 
-4.3. Manter seguros o servidor, quando hospedado pelo Cliente, a autoridade
+4.3. Instalar o agente somente em equipamentos de propriedade do Cliente ou sob
+sua gestão. Em equipamento pessoal de empregado ou prestador, só com
+concordância prévia e por escrito do dono do equipamento.
+
+4.4. Manter seguros o servidor, quando hospedado pelo Cliente, a autoridade
 certificadora usada no registro dos agentes e as contas de operador do painel.
 
-4.4. Manter informações de contato atualizadas e comunicar ao Licenciante,
+4.5. Manter informações de contato atualizadas e comunicar ao Licenciante,
 em até 48 horas, qualquer suspeita de uso não autorizado do Software.
 
 ## 5. Hospedagem e dados
@@ -88,8 +102,9 @@ em até 48 horas, qualquer suspeita de uso não autorizado do Software.
 5.1. O Pedido de Compra indica um dos modelos:
 
 a) **Instalação pelo Cliente:** o servidor roda na infraestrutura do Cliente; o
-   Licenciante não recebe nem acessa Dados do Cliente, salvo se o Cliente der
-   acesso para suporte.
+   Licenciante não recebe nem acessa Dados do Cliente. Se o Cliente der acesso
+   aos Dados do Cliente para suporte, esse acesso segue o
+   `ACORDO_DE_TRATAMENTO_DE_DADOS.md`, que passa a fazer parte deste Contrato.
 b) **Hospedado pelo Licenciante:** o Licenciante opera o servidor em nome do
    Cliente e trata os Dados do Cliente como operador, nos termos do
    `ACORDO_DE_TRATAMENTO_DE_DADOS.md`, que passa a fazer parte deste Contrato.
@@ -105,17 +120,24 @@ telemetria. O controle da quantidade de Endpoints é feito pelo item 12.
 exportação dos Dados do Cliente por [30] dias e depois os elimina, inclusive
 dos backups, no prazo do Acordo de Tratamento de Dados.
 
-## 6. Suporte e atualizações
+## 6. Validade técnica, correções e suporte
 
-6.1. O suporte, quando contratado, é prestado pelos canais e nos horários do
-Pedido de Compra. Sem suporte contratado, o Licenciante não tem obrigação de
-atender chamados.
+6.1. O prazo de validade técnica de cada versão do Software é de [12] meses
+contados da sua publicação ou até [6] meses depois da publicação da versão
+seguinte, o que terminar por último. A versão e a data de publicação constam
+das notas de versão (`CHANGELOG.md`) entregues com o Software.
 
-6.2. Atualizações de segurança são disponibilizadas durante a vigência. O
-Cliente deve instalá-las em prazo razoável; problemas causados por versão
-desatualizada não são de responsabilidade do Licenciante.
+6.2. Durante o prazo de validade técnica, mesmo sem suporte contratado, o
+Licenciante disponibiliza correções de defeitos e de segurança e responde a
+relatos de defeito enviados para [E-MAIL DE SUPORTE] (art. 8º da Lei nº
+9.609/1998). O suporte contratado (atendimento, ajuda na instalação, horários e
+prazos de resposta) é prestado conforme o Pedido de Compra.
 
-6.3. O instalador para Windows é assinado digitalmente. Enquanto o Licenciante
+6.3. O Cliente deve instalar as correções em prazo razoável. Defeitos já
+corrigidos em versão disponibilizada não são de responsabilidade do Licenciante
+enquanto o Cliente não a instalar.
+
+6.4. O instalador para Windows é assinado digitalmente. Enquanto o Licenciante
 não usar um certificado de confiança pública, a assinatura usa a autoridade
 própria do Sentinel e o Cliente precisa instalar a raiz fornecida para que o
 Windows a reconheça (ver `docs/CODE_SIGNING.md`).
@@ -130,27 +152,32 @@ e o serviço hospedado, após aviso por escrito com [10] dias de antecedência.
 ## 8. Garantias
 
 8.1. O Licenciante garante, por [90] dias contados da entrega, que o Software
-funciona substancialmente de acordo com a documentação. A única obrigação nesse
-caso é corrigir o defeito ou, se não for possível, devolver o valor pago pelo
+funciona substancialmente de acordo com a documentação. Nesse prazo, o
+Licenciante corrige o defeito ou, se não for possível, devolve o valor pago pelo
 período não usado.
 
-8.2. O Software ajuda a encontrar falhas de configuração, mas **não garante a
-ausência de vulnerabilidades, ataques ou incidentes**, não substitui antivírus,
+8.2. **O Software ajuda a encontrar falhas de configuração, mas não garante a
+ausência de vulnerabilidades, ataques ou incidentes, não substitui antivírus,
 firewall, backup, teste de intrusão nem equipe de segurança, e as notas de risco
-são heurísticas. Fora do item 8.1, o Software é fornecido "no estado em que se
-encontra", na extensão permitida pela lei.
+são heurísticas.** Fora dos itens 6.2 e 8.1, o Software é fornecido no estado
+em que se encontra, na extensão permitida pela lei.
 
 ## 9. Limitação de responsabilidade
 
-9.1. Nenhuma das partes responde por lucros cessantes, perda de receita, danos
-indiretos ou perda de dados causada pela falta de backup da outra parte.
+9.1. **Nenhuma das partes responde por lucros cessantes, perda de receita,
+danos indiretos ou perda de dados causada pela falta de backup da outra parte.**
 
-9.2. A responsabilidade total do Licenciante neste Contrato fica limitada ao
-valor pago pelo Cliente nos [12] meses anteriores ao fato.
+9.2. **A responsabilidade total do Licenciante neste Contrato fica limitada ao
+valor pago pelo Cliente nos [12] meses anteriores ao fato.**
 
-9.3. Os limites deste item não se aplicam a dolo, a violação de
-confidencialidade, a violação de propriedade intelectual nem aos casos em que a
-lei não permite limitação.
+9.3. Os limites deste item não se aplicam a dolo ou culpa grave, a violação de
+confidencialidade, a violação de propriedade intelectual, a danos a titulares
+de dados pessoais causados pelo Licenciante como operador (art. 42 da LGPD),
+nem aos casos em que a lei não permite limitação.
+
+9.4. Se o Cliente for considerado consumidor (art. 2º do Código de Defesa do
+Consumidor), os itens 9.1 e 9.2 valem somente na medida admitida pelo art. 51,
+I, do CDC para consumidor pessoa jurídica.
 
 ## 10. Confidencialidade
 
@@ -193,7 +220,8 @@ multa se não concordar.
 13.4. O Cliente não pode ceder este Contrato sem autorização por escrito.
 
 13.5. Aplica-se a lei brasileira. Fica eleito o foro da comarca de
-[CIDADE/UF], salvo regra legal de competência em contrário.
+[CIDADE/UF DA SEDE DO LICENCIANTE OU DO CLIENTE] (o foro precisa ter relação com
+o domicílio de uma das partes, art. 63, § 1º, do Código de Processo Civil).
 
 [LOCAL], [DATA].
 
