@@ -291,8 +291,8 @@ class ErasureTests(MaintenanceFixture):
         self.assertEqual(self.rows(self.principal), before)
         self.assertFalse(self.audit.exists())
         result = self.erase(apply=True)
-        self.assertEqual((result['changes_applied'], result['audit_logged'], result['endpoint_ids']),
-                         (True, True, [self.principal.endpoint_id]))
+        self.assertEqual((result['changes_applied'], result['audit_logged'], result['compacted'], result['endpoint_ids']),
+                         (True, True, True, [self.principal.endpoint_id]))
         self.assertEqual(result['rows'], preview['rows'])
         self.assertEqual(set(self.rows(self.principal).values()), {0})
         self.assertEqual(self.rows(self.other), other)
@@ -301,7 +301,7 @@ class ErasureTests(MaintenanceFixture):
         content = self.database.read_bytes() + (Path(str(self.database) + '-wal').read_bytes()
                                                 if Path(str(self.database) + '-wal').exists() else b'')
         for identifier in (newest, self.item.snapshot_id, self.principal.agent_id, self.principal.endpoint_id):
-            self.assertFalse(identifier.encode() in content, identifier)  # secure_delete: no leftovers in free pages
+            self.assertFalse(identifier.encode() in content, identifier)  # no leftovers in free or index pages
         lines = [json.loads(line) for line in self.audit.read_text(encoding='utf-8').splitlines()]
         self.assertEqual([line['phase'] for line in lines], ['started', 'completed'])
         self.assertEqual(lines[1]['endpoint_ids'], [self.principal.endpoint_id])
@@ -386,6 +386,10 @@ class ErasureTests(MaintenanceFixture):
         self.assertEqual(len(audit.read_text(encoding='utf-8').splitlines()), 2)
         code, gone = cli(*endpoint)
         self.assertEqual((code, gone['error']), (1, 'unknown_endpoint'))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = admin.main(['--database', str(self.database), 'compact'])
+        self.assertEqual((code, json.loads(output.getvalue())['operation']), (0, 'compact'))
         os.chmod(audit, 0o644)
         self.disable(self.other)
         with redirect_stdout(io.StringIO()):

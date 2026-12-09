@@ -142,7 +142,8 @@ def erase_endpoints(repository,client_id,endpoint_id=None,*,apply=False,audit_lo
     endpoint must already be disabled, so no new data arrives while erasing.
     Removed: every snapshot (the newest too), projections, analyses, worker tasks,
     legacy unauthenticated rows, certificate fingerprints and the agent record.
-    Deleted pages are overwritten (secure_delete) and the WAL is truncated. One
+    Deleted pages are overwritten (secure_delete), then the file is rebuilt (VACUUM)
+    so no index page keeps a deleted key, and the WAL is truncated. One
     transaction; with apply, an audit line is written before anything is deleted,
     so no erasure ever happens without a trail. Backups are not touched.
     """
@@ -200,8 +201,11 @@ def erase_endpoints(repository,client_id,endpoint_id=None,*,apply=False,audit_lo
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise ValueError('Erasure would break references')
         db.commit()
-        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-    report.update(rows=deleted,changes_applied=True)
+        try:  # index interior pages can still hold deleted keys; rebuilding leaves none behind
+            db.execute('VACUUM');db.execute('PRAGMA wal_checkpoint(TRUNCATE)');compacted=True
+        except sqlite3.Error:
+            compacted=False  # erased already; a later run of the command (or VACUUM) compacts
+    report.update(rows=deleted,changes_applied=True,compacted=compacted)
     try:
         append_audit(audit_log,{**record,'rows':deleted,'phase':'completed'});report['audit_logged']=True
     except Exception:
@@ -433,6 +437,7 @@ def main(argv=None):
     sub.add_parser('list-operators')
     backup=sub.add_parser('backup');backup.add_argument('--output',type=Path,required=True)
     sub.add_parser('verify')
+    sub.add_parser('compact',help='Rebuild the database file (VACUUM) so no deleted data stays in free or index pages')
     purge=sub.add_parser('purge');purge.add_argument('--retention-days',type=int,default=DEFAULT_RETENTION_DAYS);purge.add_argument('--apply',action='store_true')
     alerts=sub.add_parser('alerts');alerts.add_argument('--config',type=Path,required=True);alerts.add_argument('--apply',action='store_true')
     maintenance=sub.add_parser('maintenance',help='Retention purge plus alerts, for a periodic timer')
@@ -462,6 +467,10 @@ def main(argv=None):
             print(json.dumps({'schema_version':'admin-status.v1',**data,'analysis_id':CentralRiskAnalyzer(repository).analysis_id}));return 0
         if args.operation=='verify':
             print(json.dumps({'status':'ok','database':verify_database(args.database)}));return 0
+        if args.operation=='compact':
+            with repository._connection() as db:
+                db.execute('VACUUM')
+            print(json.dumps({'status':'applied','operation':'compact','database':verify_database(args.database)}));return 0
         if args.operation=='backup':
             print(json.dumps({'status':'applied','operation':'backup','backup':copy_database(args.database,args.output)}));return 0
         if args.operation=='purge':

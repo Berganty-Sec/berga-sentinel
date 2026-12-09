@@ -423,7 +423,9 @@ Quando um computador deixa de ser monitorado, ou o cliente pede a eliminação:
 
 Saem todos os snapshots do endpoint, inclusive o mais recente, as projeções, as
 análises, as tarefas do worker, os fingerprints dos certificados e o cadastro do
-agente. O SQLite sobrescreve as páginas apagadas e o WAL é truncado. Fim de
+agente. O SQLite sobrescreve as páginas apagadas e reconstrói o arquivo, sem
+restos dos dados. Se a saída trouxer `"compacted": false`, o banco estava ocupado:
+os dados já saíram, mas rode `launch.py admin compact` mais tarde para compactar. Fim de
 contrato: use `--all-endpoints` no lugar de `--endpoint-id` e confirme com o UUID
 do cliente; todos os agentes do cliente precisam estar desativados antes. Depois
 revogue os operadores desse cliente com `admin revoke-read`.

@@ -278,7 +278,10 @@ os endpoints do cliente no fim do contrato). Saem todos os snapshots, inclusive 
 mais recente, projeções, observações, análises, tarefas do worker, linhas legadas,
 fingerprints dos certificados e o cadastro do agente; o endpoint pode ser
 cadastrado de novo depois. Tudo numa transação, com `secure_delete` (as páginas
-apagadas são sobrescritas) e o WAL truncado em seguida.
+apagadas são sobrescritas); em seguida o arquivo é reconstruído (`VACUUM`), para
+que nenhuma página de índice guarde uma chave apagada. Se o `VACUUM` não puder
+rodar (banco ocupado), a saída traz `"compacted": false`: os dados já saíram;
+rode `admin compact` mais tarde, de preferência com os serviços parados.
 
 Recusas, sem apagar nada: `endpoint_enabled` (agente ainda ativo; com
 `--all-endpoints`, basta um ativo), `unknown_endpoint` (UUID inexistente ou de
