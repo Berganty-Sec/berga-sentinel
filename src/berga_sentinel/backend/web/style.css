@@ -581,3 +581,4 @@ body { background:var(--background); color:var(--text); font-family:Segoe UI,Ari
 .technical-shell .card>h2 { margin-bottom:12px; }
 .technical-shell .card .toolbar:first-child { padding:0 0 8px;gap:8px; }
 .technical-shell .scope-strip strong .badge { font-size:11px;font-weight:400; }
+.overview-shell .collection-age { border-left:1px solid #33445c;padding-left:12px;margin-left:12px;font-size:11px;color:#b2c9e7; }

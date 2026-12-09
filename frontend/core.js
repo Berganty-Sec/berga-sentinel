@@ -250,3 +250,17 @@ export function windowsSummary(windows) {
   const parts=[windows?.edition,windows?.build?`build ${windows.build}`:null].filter(Boolean);
   return parts.length?parts.join(' · '):null;
 }
+// "há 12 min": how old the newest collection is. Polling every few seconds does
+// not make data fresher; the agent's own schedule does, so the page says so.
+export function ago(value, now=Date.now()) {
+  const at=Date.parse(value);
+  if(!Number.isFinite(at)) return null;
+  const minutes=Math.floor((now-at)/60000);
+  if(minutes<1) return 'agora há pouco';
+  if(minutes<60) return `há ${minutes} min`;
+  const hours=Math.floor(minutes/60);
+  return hours<48?`há ${hours} h`:`há ${Math.floor(hours/24)} dias`;
+}
+export function newestCollection(records) {
+  return records.map(r=>r.inventory?.metadata?.completed_at).filter(v=>Number.isFinite(Date.parse(v))).sort().at(-1)??null;
+}

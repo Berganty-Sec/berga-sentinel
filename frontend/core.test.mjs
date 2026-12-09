@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE} from './core.js';
+import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -167,4 +167,11 @@ test('inventory profile keeps unknown sizes unknown and classifies adapter types
  assert.equal(adapterType('Ethernet 2','VirtualBox Host-Only Ethernet Adapter'),'Virtual');
  assert.equal(label('complete'),'Completa');
  assert.equal(inventoryProfile(undefined).observations,0);
+});
+test('collection age is relative to the newest collected snapshot',()=>{
+ const now=Date.parse('2026-12-09T12:00:00Z');
+ assert.equal(ago('2026-12-09T11:48:00Z',now),'há 12 min');assert.equal(ago('2026-12-09T09:00:00Z',now),'há 3 h');
+ assert.equal(ago('2026-12-05T12:00:00Z',now),'há 4 dias');assert.equal(ago(null,now),null);assert.equal(ago('2026-12-09T11:59:40Z',now),'agora há pouco');
+ assert.equal(newestCollection([{inventory:{metadata:{completed_at:'2026-12-09T10:00:00Z'}}},{},{inventory:{metadata:{completed_at:'2026-12-09T11:00:00Z'}}}]),'2026-12-09T11:00:00Z');
+ assert.equal(newestCollection([]),null);
 });
