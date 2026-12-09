@@ -11,6 +11,9 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   mostrar campos vazios por configuração.
 - Dashboard: inventário com nomes legíveis, tamanhos em GB, tempo ligado em
   dias/horas, Sim/Não e o motivo de cada campo não coletado no lugar de `null`.
+- Backend: grupo que a configuração do agente não pediu não deixa mais a coleta
+  "parcial"; só falhas e campos ausentes de grupos pedidos contam. Projeções
+  já gravadas com a regra antiga continuam legíveis.
 - Assinatura de código com CA própria do Sentinel, separada da CA mTLS
   (`packaging/CodeSigning.ps1`): o build assina instalador, host de serviço,
   DLL e scripts, publica os certificados públicos no `SHA256SUMS.txt` e o TI do

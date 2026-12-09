@@ -164,6 +164,8 @@ class WindowsBackendFlowTests(unittest.TestCase):
         self.assertEqual(fields['identity.hostname']['value'], FIXTURES['identity']['hostname'])
         self.assertEqual(fields['inventory.disks_status']['value'], 1)
         self.assertEqual([row['field'] for row in page['items'] if row['value'] is None], [])
+        # Software is outside every policy; a scope choice is not a partial collection.
+        self.assertEqual(page['metadata']['collection_state'], 'complete')
 
     def test_same_payload_replay_is_idempotent_without_recollection(self):
         item = self.deliver()
