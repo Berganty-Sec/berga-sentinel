@@ -71,15 +71,16 @@ The existing operational instructions remain in the sections below.
 | Backend backup, verification and restore | `admin backup`, `admin verify`, `admin restore` |
 | Data retention and alerts | 90-day purge by default, configurable; e-mail and webhook alerts for silent endpoints and high findings (`admin maintenance`) |
 | Windows installer and Ubuntu offline package | Built and tested in the lab; can be signed with the Sentinel's own signing CA, trusted only where the client's IT installs it (no public code-signing certificate yet, see `docs/CODE_SIGNING.md`) |
-| Commercial terms, licence, signing, external IdP, pilot | **Pending owner decisions** (see below) |
+| Commercial terms, licence, signing, external IdP, pilot | Licence and privacy drafts in `docs/legal/` awaiting legal review; the rest **pending owner decisions** (see below) |
 
 ## What is still pending before sale
 
 These items depend on decisions, accounts or hardware that the code cannot
 provide:
 
-- Product licence and customer terms (there is no `LICENSE` yet), privacy terms
-  for customer inventory data, support model and pricing.
+- Legal review of the draft licence (EULA), data processing agreement and
+  privacy notice in [docs/legal/](docs/legal/README.md) (Portuguese drafts, not
+  for use before a lawyer reviews them); support model and pricing.
 - A public code-signing certificate for the Windows installer, for clients whose IT does not install the Sentinel signing root (pilots can use the private CA in `docs/CODE_SIGNING.md`).
 - A production offline CA and its key custody procedure.
 - Homologation with a real customer identity provider and a real Ubuntu server
