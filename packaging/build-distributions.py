@@ -80,8 +80,9 @@ def main():
     artifacts=json.loads((root/'requirements/linux-py312.artifacts.json').read_text(encoding='utf-8'))
     records=artifacts if isinstance(artifacts,list) else artifacts.get('artifacts',artifacts.get('packages',[]))
     if not records:raise ValueError('Unknown artifact index')
-    for record in records:
+    for record in records:  # the Ubuntu payload is amd64; aarch64 hashes serve servers installed from PyPI
         name=record.get('filename',record.get('wheel'));expected=record['sha256']
+        if 'aarch64' in name:continue
         f=args.linux_wheelhouse/name
         if not f.is_file() or sha(f)!=expected:raise ValueError('Verified Linux wheel missing: '+str(name))
         shutil.copyfile(f,linux/'wheelhouse'/name)

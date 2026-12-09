@@ -142,6 +142,9 @@ privado; não mudar usuário/ACL/certificado automaticamente no servidor existen
 6. Confirmar gates HTTPS/mTLS/OIDC/UDS e então autorizar execução periódica.
 
 ## Cadastro em lote da frota (CA offline)
+Com a CA de produção em mídia offline, sem o banco ao lado, use o fluxo
+`production_ca sign-agents` + `registry register` de docs/MTLS_PRODUCTION_CA.md.
+
 Cada endpoint gera a chave CNG não exportável e o CSR com
 `lab/mtls/Create-ClientRequest.ps1` (ou `certreq`). O operador junta os CSRs e um
 manifesto JSON, numa máquina administrativa onde a chave da CA fica offline:

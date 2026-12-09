@@ -35,3 +35,41 @@ class OperationalIngestionTests(unittest.IsolatedAsyncioTestCase):
   app=create_authenticated_app(self.repo.path,'a'*64,allowlist)
   async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app,client=None),base_url='https://fixture') as client:
    self.assertEqual((await client.get('/lab/mtls-probe',headers=self.headers)).status_code,200)
+import errno,os,stat
+from unittest.mock import patch
+from berga_sentinel.backend import ingestion_runtime as runtime
+@unittest.skipUnless(os.name=='posix','POSIX sockets and setgid directories')
+class GroupSocketTests(unittest.TestCase):
+ def setUp(self):
+  # AF_UNIX paths are capped at ~100 bytes and nested CI harnesses are deep, so
+  # this POSIX-only test uses a short private directory under /tmp.
+  self.temp=tempfile.TemporaryDirectory(prefix='bs-',dir='/tmp');self.addCleanup(self.temp.cleanup)
+  self.run_dir=Path(self.temp.name)/'r';self.run_dir.mkdir();os.chmod(self.run_dir,0o2750);self.gid=os.getgid()
+  self.path=self.run_dir/'i.sock'
+ def test_socket_is_owner_and_proxy_group_only(self):
+  with runtime.group_uds_runtime(self.path,self.gid):
+   sock=runtime.bind_group_uds(self.path,self.gid)
+   try:
+    info=self.path.lstat()
+    self.assertEqual((stat.S_IMODE(info.st_mode),info.st_gid),(0o660,self.gid))
+    # The offline harness forbids every connect, so liveness probes are simulated.
+    with patch('socket.socket.connect',return_value=None):
+     self.assertRaises(ValueError,runtime.recover_group_socket,self.path,self.gid)  # active socket kept
+    with patch('socket.socket.connect',side_effect=OSError(errno.EACCES,'denied')):
+     self.assertRaises(ValueError,runtime.recover_group_socket,self.path,self.gid)  # uncertain liveness kept
+    self.assertTrue(self.path.exists())
+   finally:sock.close()
+   with patch('socket.socket.connect',side_effect=ConnectionRefusedError(errno.ECONNREFUSED,'refused')):
+    self.assertTrue(runtime.recover_group_socket(self.path,self.gid))  # stale socket removed
+   self.assertFalse(self.path.exists())
+   self.assertFalse(runtime.recover_group_socket(self.path,self.gid))  # absent socket is idempotent
+ def test_directory_must_be_setgid_and_closed_to_others(self):
+  for mode in (0o750,0o2770,0o2755,0o2700|0o007):
+   os.chmod(self.run_dir,mode)
+   self.assertRaises(ValueError,runtime.group_directory,self.run_dir,self.gid)
+  os.chmod(self.run_dir,0o2750)
+  runtime.group_directory(self.run_dir,self.gid)
+  self.assertRaises(ValueError,runtime.group_directory,self.run_dir,self.gid+1)
+ def test_group_name_is_validated(self):
+  for bad in ('root','../x','Www-Data',7):
+   self.assertRaises((ValueError,KeyError),runtime.proxy_group,bad)
