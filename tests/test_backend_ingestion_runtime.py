@@ -41,8 +41,9 @@ from berga_sentinel.backend import ingestion_runtime as runtime
 @unittest.skipUnless(os.name=='posix','POSIX sockets and setgid directories')
 class GroupSocketTests(unittest.TestCase):
  def setUp(self):
-  self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
-  # Short names: AF_UNIX paths are capped at ~100 bytes and CI checkouts are deep.
+  # AF_UNIX paths are capped at ~100 bytes and nested CI harnesses are deep, so
+  # this POSIX-only test uses a short private directory under /tmp.
+  self.temp=tempfile.TemporaryDirectory(prefix='bs-',dir='/tmp');self.addCleanup(self.temp.cleanup)
   self.run_dir=Path(self.temp.name)/'r';self.run_dir.mkdir();os.chmod(self.run_dir,0o2750);self.gid=os.getgid()
   self.path=self.run_dir/'i.sock'
  def test_socket_is_owner_and_proxy_group_only(self):
