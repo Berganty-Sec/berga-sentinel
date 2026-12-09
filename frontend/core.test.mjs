@@ -164,5 +164,7 @@ test('inventory profile keeps unknown sizes unknown and classifies adapter types
  assert.equal(adapterType('Ethernet 2','Intel(R) Ethernet Controller I210'),'Ethernet');
  assert.equal(adapterType('Wi-Fi','Intel(R) Wi-Fi 6 AX200 160MHz'),'Wi-Fi');
  assert.equal(adapterType('Rede','Adaptador desconhecido'),'Outro');
+ assert.equal(adapterType('Ethernet 2','VirtualBox Host-Only Ethernet Adapter'),'Virtual');
+ assert.equal(label('complete'),'Completa');
  assert.equal(inventoryProfile(undefined).observations,0);
 });

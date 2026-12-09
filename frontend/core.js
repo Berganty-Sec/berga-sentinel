@@ -1,5 +1,5 @@
 // Pure contracts and lifecycle helpers. No tokens or persistent browser storage.
-export const labels = Object.freeze({completed:'Concluída',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha',fresh:'Recente',stale:'Antigo',future:'Data futura',current:'Atual',superseded:'Substituído',historical_version:'Versão histórica',ok:'Coletado',error:'Erro',missing:'Ausente',unknown:'Não verificado',on_schedule:'Em dia',overdue:'Atrasado',silent:'Sem contato',never_received:'Nunca enviou',not_available:'Não disponível',collection_failed:'Falha na coleta',not_applicable:'Não se aplica',responding:'Respondeu',cache_only:'Só no cache ARP',online:'Online',no_response:'Sem resposta',offline:'Offline'});
+export const labels = Object.freeze({completed:'Concluída',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha',fresh:'Recente',stale:'Antigo',future:'Data futura',current:'Atual',superseded:'Substituído',historical_version:'Versão histórica',ok:'Coletado',error:'Erro',missing:'Ausente',unknown:'Não verificado',on_schedule:'Em dia',overdue:'Atrasado',silent:'Sem contato',never_received:'Nunca enviou',not_available:'Não disponível',collection_failed:'Falha na coleta',complete:'Completa',not_applicable:'Não se aplica',responding:'Respondeu',cache_only:'Só no cache ARP',online:'Online',no_response:'Sem resposta',offline:'Offline'});
 export const label = value => labels[value] ?? String(value ?? 'Não disponível');
 export const date = value => value ? new Date(value).toLocaleString('pt-BR') : 'Não disponível';
 export function currentAnalysis(items) {
@@ -202,6 +202,8 @@ export function observationValue(o) {
 // Only "ok" values are shown as facts; every other status stays visible as a gap.
 export function adapterType(name,description) {
   const text=`${name??''} ${description??''}`.toLowerCase();
+  // Host-only/VPN/hypervisor adapters often say "Ethernet" in their name: check them first.
+  if (/virtualbox|vmware|hyper-v|virtual|tap-windows|wireguard|wintun|vpn|loopback|tunnel/.test(text)) return 'Virtual';
   if (/bluetooth/.test(text)) return 'Bluetooth';
   if (/wi-?fi|wireless|wlan|802\.11|sem fio/.test(text)) return 'Wi-Fi';
   if (/ethernet|gbe|gigabit|\blan\b|i2\d\d|realtek pcie|killer e/.test(text)) return 'Ethernet';
