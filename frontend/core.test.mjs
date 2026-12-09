@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE} from './core.js';
+import {Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -137,4 +137,32 @@ test('inventory values are readable and field paths are named',()=>{
  assert.equal(fieldLabel('inventory.disks[1].free_bytes'),'Disco 2 · espaço livre');
  assert.equal(fieldLabel('inventory.interfaces[0].description'),'Adaptador 1 · descrição');
  assert.equal(fieldLabel('inventory.unknown_field'),'inventory.unknown_field');
+});
+test('inventory profile groups each disk and adapter into one entry',()=>{
+ const ok=(field,value)=>({field,value,status:'ok',source:'CIM'});
+ const GB=1024**3;
+ const profile=inventoryProfile([ok('identity.hostname','PC'),ok('identity.windows_edition','Windows 11 Pro'),ok('identity.windows_build','26100'),
+  ok('inventory.disks_status',2),ok('inventory.disks[0].name','C:'),ok('inventory.disks[0].total_bytes',100*GB),ok('inventory.disks[0].free_bytes',5*GB),ok('inventory.disks[0].used_bytes',95*GB),
+  ok('inventory.disks[1].name','D:'),ok('inventory.disks[1].total_bytes',200*GB),ok('inventory.disks[1].free_bytes',150*GB),
+  ok('inventory.interfaces_status',2),ok('inventory.interfaces[0].name','Ethernet'),ok('inventory.interfaces[0].description','Realtek PCIe GbE Family Controller'),ok('inventory.interfaces[0].enabled',true),
+  ok('inventory.interfaces[1].name','Wi-Fi'),{field:'inventory.interfaces[1].description',value:null,status:'collection_failed',collection_error:'timeout'},ok('inventory.interfaces[1].enabled',false)]);
+ assert.equal(profile.hostname,'PC');assert.equal(windowsSummary(profile.windows),'Windows 11 Pro · build 26100');
+ assert.equal(profile.disks.length,2);assert.equal(profile.diskCount,2);
+ assert.deepEqual(profile.disks[0],{name:'C:',total:100*GB,free:5*GB,used:95*GB,percent:95,low:true});
+ // used_bytes missing: derived from total-free, never invented when either side is missing.
+ assert.equal(profile.disks[1].used,50*GB);assert.equal(profile.disks[1].percent,25);assert.equal(profile.disks[1].low,false);
+ assert.deepEqual(profile.storage,{total:300*GB,free:155*GB,percent:48});
+ assert.deepEqual(profile.adapters.map(a=>[a.name,a.type,a.enabled]),[['Ethernet','Ethernet',true],['Wi-Fi','Wi-Fi',false]]);
+ assert.equal(profile.adapters[1].description,null);assert.equal(profile.activeAdapters,1);
+ assert.equal(profile.gaps.length,1);assert.match(profile.gaps[0].value,/Falha na coleta · tempo esgotado/);
+});
+test('inventory profile keeps unknown sizes unknown and classifies adapter types',()=>{
+ const profile=inventoryProfile([{field:'inventory.disks[0].name',value:'C:',status:'ok'},{field:'inventory.disks[0].total_bytes',value:null,status:'not_available'}]);
+ assert.deepEqual(profile.disks[0],{name:'C:',total:null,free:null,used:null,percent:null,low:false});
+ assert.equal(profile.storage,null);assert.equal(windowsSummary(profile.windows),null);
+ assert.equal(adapterType('Conexão de Rede Bluetooth','Bluetooth Device (Personal Area Network)'),'Bluetooth');
+ assert.equal(adapterType('Ethernet 2','Intel(R) Ethernet Controller I210'),'Ethernet');
+ assert.equal(adapterType('Wi-Fi','Intel(R) Wi-Fi 6 AX200 160MHz'),'Wi-Fi');
+ assert.equal(adapterType('Rede','Adaptador desconhecido'),'Outro');
+ assert.equal(inventoryProfile(undefined).observations,0);
 });

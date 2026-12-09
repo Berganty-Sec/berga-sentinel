@@ -197,3 +197,54 @@ export function observationValue(o) {
   if (path==='inventory.interfaces_status') return `${value} ${value===1?'adaptador':'adaptadores'}`;
   return String(value);
 }
+
+// Grouped endpoint profile: one entry per disk/adapter instead of one row per property.
+// Only "ok" values are shown as facts; every other status stays visible as a gap.
+export function adapterType(name,description) {
+  const text=`${name??''} ${description??''}`.toLowerCase();
+  if (/bluetooth/.test(text)) return 'Bluetooth';
+  if (/wi-?fi|wireless|wlan|802\.11|sem fio/.test(text)) return 'Wi-Fi';
+  if (/ethernet|gbe|gigabit|\blan\b|i2\d\d|realtek pcie|killer e/.test(text)) return 'Ethernet';
+  if (/wwan|mobile broadband|lte|5g/.test(text)) return 'Celular';
+  return 'Outro';
+}
+export function inventoryProfile(items) {
+  const byField=new Map((items??[]).map(o=>[String(o.field),o]));
+  const okValue=path=>{const o=byField.get(path);return o?.status==='ok'?o.value:null;};
+  const gaps=[];
+  for (const o of byField.values()) if (o.status!=='ok') gaps.push({field:o.field,label:fieldLabel(o.field),value:observationValue(o)});
+  const lists={disks:new Map(),interfaces:new Map()};
+  for (const [path,o] of byField) {
+    const m=/^inventory\.(disks|interfaces)\[(\d+)\]\.(\w+)$/.exec(path);
+    if (!m) continue;
+    const index=Number(m[2]),entry=lists[m[1]].get(index)??{index};
+    if (o.status==='ok') entry[m[3]]=o.value;
+    lists[m[1]].set(index,entry);
+  }
+  const ordered=map=>[...map.values()].sort((a,b)=>a.index-b.index);
+  const disks=ordered(lists.disks).map(d=>{
+    const total=Number.isFinite(d.total_bytes)?d.total_bytes:null;
+    const free=Number.isFinite(d.free_bytes)?d.free_bytes:null;
+    const used=Number.isFinite(d.used_bytes)?d.used_bytes:(total!=null&&free!=null?total-free:null);
+    const percent=total>0&&used!=null?Math.min(100,Math.max(0,Math.round(used/total*100))):null;
+    return {name:d.name??`Disco ${d.index+1}`,total,free,used,percent,low:percent!=null&&percent>=90};
+  });
+  const adapters=ordered(lists.interfaces).map(a=>({name:a.name??`Adaptador ${a.index+1}`,description:a.description??null,
+    type:adapterType(a.name,a.description),enabled:typeof a.enabled==='boolean'?a.enabled:null}));
+  const count=(path,list)=>{const value=okValue(path);return Number.isInteger(value)?value:list.length;};
+  const disksTotal=disks.reduce((sum,d)=>sum+(d.total??0),0),disksFree=disks.reduce((sum,d)=>sum+(d.free??0),0);
+  return {
+    hostname:okValue('identity.hostname'),
+    windows:{edition:okValue('identity.windows_edition'),version:okValue('identity.windows_version'),build:okValue('identity.windows_build'),
+      architecture:okValue('identity.architecture'),uptime:okValue('identity.uptime_seconds')},
+    hardware:{cpu:okValue('inventory.cpu'),ram:okValue('inventory.ram_total_bytes')},
+    disks,diskCount:count('inventory.disks_status',disks),
+    storage:disks.some(d=>d.total!=null)?{total:disksTotal,free:disksFree,percent:disksTotal?Math.round((disksTotal-disksFree)/disksTotal*100):null}:null,
+    adapters,adapterCount:count('inventory.interfaces_status',adapters),
+    activeAdapters:adapters.filter(a=>a.enabled===true).length,
+    gaps,observations:byField.size};
+}
+export function windowsSummary(windows) {
+  const parts=[windows?.edition,windows?.build?`build ${windows.build}`:null].filter(Boolean);
+  return parts.length?parts.join(' · '):null;
+}
