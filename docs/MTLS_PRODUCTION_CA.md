@@ -32,6 +32,16 @@ Com a rede desligada e o pendrive principal em `E:`:
 
     python -m berga_sentinel.backend.production_ca new-root --output E:\sentinel-mtls-ca
 
+Recomendado: limite a raiz ao seu domínio com `--permit-dns` (repita para cada
+sufixo), por exemplo `--permit-dns sentinel.cliente.com.br`. A raiz ganha uma
+extensão NameConstraints crítica: mesmo com a chave roubada, ela não consegue
+emitir um certificado aceito para outro site nas máquinas que confiam nela, e o
+`sign-server` recusa nomes fora do sufixo. Os certificados dos agentes
+(`CN=berga-agent-<uuid>`, sem SAN) continuam funcionando. Provado com OpenSSL
+(o mesmo do NGINX) em `tests/test_production_ca.py`; a validação do Schannel do
+Windows com a raiz restrita ainda não foi homologada. Uma raiz já criada não
+ganha a restrição: seria preciso criar outra e trocar servidor e agentes.
+
 A senha é pedida duas vezes e não aparece na tela. A pasta não pode existir. Saem
 `ca.pem`, `ca.key.pem` (cifrada) e `authority.json` (fingerprint SHA-256 e
 validade). Copie a pasta inteira para o segundo pendrive e confira o fingerprint de

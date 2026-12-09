@@ -48,6 +48,19 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 - CSR gerado no Windows (BOM, UTF-16, CRLF) era recusado pelo assinador.
 
 ### Segurança
+- Autoavaliação de segurança (dezembro de 2026, não é um pentest independente):
+  - NGINX do IdP publica só o realm `sentinel` e `/resources/`; o realm
+    `master` do Keycloak (administrador, password grant pelo `admin-cli`) não é
+    mais alcançável de fora. `server_tokens off` nos três nomes.
+  - `production_ca new-root --permit-dns SUFIXO`: raiz mTLS com NameConstraints,
+    para que a chave da raiz, se roubada, não emita certificados para outros sites
+    nas máquinas que confiam nela.
+  - Raiz de assinatura de código limitada à EKU de assinatura de código: instalada
+    em Autoridades Raiz Confiáveis, não serve para validar sites TLS.
+  - `admin verify`/`restore` tratam o backup como não confiável
+    (`trusted_schema=OFF`, nomes de tabela escapados).
+  - Guia do servidor: SSH só com chave, proteção contra força bruta no realm
+    `master` e remoção da senha inicial do operador.
 - Dependências atualizadas para versões sem vulnerabilidades conhecidas
   (pillow 13.0.0, filelock 4.3.3, setuptools 84.1.0, certifi 2026.10.18,
   msgpack 1.2.3, opentelemetry-api 1.45.2, platformdirs 4.12.2).

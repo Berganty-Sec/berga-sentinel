@@ -16,7 +16,10 @@ def _new_private_database(path):
     return path
 
 def _read_only(path):
-    return sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True)
+    db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True)
+    # A backup to verify or restore is untrusted: no schema-defined functions/views run with privileges.
+    db.execute('PRAGMA trusted_schema=OFF')
+    return db
 
 def verify_database(path):
     """Integrity, foreign keys and row counts of a backend database; read-only."""
@@ -27,7 +30,7 @@ def verify_database(path):
         tables=sorted(n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
         if 'schema_migrations' not in tables or 'agents' not in tables:
             raise ValueError('Not a migrated Sentinel backend database')
-        counts={t:db.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0] for t in tables}
+        counts={t:db.execute('SELECT count(*) FROM "'+t.replace('"','""')+'"').fetchone()[0] for t in tables}
         migrations=db.execute('SELECT max(version) FROM schema_migrations').fetchone()[0]
     finally:db.close()
     digest=hashlib.sha256(Path(path).read_bytes()).hexdigest()

@@ -34,6 +34,26 @@ class AdminCliTests(unittest.TestCase):
         with self.repository._connection() as db:
             db.execute('INSERT INTO agents VALUES (?,?,?,1)', (str(uuid4()), self.client_id, str(uuid4())))
 
+    def test_verify_treats_backup_as_untrusted(self):
+        from berga_sentinel.backend.admin import verify_database
+        hostile = self.root / 'hostile.sqlite3'
+        with sqlite3.connect(self.database) as source, sqlite3.connect(hostile) as target:
+            source.backup(target)
+        with sqlite3.connect(hostile) as db:
+            db.execute('CREATE TABLE "x"" FROM agents; --" (v)')  # identifier that would break naive quoting
+            db.execute('INSERT INTO "x"" FROM agents; --" VALUES (1)')
+        report = verify_database(hostile)
+        self.assertEqual(report['tables']['x" FROM agents; --'], 1)
+        self.assertEqual(report['tables']['agents'], 1)
+        from berga_sentinel.backend import admin
+        db = admin._read_only(hostile)
+        try:
+            self.assertEqual(db.execute('PRAGMA trusted_schema').fetchone()[0], 0)
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute('CREATE TABLE w (v)')  # read-only
+        finally:
+            db.close()
+
     def admin(self, *arguments, database=None):
         output = io.StringIO()
         with redirect_stdout(output):

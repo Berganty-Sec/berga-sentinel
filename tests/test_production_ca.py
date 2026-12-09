@@ -67,6 +67,9 @@ class ProductionCATests(unittest.TestCase):
             production_ca.load_root(self.base / 'root', b'WRONG-PASSPHRASE-FICTITIOUS')
         recorded = json.loads((self.base / 'root' / 'authority.json').read_text())
         self.assertEqual(recorded['sha256_fingerprint'], self.root.fingerprint(hashes.SHA256()).hex())
+        self.assertIsNone(recorded['permitted_dns'])  # unconstrained unless --permit-dns is given
+        with self.assertRaises(x509.ExtensionNotFound):
+            self.root.extensions.get_extension_for_class(x509.NameConstraints)
         self.assertNotIn('PRIVATE', (self.base / 'root' / 'authority.json').read_text())
 
     def test_root_refuses_weak_passphrase_and_existing_directory(self):
@@ -187,6 +190,98 @@ class ProductionCATests(unittest.TestCase):
                 production_ca.main(['sign-agents', '--ca-dir', str(root_dir), '--manifest',
                                     str(self.work / 'manifest.json'), '--output', str(self.work / 'issued2')])
         self.assertFalse((self.work / 'issued2').exists())
+
+
+class NameConstrainedRootTests(unittest.TestCase):
+    """Optional NameConstraints: a stolen root key cannot impersonate other sites."""
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory(prefix='berga-prodca-nc-fictional-')
+        cls.base = Path(cls.temporary.name)
+        cls.authority = production_ca.new_root(cls.base / 'root', PASSWORD, permitted_dns=['example.test'])
+        cls.root, cls.root_key = production_ca.load_root(cls.base / 'root', PASSWORD)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
+
+    def test_root_carries_critical_dns_constraint(self):
+        extension = self.root.extensions.get_extension_for_class(x509.NameConstraints)
+        self.assertTrue(extension.critical)
+        self.assertEqual(extension.value.permitted_subtrees, [x509.DNSName('example.test')])
+        self.assertIsNone(extension.value.excluded_subtrees)
+        self.assertEqual(self.authority['permitted_dns'], ['example.test'])
+
+    def test_root_refuses_invalid_constraints(self):
+        for bad in ([], ['Example.test'], ['a..test'], ['x.test', 'x.test'], ['-bad.test']):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                production_ca.new_root(self.base / ('bad-' + str(uuid4())), PASSWORD, permitted_dns=bad)
+
+    def test_sign_server_refuses_names_outside_the_constraint(self):
+        for name in ('example.com', 'notexample.test', 'example.test.evil.com'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                production_ca.sign_server(self.root, self.root_key, csr_for(_key()), ['sentinel.example.test', name])
+
+    def _files(self, work, server_cert, server_key, agent_entry, agent_key):
+        files = {name: work / name for name in ('ca.pem', 's.pem', 's.key', 'a.pem', 'a.key')}
+        files['ca.pem'].write_bytes(self.root.public_bytes(serialization.Encoding.PEM))
+        files['s.pem'].write_bytes(server_cert.public_bytes(serialization.Encoding.PEM))
+        files['s.key'].write_bytes(_pem_key(server_key))
+        files['a.pem'].write_bytes(agent_entry['certificate'])
+        files['a.key'].write_bytes(_pem_key(agent_key))
+        server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.load_cert_chain(files['s.pem'], files['s.key'])
+        server.verify_mode = ssl.CERT_REQUIRED
+        server.load_verify_locations(files['ca.pem'])
+        client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        client.load_verify_locations(files['ca.pem'])
+        client.load_cert_chain(files['a.pem'], files['a.key'])
+        return server, client
+
+    def test_constrained_root_still_completes_agent_mtls(self):
+        # Agent certificates carry only CN=berga-agent-<uuid> (no dot, no SAN), which
+        # OpenSSL does not treat as a DNS name, so mTLS keeps working under the constraint.
+        server_key, agent_key = _key(), _key()
+        server_cert = production_ca.sign_server(self.root, self.root_key, csr_for(server_key),
+                                                ['agentes.sentinel.example.test', 'painel.sentinel.example.test'])
+        request = {'client_id': str(uuid4()), 'endpoint_id': str(uuid4()), 'agent_id': str(uuid4()),
+                   'csr': csr_for(agent_key, windows_framing=True)}
+        [entry] = production_ca.sign_agents(self.root, self.root_key, [request])
+        with tempfile.TemporaryDirectory(dir=self.base) as work:
+            server, client = self._files(Path(work), server_cert, server_key, entry, agent_key)
+            _, server_side = handshake(server, client, hostname='painel.sentinel.example.test')
+            presented = x509.load_der_x509_certificate(server_side.getpeercert(binary_form=True))
+            self.assertEqual(presented.fingerprint(hashes.SHA256()).hex(), entry['fingerprint'])
+
+    def test_certificate_forged_outside_the_constraint_is_rejected_by_tls(self):
+        # Simulates a thief holding the root key and bypassing sign_server's check.
+        server_key, agent_key = _key(), _key()
+        tick = production_ca.datetime.now(production_ca.timezone.utc)
+        forged = (x509.CertificateBuilder()
+                  .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'bank.example.com')]))
+                  .issuer_name(self.root.subject).public_key(server_key.public_key())
+                  .serial_number(x509.random_serial_number())
+                  .not_valid_before(tick - timedelta(minutes=5)).not_valid_after(tick + timedelta(days=30))
+                  .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                  .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                  .add_extension(x509.SubjectAlternativeName([x509.DNSName('bank.example.com')]), critical=False)
+                  .sign(self.root_key, hashes.SHA256()))
+        request = {'client_id': str(uuid4()), 'endpoint_id': str(uuid4()), 'agent_id': str(uuid4()),
+                   'csr': csr_for(agent_key, windows_framing=True)}
+        [entry] = production_ca.sign_agents(self.root, self.root_key, [request])
+        with tempfile.TemporaryDirectory(dir=self.base) as work:
+            server, client = self._files(Path(work), forged, server_key, entry, agent_key)
+            with self.assertRaises(ssl.SSLError) as caught:
+                handshake(server, client, hostname='bank.example.com')
+            self.assertIn('permitted subtree violation', str(caught.exception))
+
+    def test_cli_new_root_accepts_permit_dns(self):
+        target = self.base / ('cli-' + str(uuid4()))
+        with patch.object(production_ca, '_new_passphrase', return_value=PASSWORD), \
+                patch('builtins.print'):
+            production_ca.main(['new-root', '--output', str(target), '--permit-dns', 'example.test'])
+        root = x509.load_pem_x509_certificate((target / 'ca.pem').read_bytes())
+        self.assertEqual(production_ca._permitted_dns(root), ['example.test'])
 
 
 if __name__ == '__main__':

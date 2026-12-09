@@ -52,7 +52,29 @@ def _leaf_days(days):
     return days
 
 
-def new_root(directory, password: bytes, *, name=DEFAULT_ROOT_NAME, years=10, clock=None):
+def _permitted_dns(root):
+    """DNS suffixes the root is constrained to, or None for an unconstrained root."""
+    try:
+        constraints = root.extensions.get_extension_for_class(x509.NameConstraints).value
+    except x509.ExtensionNotFound:
+        return None
+    return [n.value for n in constraints.permitted_subtrees or () if isinstance(n, x509.DNSName)]
+
+
+def _within(name, suffixes):
+    return any(name == s or name.endswith('.' + s) for s in suffixes)
+
+
+def new_root(directory, password: bytes, *, name=DEFAULT_ROOT_NAME, years=10, clock=None, permitted_dns=None):
+    """permitted_dns: optional DNS suffixes. The root is then name-constrained, so a
+    stolen root key cannot mint certificates for other sites on machines that
+    install the root (agents' and operators' trust stores)."""
+    if permitted_dns is not None:
+        permitted_dns = list(permitted_dns)
+        if not 1 <= len(permitted_dns) <= 8 or len(set(permitted_dns)) != len(permitted_dns):
+            raise ValueError('One to eight distinct permitted DNS suffixes required')
+        for suffix in permitted_dns:
+            dns_name(suffix)
     if len(password) < MIN_PASSPHRASE:
         raise ValueError(f'Root passphrase must contain at least {MIN_PASSPHRASE} bytes')
     if not 5 <= years <= 20:
@@ -73,15 +95,19 @@ def new_root(directory, password: bytes, *, name=DEFAULT_ROOT_NAME, years=10, cl
             .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
                 key_encipherment=False, data_encipherment=False, key_agreement=False,
                 key_cert_sign=True, crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
-            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-            .sign(key, hashes.SHA256()))
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False))
+    if permitted_dns:
+        root = root.add_extension(x509.NameConstraints(
+            permitted_subtrees=[x509.DNSName(s) for s in permitted_dns], excluded_subtrees=None), critical=True)
+    root = root.sign(key, hashes.SHA256())
     _write_new(directory / 'ca.key.pem', key.private_bytes(serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8, serialization.BestAvailableEncryption(password)))
     _write_new(directory / 'ca.pem', root.public_bytes(serialization.Encoding.PEM))
     authority = {'schema_version': 'mtls-authority.v1', 'subject': root.subject.rfc4514_string(),
                  'sha256_fingerprint': _fingerprint(root), 'key': f'RSA {ROOT_KEY_BITS}',
                  'not_before': root.not_valid_before_utc.isoformat(),
-                 'not_after': root.not_valid_after_utc.isoformat()}
+                 'not_after': root.not_valid_after_utc.isoformat(),
+                 'permitted_dns': permitted_dns or None}
     _write_new(directory / 'authority.json', json.dumps(authority, indent=2).encode())
     return authority
 
@@ -99,6 +125,9 @@ def sign_server(root, key, csr_content: bytes, server_name, *, days=MAX_LEAF_DAY
         raise ValueError('One to eight distinct server names required')
     for name in names:
         dns_name(name)
+    permitted = _permitted_dns(root)
+    if permitted is not None and not all(_within(n, permitted) for n in names):
+        raise ValueError('Server name outside the root name constraints')
     tick = (clock or (lambda: datetime.now(timezone.utc)))()
     _check_ca(root, key, tick + timedelta(days=_leaf_days(days)))
     public_key = _client_public_key(csr_content)  # same RSA 2048-4096 rules as the agents
@@ -154,6 +183,8 @@ def main(argv=None):
     root.add_argument('--output', type=Path, required=True)
     root.add_argument('--name', default=DEFAULT_ROOT_NAME)
     root.add_argument('--years', type=int, default=10)
+    root.add_argument('--permit-dns', action='append', metavar='SUFFIX',
+                      help='Constrain the root to this DNS suffix (repeat; recommended, e.g. sentinel.example.com)')
     server = commands.add_parser('sign-server', help='Sign a CSR generated on the server')
     server.add_argument('--ca-dir', type=Path, required=True)
     server.add_argument('--csr', type=Path, required=True)
@@ -168,7 +199,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'new-root':
-            authority = new_root(args.output, _new_passphrase(), name=args.name, years=args.years)
+            authority = new_root(args.output, _new_passphrase(), name=args.name, years=args.years,
+                                 permitted_dns=args.permit_dns)
             print(json.dumps(authority, indent=2))
             print('Root created. Copy the whole directory to the backup media; only ca.pem leaves it.')
             return

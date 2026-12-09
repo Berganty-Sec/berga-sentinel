@@ -44,6 +44,12 @@ O comando gera:
 | `sentinel-codesign-root.OFFLINE.pfx` | Ninguém no dia a dia | Secreto, offline, cofre |
 | `authority.json` | Registro | Thumbprints e validade |
 
+A raiz leva a EKU de assinatura de código (1.3.6.1.5.5.7.3.3). Instalada em
+Autoridades Raiz Confiáveis, ela só vale para assinatura: o Windows recusa um
+certificado TLS emitido por ela (`NotValidForUsage`), o que o laboratório de CI
+`tests/codesign_windows_lab.py` confere. Raízes criadas antes dessa mudança não
+têm a EKU; para ganhar a restrição, crie uma autoridade nova.
+
 As chaves não ficam no repositório de certificados do Windows: só existem dentro
 dos `.pfx` protegidos por senha. A raiz vale 10 anos e o certificado de
 assinatura vale 3 (`-SigningYears` muda isso). Guarde o `.OFFLINE.pfx` e a senha

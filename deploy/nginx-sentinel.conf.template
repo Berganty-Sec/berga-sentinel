@@ -13,6 +13,7 @@ server {
     ssl_certificate /etc/berga-sentinel/tls/server.pem;
     ssl_certificate_key /etc/berga-sentinel/tls/server.key.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;  # no NGINX version in headers or error pages
     ssl_session_tickets off;
     ssl_client_certificate /etc/berga-sentinel/tls/ca.pem;
     ssl_verify_client on;
@@ -58,6 +59,7 @@ server {
     ssl_certificate /etc/berga-sentinel/tls/server.pem;
     ssl_certificate_key /etc/berga-sentinel/tls/server.key.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;  # no NGINX version in headers or error pages
     ssl_session_tickets off;
     client_max_body_size 64k;
     access_log off;
@@ -82,15 +84,32 @@ server {
     ssl_certificate /etc/berga-sentinel/tls/server.pem;
     ssl_certificate_key /etc/berga-sentinel/tls/server.key.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;  # no NGINX version in headers or error pages
     ssl_session_tickets off;
     client_max_body_size 1m;
     access_log off;
     error_log /var/log/nginx/berga-idp-error.log error;
 
-    # Keycloak's admin console is not published; administration uses the VM itself.
-    location /admin/ { return 404; }
+    # Allowlist: only the operators' realm and the login page's static files are
+    # published. The master realm (Keycloak administrators, password grant via
+    # admin-cli), the admin console and every other path stay inside the VM.
+    location / { return 404; }
 
-    location / {
+    location /realms/sentinel/ {
+        limit_req zone=berga_web burst=40 nodelay;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_http_version 1.1;
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+    }
+
+    location /resources/ {
+        limit_except GET { deny all; }
         limit_req zone=berga_web burst=40 nodelay;
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
