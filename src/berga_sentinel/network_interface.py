@@ -32,10 +32,16 @@ class NetworkInterface:
         return str(self.network)
 
 
+WINDOWS_DETECT_TIMEOUT = 25  # PowerShell + Get-NetIPConfiguration leva de 4 a 7 s em PCs comuns
+
+
 def _run(command: list[str], timeout: float = 5) -> str:
-    completed = subprocess.run(command, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=timeout,
-                               check=False, shell=False)
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=timeout,
+                                   check=False, shell=False)
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f"Comando demorou mais de {timeout:g} s: {command[0]}") from exc
     if completed.returncode:
         raise OSError(completed.stderr.strip() or f"Comando retornou {completed.returncode}")
     return completed.stdout.strip()
@@ -79,7 +85,8 @@ def _detect_windows() -> NetworkInterface:
         "IPv4Address=$a.IPAddress;PrefixLength=$a.PrefixLength;Gateway=$r.NextHop; "
         "MacAddress=$n.MacAddress} | ConvertTo-Json -Compress; break}}}"
     )
-    raw = _run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+    raw = _run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+               timeout=WINDOWS_DETECT_TIMEOUT)
     if not raw:
         raise OSError("Nenhuma interface IPv4 ativa com gateway padrão foi encontrada.")
     row = json.loads(raw)

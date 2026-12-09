@@ -73,7 +73,7 @@ def upload_scan(audit_file, agent_config, runner=None) -> str:
             "Os relatórios locais foram gerados normalmente.")
 
 
-def scan_and_send_main(argv=None, *, detect=None, audit=None, upload=None) -> int:
+def scan_and_send_main(argv=None, *, detect=None, audit=None, upload=None, logs=None) -> int:
     """Headless scan of the active network, then upload with the local agent ([server] in the TOML).
 
     For a periodic task (for example every 15 minutes in the Windows Task Scheduler), so the
@@ -83,6 +83,7 @@ def scan_and_send_main(argv=None, *, detect=None, audit=None, upload=None) -> in
     import json
     from pathlib import Path
     from .config import load_config
+    from .logging_config import configure_logging
     from .network_interface import detect_active_interface
     from .reporting import write_audit_json
     parser = argparse.ArgumentParser(prog="berga_sentinel scan-and-send", description=scan_and_send_main.__doc__)
@@ -95,11 +96,21 @@ def scan_and_send_main(argv=None, *, detect=None, audit=None, upload=None) -> in
         config = load_config(args.config)
         if not config.server.agent_config:
             raise ValueError("A seção [server] com agent_config é obrigatória")
-        profile = (detect or detect_active_interface)()
+        args.output.mkdir(parents=True, exist_ok=True)
+        (logs or configure_logging)(args.output)  # berga-sentinel.log na pasta de saída, com rotação
+        attempts = 3
+        for attempt in range(1, attempts + 1):
+            try:
+                profile = (detect or detect_active_interface)()
+                break
+            except OSError:
+                if attempt == attempts:
+                    raise
+                LOG.warning("Detecção da interface falhou (tentativa %d de %d); nova tentativa",
+                            attempt, attempts)
         result = (audit or run_audit)(profile.scope, None, None, None, profile, config)
         if result.cancelled:
             raise ValueError("Varredura cancelada")
-        args.output.mkdir(parents=True, exist_ok=True)
         target = args.output / "ultima-varredura.json"
         temporary = args.output / "ultima-varredura.json.tmp"
         write_audit_json(result, temporary)
