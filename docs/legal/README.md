@@ -88,11 +88,16 @@
 
 ## Eliminação dos dados de um endpoint desativado
 
-O expurgo automático nunca apaga o snapshot mais recente de cada endpoint. Os
-textos prometem eliminar todos os dados de um endpoint desativado em até 30
-dias; para isso o cliente (ou o fornecedor, no modelo hospedado) precisa de um
-comando de eliminação testado. Confira em `docs/INSTALLATION_OPERATIONS.md` se
-ele já existe na versão instalada antes de assumir esse prazo.
+O expurgo automático nunca apaga o snapshot mais recente de cada endpoint. Para
+cumprir a eliminação em até 30 dias prometida nos textos, use o comando
+`admin erase-endpoint` (desde o PR #17): ele apaga todos os dados de um endpoint
+desativado no servidor, inclusive o último snapshot, as projeções, as análises,
+as tarefas e o cadastro do agente, reconstrói o banco para não deixar restos e
+registra a eliminação num log de auditoria sem dados de inventário. Com
+`--all-endpoints`, faz o mesmo para todos os endpoints de um cliente no fim do
+contrato. Os backups anteriores saem pela rotação de 30 dias. Detalhes em
+`docs/INSTALLATION_OPERATIONS.md`, seção "Apagar todos os dados de um endpoint",
+e em `docs/GUIA_INSTALACAO_SERVIDOR.md`, passo 13.
 
 ## Campos a preencher
 
@@ -125,6 +130,9 @@ comportamento do código. Se o código mudar, revise os textos. Referências:
 - log de acesso desligado: `deploy/nginx-sentinel.conf.template`;
 - retenção (padrão 90 dias, de 7 a 3650) e alertas:
   `docs/INSTALLATION_OPERATIONS.md`, seção "Retenção de dados e alertas";
+- eliminação de endpoint ou cliente (`erase_endpoints` em
+  `src/berga_sentinel/backend/admin.py`) e backups com rotação de 30 dias:
+  `docs/GUIA_INSTALACAO_SERVIDOR.md`, passos 11 e 13;
 - mTLS, fila cifrada com DPAPI e identidade do agente:
   `docs/MTLS_LAB.md`, `docs/AGENT_WINDOWS_READINESS.md`;
 - login dos operadores por OIDC: `docs/OIDC_GATEWAY.md`.

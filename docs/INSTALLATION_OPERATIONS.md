@@ -217,7 +217,9 @@ Um backup corrompido ou que não seja do Sentinel é recusado sem criar nada.
 O comando `maintenance` faz duas coisas: apaga os dados antigos e envia alertas
 por e-mail e por webhook. Ele foi feito para rodar por um timer do systemd a
 cada 15 minutos. Os modelos estão em `deploy/maintenance.service.example`,
-`deploy/maintenance.timer.example` e `deploy/maintenance.json.example`.
+`deploy/maintenance.timer.example` e `deploy/maintenance.json.example`; o backup
+diário em `deploy/backup.service.example` e `deploy/backup.timer.example`. A
+instalação completa do servidor está em docs/GUIA_INSTALACAO_SERVIDOR.md.
 
     python -m berga_sentinel.backend.admin --database BANCO maintenance --config maintenance.json
     python -m berga_sentinel.backend.admin --database BANCO maintenance --config maintenance.json --apply
@@ -260,6 +262,39 @@ corpo>` permite ao receptor conferir a origem. `ca_file` serve para um servidor
 SMTP ou webhook com CA própria.
 Guarde os backups fora do servidor, cifrados, pelo prazo de retenção acordado
 com o cliente. O backup contém inventário e identidades dos clientes.
+
+## Apagar todos os dados de um endpoint
+O expurgo por retenção sempre guarda o snapshot mais recente. Quando um endpoint
+deixa de ser monitorado ou o cliente pede a eliminação, desative o agente
+(`registry --apply disable --agent-id UUID`) e use `erase-endpoint`:
+
+    python -m berga_sentinel.backend.admin --database BANCO erase-endpoint --client-id UUID --endpoint-id UUID
+    python -m berga_sentinel.backend.admin --database BANCO erase-endpoint --client-id UUID --endpoint-id UUID \
+      --apply --confirm UUID_DO_ENDPOINT
+
+Sem `--apply` só mostra quantas linhas sairiam. Com `--apply`, `--confirm` precisa
+repetir o UUID do endpoint (ou o do cliente, com `--all-endpoints`, que apaga todos
+os endpoints do cliente no fim do contrato). Saem todos os snapshots, inclusive o
+mais recente, projeções, observações, análises, tarefas do worker, linhas legadas,
+fingerprints dos certificados e o cadastro do agente; o endpoint pode ser
+cadastrado de novo depois. Tudo numa transação, com `secure_delete` (as páginas
+apagadas são sobrescritas); em seguida o arquivo é reconstruído (`VACUUM`), para
+que nenhuma página de índice guarde uma chave apagada. Se o `VACUUM` não puder
+rodar (banco ocupado), a saída traz `"compacted": false`: os dados já saíram;
+rode `admin compact` mais tarde, de preferência com os serviços parados.
+
+Recusas, sem apagar nada: `endpoint_enabled` (agente ainda ativo; com
+`--all-endpoints`, basta um ativo), `unknown_endpoint` (UUID inexistente ou de
+outro cliente), `worker_busy` (o worker está processando um snapshot dele; tente
+de novo em alguns minutos) e `confirmation_mismatch`.
+
+Antes de apagar, o comando grava uma linha `started` no log de auditoria; se não
+conseguir gravar, não apaga. Depois grava `completed`. O log padrão é
+`admin-audit.jsonl` ao lado do banco (`--audit-log` muda), 0600, só acréscimo,
+com data, usuário do sistema (`SUDO_USER` também), UUIDs e contagens, sem dados de
+inventário. Código de saída 2: dados apagados, mas a linha `completed` falhou. Os
+backups não são tocados: eles saem pela rotação. No servidor instalado pelo
+`install.py` use `launch.py admin erase-endpoint ...` (docs/GUIA_INSTALACAO_SERVIDOR.md).
 
 ## Falhas e recuperação
 - Fila cheia: não aumentar limites sem avaliar retenção; coletor não deve burlar reserva.

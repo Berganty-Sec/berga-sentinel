@@ -1,0 +1,21 @@
+# Daily consistent copy of the backend database into /var/lib/berga/sentinel/backups (0700, files 0600).
+# Copies older than 30 days are removed here; keep the offsite, encrypted copy on the same schedule.
+# Install: /etc/systemd/system/berga-sentinel-backup.service (docs/GUIA_INSTALACAO_SERVIDOR.md).
+[Unit]
+Description=Berga Sentinel database backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=berga
+Group=berga
+ExecStart=/usr/bin/python3 /var/lib/berga/sentinel/launch.py backup
+ExecStartPost=/usr/bin/find /var/lib/berga/sentinel/backups -maxdepth 1 -name backend-*.sqlite3 -mtime +30 -delete
+TimeoutStartSec=900
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/berga/sentinel
+RestrictAddressFamilies=AF_UNIX
