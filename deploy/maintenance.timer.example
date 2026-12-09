@@ -1,4 +1,5 @@
-# TEMPLATE ONLY. Every 15 minutes: alerts stay timely; the purge is cheap when there is nothing to delete.
+# Every 15 minutes: alerts stay timely; the purge is cheap when there is nothing to delete.
+# Install: /etc/systemd/system/berga-sentinel-maintenance.timer
 [Unit]
 Description=Berga Sentinel retention purge and alerts
 

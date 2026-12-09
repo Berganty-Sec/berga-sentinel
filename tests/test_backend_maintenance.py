@@ -9,7 +9,7 @@ import io
 import ipaddress
 import json
 import os
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 import socket
 import socketserver
@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import test_backend_dashboard as dashboard_fixtures
 from berga_sentinel.backend import admin
 from berga_sentinel.backend.dashboard_queries import ContactPolicy
+from berga_sentinel.backend.models import AgentPrincipal
 from berga_sentinel.mtls_lab.pki import generate_lab, issue_certificate
 
 TABLES = ('authenticated_snapshots', 'inventory_snapshots', 'inventory_observations', 'risk_analyses', 'worker_tasks')
@@ -244,6 +245,157 @@ class RetentionTests(MaintenanceFixture):
         self.assertEqual((first['snapshots'], first['more_pending']), (2, True))
         second = admin.purge_expired(self.repository, 90, now=self.reference, apply=True, limit=2)
         self.assertEqual((second['snapshots'], second['more_pending']), (1, False))
+
+
+
+class ErasureTests(MaintenanceFixture):
+    async def asyncSetUp(self):
+        await MaintenanceFixture.asyncSetUp(self)
+        temporary = tempfile.TemporaryDirectory(prefix='berga-erase-fictional-')
+        self.addCleanup(temporary.cleanup)
+        self.audit = Path(temporary.name).resolve() / 'admin-audit.jsonl'
+        self.seed(self.other_item, self.other)
+
+    def disable(self, principal=None):
+        with self.repository._connection() as db:
+            db.execute('UPDATE agents SET enabled=0 WHERE agent_id=?', ((principal or self.principal).agent_id,))
+
+    def rows(self, principal):
+        with self.repository._connection() as db:
+            found = {t: db.execute(f'SELECT count(*) FROM {t} WHERE agent_id=?', (principal.agent_id,)).fetchone()[0]
+                     for t in (*TABLES, 'credentials', 'agents')}
+            found['snapshots'] = db.execute('SELECT count(*) FROM snapshots WHERE agent_id=?', (principal.agent_id,)).fetchone()[0]
+        return found
+
+    def erase(self, endpoint_id=None, **kwargs):
+        return admin.erase_endpoints(self.repository, self.principal.client_id,
+                                     self.principal.endpoint_id if endpoint_id is None else endpoint_id,
+                                     audit_log=self.audit, now=self.reference, **kwargs)
+
+    async def test_everything_of_the_endpoint_goes_including_the_newest_snapshot(self):
+        newest = self.add_snapshot(1)
+        self.disable()
+        original = self.repository._connection
+
+        @contextmanager
+        def insecure_default():  # some SQLite builds (Debian's) default to secure_delete=ON, others do not
+            with original() as db:
+                db.execute('PRAGMA secure_delete=OFF')
+                yield db
+        self.repository._connection = insecure_default
+        before = self.rows(self.principal)
+        self.assertEqual((before['authenticated_snapshots'], before['risk_analyses'], before['agents']), (2, 2, 1))
+        other = self.rows(self.other)
+        preview = self.erase()
+        self.assertEqual((preview['changes_applied'], preview['rows']['authenticated_snapshots']), (False, 2))
+        self.assertEqual(self.rows(self.principal), before)
+        self.assertFalse(self.audit.exists())
+        result = self.erase(apply=True)
+        self.assertEqual((result['changes_applied'], result['audit_logged'], result['endpoint_ids']),
+                         (True, True, [self.principal.endpoint_id]))
+        self.assertEqual(result['rows'], preview['rows'])
+        self.assertEqual(set(self.rows(self.principal).values()), {0})
+        self.assertEqual(self.rows(self.other), other)
+        with self.repository._connection() as db:
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        content = self.database.read_bytes() + (Path(str(self.database) + '-wal').read_bytes()
+                                                if Path(str(self.database) + '-wal').exists() else b'')
+        for identifier in (newest, self.item.snapshot_id, self.principal.agent_id, self.principal.endpoint_id):
+            self.assertFalse(identifier.encode() in content, identifier)  # secure_delete: no leftovers in free pages
+        lines = [json.loads(line) for line in self.audit.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([line['phase'] for line in lines], ['started', 'completed'])
+        self.assertEqual(lines[1]['endpoint_ids'], [self.principal.endpoint_id])
+        self.assertEqual(lines[1]['rows']['authenticated_snapshots'], 2)
+        self.assertNotIn('content', json.dumps(lines))
+        self.principal = self.register(self.item, 'c' * 64)  # the endpoint can be enrolled again later
+        self.seed()
+
+    async def test_refusals_change_nothing(self):
+        before = self.rows(self.principal)
+        with self.assertRaises(admin.ErasureRefused) as refused:
+            self.erase(apply=True)
+        self.assertEqual(refused.exception.code, 'endpoint_enabled')
+        with self.assertRaises(admin.ErasureRefused) as refused:
+            self.erase(str(uuid4()), apply=True)
+        self.assertEqual(refused.exception.code, 'unknown_endpoint')
+        with self.assertRaises(admin.ErasureRefused) as refused:  # endpoint of another client
+            self.erase(self.other.endpoint_id, apply=True)
+        self.assertEqual(refused.exception.code, 'unknown_endpoint')
+        self.disable()
+        with self.repository._connection() as db:
+            db.execute("INSERT INTO worker_tasks VALUES (?,?,?,'fixture',?,'fixture','analyzing','analysis',1,0,'lease',9e9,NULL,NULL)",
+                       (self.principal.client_id, self.principal.agent_id, self.item.snapshot_id, self.principal.endpoint_id))
+        before['worker_tasks'] += 1
+        with self.assertRaises(admin.ErasureRefused) as refused:
+            self.erase(apply=True)
+        self.assertEqual(refused.exception.code, 'worker_busy')
+        with self.assertRaises(ValueError):
+            admin.erase_endpoints(self.repository, self.principal.client_id, self.principal.endpoint_id, apply=True)
+        for invalid in ('not-a-uuid', '00000000-0000-0000-0000-000000000000'):
+            with self.assertRaises(ValueError):
+                self.erase(invalid)
+        self.assertEqual(self.rows(self.principal), before)
+        self.assertFalse(self.audit.exists())
+
+    async def test_audit_failure_stops_the_erasure(self):
+        self.disable()
+        before = self.rows(self.principal)
+        with self.assertRaises(ValueError):
+            admin.erase_endpoints(self.repository, self.principal.client_id, self.principal.endpoint_id, apply=True,
+                                  audit_log=self.audit.parent / 'missing-dir' / 'audit.jsonl')
+        self.assertEqual(self.rows(self.principal), before)
+
+    async def test_whole_client_needs_every_endpoint_disabled(self):
+        principal = self.principal
+        extra = AgentPrincipal('d' * 64, str(uuid4()), principal.client_id, str(uuid4()))
+        with self.repository._connection() as db:
+            db.execute('INSERT INTO agents VALUES (?,?,?,1)', (extra.agent_id, extra.client_id, extra.endpoint_id))
+            db.execute('INSERT INTO credentials VALUES (?,?,1)', ('d' * 64, extra.agent_id))
+        self.disable()
+        with self.assertRaises(admin.ErasureRefused):
+            admin.erase_endpoints(self.repository, principal.client_id, apply=True, audit_log=self.audit)
+        self.disable(extra)
+        result = admin.erase_endpoints(self.repository, principal.client_id, apply=True, audit_log=self.audit)
+        self.assertEqual(sorted(result['endpoint_ids']), sorted([principal.endpoint_id, extra.endpoint_id]))
+        self.assertEqual((result['rows']['agents'], result['rows']['credentials']), (2, 2))
+        self.assertEqual(set(self.rows(principal).values()), {0})
+        self.assertEqual(self.rows(self.other)['authenticated_snapshots'], 1)
+
+    @unittest.skipUnless(os.name == 'posix', 'Ubuntu backend: audit log needs POSIX permissions')
+    async def test_cli_needs_confirmation_and_writes_a_private_audit_log(self):
+        os.chmod(self.database, 0o600)
+        self.disable()
+
+        def cli(*arguments):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = admin.main(['--database', str(self.database), 'erase-endpoint',
+                                   '--client-id', self.principal.client_id, *arguments])
+            return code, json.loads(output.getvalue().strip().splitlines()[-1])
+        endpoint = ('--endpoint-id', self.principal.endpoint_id)
+        code, preview = cli(*endpoint)
+        self.assertEqual((code, preview['status'], preview['erase']['rows']['authenticated_snapshots']), (0, 'preview', 1))
+        for confirm in ((), ('--confirm', self.principal.client_id)):
+            code, refused = cli(*endpoint, '--apply', *confirm)
+            self.assertEqual((code, refused['error']), (1, 'confirmation_mismatch'))
+        self.assertEqual(self.rows(self.principal)['authenticated_snapshots'], 1)
+        code, applied = cli(*endpoint, '--apply', '--confirm', self.principal.endpoint_id)
+        self.assertEqual((code, applied['status'], applied['erase']['audit_logged']), (0, 'applied', True))
+        audit = self.database.resolve().with_name('admin-audit.jsonl')
+        self.assertEqual(audit.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(len(audit.read_text(encoding='utf-8').splitlines()), 2)
+        code, gone = cli(*endpoint)
+        self.assertEqual((code, gone['error']), (1, 'unknown_endpoint'))
+        os.chmod(audit, 0o644)
+        self.disable(self.other)
+        with redirect_stdout(io.StringIO()):
+            code = admin.main(['--database', str(self.database), 'erase-endpoint', '--client-id', self.other.client_id,
+                               '--all-endpoints', '--apply', '--confirm', self.other.client_id])
+        self.assertEqual(code, 1)  # a readable audit log is refused, nothing erased
+        self.assertEqual(self.rows(self.other)['authenticated_snapshots'], 1)
+        link = audit.with_name('link.jsonl')
+        link.symlink_to(audit)
+        self.assertRaises(ValueError, admin.append_audit, link, {'x': 1})
 
 
 @unittest.skipUnless(os.name == 'posix', 'Ubuntu backend: secrets and state files need POSIX permissions')

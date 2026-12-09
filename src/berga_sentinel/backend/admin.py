@@ -108,6 +108,106 @@ def purge_expired(repository,retention_days=DEFAULT_RETENTION_DAYS,*,now=None,ap
     return {'retention_days':days,'cutoff':cutoff,'snapshots':len(keys),'legacy_snapshots':legacy,
             'more_pending':len(keys)==limit,'changes_applied':apply,'deleted_rows':deleted if apply else None}
 
+# --- Erasure of an endpoint's data -------------------------------------------
+ERASURE_SCHEMA='sentinel-endpoint-erasure.v1'
+_ACTIVE_TASK_STATES=('projecting','analyzing')
+
+class ErasureRefused(ValueError):
+    """A precondition failed; code is safe to print."""
+    def __init__(self,code):
+        super().__init__(code);self.code=code
+
+def append_audit(path,record):
+    """Append one JSON line to a private (0600) log, never through a symlink; fsync before returning."""
+    path=_absolute(str(path) if isinstance(path,Path) else path,'audit_log')
+    if not path.parent.is_dir() or path.is_symlink():
+        raise ValueError('Audit log needs an existing directory and no symlink')
+    descriptor=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_BINARY',0),0o600)
+    with os.fdopen(descriptor,'ab') as stream:
+        if os.name=='posix' and os.fstat(descriptor).st_mode&0o077:
+            raise ValueError('Audit log must be private (0600)')
+        stream.write((json.dumps(record,sort_keys=True,ensure_ascii=False)+'\n').encode('utf-8'))
+        stream.flush();os.fsync(stream.fileno())
+
+def _actor():
+    import getpass
+    try:user=getpass.getuser()
+    except Exception:user=None
+    return {'os_user':user,'sudo_user':os.environ.get('SUDO_USER')}
+
+def erase_endpoints(repository,client_id,endpoint_id=None,*,apply=False,audit_log=None,now=None):
+    """Delete everything the backend holds about disabled endpoints of one client.
+
+    endpoint_id=None means every endpoint of the client (end of contract). Each
+    endpoint must already be disabled, so no new data arrives while erasing.
+    Removed: every snapshot (the newest too), projections, analyses, worker tasks,
+    legacy unauthenticated rows, certificate fingerprints and the agent record.
+    Deleted pages are overwritten (secure_delete) and the WAL is truncated. One
+    transaction; with apply, an audit line is written before anything is deleted,
+    so no erasure ever happens without a trail. Backups are not touched.
+    """
+    from datetime import datetime,timezone
+    from ..agent.models import canonical_uuid
+    canonical_uuid(client_id)
+    if endpoint_id is not None:
+        canonical_uuid(endpoint_id)
+    if apply and audit_log is None:
+        raise ValueError('An audit log is required to erase')
+    now=now or datetime.now(timezone.utc)
+    with repository._connection() as db:
+        db.execute('PRAGMA secure_delete=ON')
+        db.execute('BEGIN IMMEDIATE')
+        tables=_tables(db)
+        if 'authenticated_snapshots' not in tables:
+            raise ValueError('Not a migrated Sentinel backend database')
+        query='SELECT agent_id,endpoint_id,enabled FROM agents WHERE client_id=?'
+        agents=db.execute(query+(' AND endpoint_id=?' if endpoint_id else '')+' ORDER BY endpoint_id',
+                          (client_id,endpoint_id) if endpoint_id else (client_id,)).fetchall()
+        if not agents:
+            raise ErasureRefused('unknown_endpoint')
+        if any(a['enabled'] for a in agents):
+            raise ErasureRefused('endpoint_enabled')
+        if 'worker_tasks' in tables and any(db.execute(
+                'SELECT 1 FROM worker_tasks WHERE client_id=? AND agent_id=? AND state IN (?,?) LIMIT 1',
+                (client_id,a['agent_id'],*_ACTIVE_TASK_STATES)).fetchone() for a in agents):
+            raise ErasureRefused('worker_busy')
+        scoped=[n for n in (*_SNAPSHOT_CHILDREN,'authenticated_snapshots') if n in tables]
+        plan={n:0 for n in (*scoped,*(('snapshots',) if 'snapshots' in tables else ()),'credentials','agents')}
+        for a in agents:
+            for name in scoped:
+                plan[name]+=db.execute(f'SELECT count(*) FROM "{name}" WHERE client_id=? AND agent_id=?',(client_id,a['agent_id'])).fetchone()[0]
+            if 'snapshots' in plan:
+                plan['snapshots']+=db.execute('SELECT count(*) FROM snapshots WHERE agent_id=?',(a['agent_id'],)).fetchone()[0]
+            plan['credentials']+=db.execute('SELECT count(*) FROM credentials WHERE agent_id=?',(a['agent_id'],)).fetchone()[0]
+            plan['agents']+=1
+        report={'schema_version':ERASURE_SCHEMA,'client_id':client_id,
+                'endpoint_ids':[a['endpoint_id'] for a in agents],'rows':plan,'changes_applied':False}
+        if not apply:
+            db.rollback();return report
+        record={'at':now.isoformat(),'operation':'erase-endpoint','client_id':client_id,
+                'endpoint_ids':report['endpoint_ids'],'agent_ids':[a['agent_id'] for a in agents],'rows':plan,**_actor()}
+        append_audit(audit_log,{**record,'phase':'started'})
+        deleted={n:0 for n in plan}
+        for a in agents:
+            for name in scoped:
+                deleted[name]+=db.execute(f'DELETE FROM "{name}" WHERE client_id=? AND agent_id=?',(client_id,a['agent_id'])).rowcount
+            if 'snapshots' in deleted:
+                deleted['snapshots']+=db.execute('DELETE FROM snapshots WHERE agent_id=?',(a['agent_id'],)).rowcount
+            deleted['credentials']+=db.execute('DELETE FROM credentials WHERE agent_id=?',(a['agent_id'],)).rowcount
+            deleted['agents']+=db.execute('DELETE FROM agents WHERE agent_id=?',(a['agent_id'],)).rowcount
+            if 'worker_runner' in tables:  # the round-robin cursor must not keep the identifier
+                db.execute("UPDATE worker_runner SET cursor_client='',cursor_agent='' WHERE cursor_agent=?",(a['agent_id'],))
+        if db.execute('PRAGMA foreign_key_check').fetchall():
+            raise ValueError('Erasure would break references')
+        db.commit()
+        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    report.update(rows=deleted,changes_applied=True)
+    try:
+        append_audit(audit_log,{**record,'rows':deleted,'phase':'completed'});report['audit_logged']=True
+    except Exception:
+        report['audit_logged']=False  # erased already; the 'started' line stays as the trail
+    return report
+
 # --- Alerts --------------------------------------------------------------
 ALERT_SCHEMA='sentinel-alerts.v1'
 SEVERITIES=('Crítica','Alta','Média','Baixa','Informativa')
@@ -337,6 +437,12 @@ def main(argv=None):
     alerts=sub.add_parser('alerts');alerts.add_argument('--config',type=Path,required=True);alerts.add_argument('--apply',action='store_true')
     maintenance=sub.add_parser('maintenance',help='Retention purge plus alerts, for a periodic timer')
     maintenance.add_argument('--config',type=Path,required=True);maintenance.add_argument('--apply',action='store_true')
+    erase=sub.add_parser('erase-endpoint',help="Delete all data of disabled endpoints, the newest snapshot too")
+    erase.add_argument('--client-id',required=True);target=erase.add_mutually_exclusive_group(required=True)
+    target.add_argument('--endpoint-id');target.add_argument('--all-endpoints',action='store_true')
+    erase.add_argument('--audit-log',type=Path,help='Default: admin-audit.jsonl next to the database')
+    erase.add_argument('--confirm',help='Repeat the endpoint id (or the client id with --all-endpoints) to apply')
+    erase.add_argument('--apply',action='store_true')
     restore=sub.add_parser('restore');restore.add_argument('--from',dest='source',type=Path,required=True);restore.add_argument('--apply',action='store_true')
     args=p.parse_args(argv)
     try:
@@ -360,6 +466,18 @@ def main(argv=None):
             print(json.dumps({'status':'applied','operation':'backup','backup':copy_database(args.database,args.output)}));return 0
         if args.operation=='purge':
             print(json.dumps({'status':'applied' if args.apply else 'preview','purge':purge_expired(repository,args.retention_days,apply=args.apply)}));return 0
+        if args.operation=='erase-endpoint':
+            expected=args.client_id if args.all_endpoints else args.endpoint_id
+            if args.apply and args.confirm!=expected:
+                print(json.dumps({'status':'failed','error':'confirmation_mismatch'}));return 1
+            audit=args.audit_log or args.database.resolve().with_name('admin-audit.jsonl')
+            try:
+                result=erase_endpoints(repository,args.client_id,None if args.all_endpoints else args.endpoint_id,
+                                       apply=args.apply,audit_log=audit)
+            except ErasureRefused as refused:
+                print(json.dumps({'status':'failed','error':refused.code}));return 1
+            print(json.dumps({'status':'applied' if args.apply else 'preview','erase':result}))
+            return 0 if not args.apply or result['audit_logged'] else 2
         if args.operation in ('alerts','maintenance'):
             config=load_maintenance_config(args.config)
             result={'status':'applied' if args.apply else 'preview'}

@@ -1,5 +1,7 @@
-# TEMPLATE ONLY. Not installed, enabled or homologated on Ubuntu.
 # Runs the retention purge and the alerts once; started by maintenance.timer.example.
+# Layout of packaging/install.py on Ubuntu: service user berga, installation /var/lib/berga/sentinel.
+# launch.py picks the current release, so this unit survives updates and rollbacks.
+# Install: /etc/systemd/system/berga-sentinel-maintenance.service (docs/GUIA_INSTALACAO_SERVIDOR.md).
 [Unit]
 Description=Berga Sentinel retention purge and alerts
 After=local-fs.target network-online.target
@@ -7,16 +9,15 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=berga-sentinel
-Group=berga-sentinel
-WorkingDirectory=/opt/berga-sentinel
-ExecStart=/opt/berga-sentinel/.venv/bin/python -m berga_sentinel.backend.admin --database /var/lib/berga-sentinel/backend.sqlite3 maintenance --config /etc/berga-sentinel/maintenance.json --apply
+User=berga
+Group=berga
+ExecStart=/usr/bin/python3 /var/lib/berga/sentinel/launch.py maintenance
 TimeoutStartSec=300
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/berga-sentinel
+ReadWritePaths=/var/lib/berga/sentinel
 # The webhook and SMTP need outbound IPv4/IPv6; the database is local.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

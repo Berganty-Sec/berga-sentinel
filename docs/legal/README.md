@@ -52,13 +52,15 @@ colocado nos textos de propósito.
 8. Licenças de terceiros: conferir que os termos não conflitam com
    [docs/THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
-## Lacuna conhecida no código
+## Eliminação de um endpoint ou de um cliente
 
-O expurgo automático nunca apaga o snapshot mais recente de cada endpoint, e
-ainda não existe um comando para apagar todos os dados de um endpoint
-desativado ou de um cliente que encerrou o contrato. Até esse comando existir,
-o acordo de tratamento de dados prevê a remoção manual em até 30 dias. Isso
-precisa virar um comando testado antes do primeiro cliente hospedado.
+O expurgo automático nunca apaga o snapshot mais recente de cada endpoint. Para
+um endpoint desativado ou um cliente que encerrou o contrato, o comando
+`admin erase-endpoint` apaga todos os dados dele no servidor, inclusive o último
+snapshot, as análises, as tarefas e o cadastro do agente, e registra a eliminação
+num log de auditoria sem dados de inventário. Os backups anteriores saem pela
+rotação. Detalhes em `docs/INSTALLATION_OPERATIONS.md`, seção "Apagar todos os
+dados de um endpoint".
 
 ## O que o código garante e os textos citam
 
@@ -69,6 +71,9 @@ comportamento do código. Se o código mudar, revise os textos. Referências:
   `src/berga_sentinel/agent/collectors/queries.py`, `docs/SENTINEL_AGENT.md`;
 - retenção (padrão 90 dias, de 7 a 3650) e alertas:
   `docs/INSTALLATION_OPERATIONS.md`, seção "Retenção de dados e alertas";
+- eliminação de endpoint ou cliente (`erase_endpoints` em
+  `src/berga_sentinel/backend/admin.py`) e backups com rotação de 30 dias:
+  `docs/GUIA_INSTALACAO_SERVIDOR.md`, passos 11 e 13;
 - mTLS, fila cifrada com DPAPI e identidade do agente:
   `docs/MTLS_LAB.md`, `docs/AGENT_WINDOWS_READINESS.md`;
 - login dos operadores por OIDC: `docs/OIDC_GATEWAY.md`.
