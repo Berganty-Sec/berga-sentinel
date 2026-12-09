@@ -51,6 +51,9 @@ def main():
     (linux / 'install.sh').write_text('#!/bin/sh\nset -eu\nbase=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
                                       'exec /usr/bin/python3 "$base/install.py" "$@"\n', encoding='utf-8', newline='\n')
     shutil.copytree(root / 'deploy', linux / 'deploy')
+    for f in (linux / 'deploy').iterdir():  # shell, NGINX and systemd files run on Linux: LF only
+        if f.name.endswith(('.sh', '.template', '.service.example', '.timer.example')):
+            f.write_bytes(f.read_bytes().replace(b'\r\n', b'\n'))
     shutil.copyfile(root / 'docs/INSTALLATION_OPERATIONS.md', linux / 'INSTALLATION.md')
     data = {'format': 1, 'product': 'berga-sentinel', 'version': version, 'role': 'ubuntu-server',
             'provenance': {'runtime': 'Ubuntu amd64 Python 3.12 existing; venv required',

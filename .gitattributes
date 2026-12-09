@@ -29,3 +29,9 @@ requirements/*.artifacts.json -text
 
 # Frozen analysis compatibility manifest.
 tests/fixtures/historical_analysis_versions.json -text
+
+# Linux server files: a Windows autocrlf checkout must not turn them into CRLF.
+deploy/*.sh text eol=lf
+deploy/*.template text eol=lf
+deploy/*.service.example text eol=lf
+deploy/*.timer.example text eol=lf
