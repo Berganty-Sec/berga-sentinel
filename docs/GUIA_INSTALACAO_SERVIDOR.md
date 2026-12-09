@@ -419,6 +419,11 @@ de varreduras de rede (só acrescenta; nada existente muda) e o NGINX precisa
 ganhar a rota nova: gere de novo `/etc/nginx/conf.d/berga-sentinel.conf` como na
 seção 6 e rode `sudo nginx -t && sudo systemctl reload nginx`. Sem isso o envio
 do auditor recebe 404 e o resto continua funcionando.
+O script `deploy/atualizar-para-rede.sh` faz essa atualização inteira (backup
+do banco e do NGINX, `install.py update`, rota nova copiada do bloco de
+`/v1/snapshots`, `nginx -t` com volta automática) e desfaz com `--desfazer`.
+Sem Windows para gerar o pacote, `python packaging/build-ubuntu-kit.py --out
+PASTA` gera só o pacote do Ubuntu e o `SHA256SUMS.txt`.
 
 ## 13. Desativar um computador e apagar os dados dele
 
