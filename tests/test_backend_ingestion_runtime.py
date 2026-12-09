@@ -42,8 +42,9 @@ from berga_sentinel.backend import ingestion_runtime as runtime
 class GroupSocketTests(unittest.TestCase):
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
-  self.run_dir=Path(self.temp.name)/'run';self.run_dir.mkdir();os.chmod(self.run_dir,0o2750);self.gid=os.getgid()
-  self.path=self.run_dir/'ingestion.sock'
+  # Short names: AF_UNIX paths are capped at ~100 bytes and CI checkouts are deep.
+  self.run_dir=Path(self.temp.name)/'r';self.run_dir.mkdir();os.chmod(self.run_dir,0o2750);self.gid=os.getgid()
+  self.path=self.run_dir/'i.sock'
  def test_socket_is_owner_and_proxy_group_only(self):
   with runtime.group_uds_runtime(self.path,self.gid):
    sock=runtime.bind_group_uds(self.path,self.gid)
