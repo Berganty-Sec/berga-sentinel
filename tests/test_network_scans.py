@@ -430,9 +430,12 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(code, 0, output.getvalue())
         self.assertEqual(json.loads(output.getvalue())['event'], 'network_scan_sent')
         output = io.StringIO()
-        with patch.object(agent_runner, 'load_settings', return_value=settings), redirect_stdout(output):
+        from berga_sentinel.agent.transport.winhttp import ProbeError
+        with patch.object(agent_runner, 'load_settings', return_value=settings), \
+                patch('berga_sentinel.agent.transport.winhttp.request', side_effect=ProbeError('unreachable')), \
+                redirect_stdout(output):
             code = agent_runner.main(['--config', str(self.root / 'agent.json'), '--send-network-scan', str(audit_file)])
-        self.assertEqual(code, 1)  # off Windows the WinHTTP transport is unavailable: retryable, nothing sent
+        self.assertEqual(code, 1)  # transport unavailable: retryable, nothing sent
         self.assertEqual(json.loads(output.getvalue()), {'event': 'network_scan_not_sent', 'retryable': True,
                                                          'error': 'Network scan delivery unavailable'})
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), patch('sys.stderr', io.StringIO()):
