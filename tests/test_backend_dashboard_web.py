@@ -35,7 +35,7 @@ class DashboardWebTests(unittest.IsolatedAsyncioTestCase):
     async def test_session_minimal_csrf_and_csp_no_oauth_tokens(self):
         await self.login()
         response = await self.browser.get('/ui/session')
-        self.assertEqual(set(response.json()), {'schema_version','operator_id','expires_at','csrf','poll_seconds'})
+        self.assertEqual(set(response.json()), {'schema_version','operator_id','expires_at','idle_seconds','new_login','csrf','poll_seconds'})
         self.assertEqual(response.json()['operator_id'], self.opid)
         self.assertNotIn(self.lab.last_token, response.text)
         self.assertNotIn(self.config.gateway_secret, response.text)
@@ -104,8 +104,16 @@ class DashboardWebTests(unittest.IsolatedAsyncioTestCase):
         for name in ('index.html','app.js','core.js','style.css'):
             self.assertEqual((root/'frontend'/name).read_bytes(),__import__('importlib.resources',fromlist=['files']).files('berga_sentinel.backend').joinpath('web',name).read_bytes())
         source=(root/'frontend/app.js').read_text(encoding='utf-8')
-        for forbidden in ('innerHTML','localStorage','sessionStorage','eval('):
+        for forbidden in ('innerHTML','localStorage','eval('):
             self.assertNotIn(forbidden,source)
+        # sessionStorage only holds the non-secret per-tab marker; no token, CSRF or data.
+        self.assertEqual(source.count('sessionStorage'),2)
+        self.assertIn('tabPeer(typeof BroadcastChannel===\'function\'?new BroadcastChannel(\'berga-sentinel-tab\'):null,sessionStorage)',source)
+        self.assertIn('claimTab(sessionStorage,session,peer.ask)',source)
+        core=(root/'frontend/core.js').read_text(encoding='utf-8')
+        self.assertNotIn('localStorage',core)
+        self.assertEqual(core.count('setItem('),1)
+        self.assertIn("storage.setItem(TAB_MARKER,'1')",core)
 
     async def test_current_analysis_uses_real_gateway_identity_and_live_permissions(self):
         path = self.path() + '/current'

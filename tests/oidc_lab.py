@@ -76,6 +76,7 @@ class OIDCLab:
 
     async def authorize(self, request: Request):
         p = request.query_params
+        self.last_authorization = dict(p)
         if (self.unavailable or p.get('client_id') != self.client_id or p.get('redirect_uri') != self.redirect_uri
                 or p.get('response_type') != 'code' or p.get('response_mode') != 'form_post'
                 or p.get('scope') != 'openid' or p.get('code_challenge_method') != 'S256'

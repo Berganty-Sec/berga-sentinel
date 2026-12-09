@@ -130,7 +130,9 @@ class OIDCClient:
             'client_id': self.config.client_id, 'redirect_uri': self.config.redirect_uri,
             'state': flow['state'], 'nonce': flow['nonce'], 'code_challenge_method': 'S256',
             'code_challenge': b64(hashlib.sha256(flow['verifier'].encode()).digest()),
-            'max_age': str(self.config.session_seconds)})
+            # Every new dashboard login asks for credentials and second factor again,
+            # even while the identity provider still has its own SSO session.
+            'prompt': 'login', 'max_age': str(self.config.flow_seconds)})
 
     async def _key(self, kid):
         metadata = await self.discover()
@@ -198,7 +200,7 @@ class OIDCClient:
                     raise ValueError('Invalid token time')
             if (not now < claims['exp'] <= claims['iat'] + 3600 or claims['iat'] > now + 30
                     or claims['iat'] < now - 3600 or claims['auth_time'] > now + 30
-                    or claims['auth_time'] < now - self.config.session_seconds):
+                    or claims['auth_time'] < now - self.config.flow_seconds - 30):
                 raise ValueError('Expired or stale authentication')
             if 'nbf' in claims and (type(claims['nbf']) not in (int, float) or not math.isfinite(claims['nbf']) or claims['nbf'] > now):
                 raise ValueError('Token not yet valid')

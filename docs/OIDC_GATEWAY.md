@@ -14,9 +14,19 @@ Algoritmos alternativos, URLs em headers JOSE e claims incompatíveis são recus
 
 Cache JWKS é limitado e substituído na atualização; kid desconhecido pode
 provocar uma atualização sujeita a cooldown. Cache expirado não é usado quando
-o IdP está indisponível. Sessões existentes duram somente até seu prazo absoluto
-e a expiração do ID token. Não há refresh token, sliding expiration nem logout
-global no IdP. Logout local exige POST, Origin e CSRF e apaga a sessão no servidor.
+o IdP está indisponível. O ID token só prova o login; a sessão do painel dura
+enquanto houver uma aba aberta, com dois limites no servidor: inatividade
+(`idle_seconds`, padrão 600 s; uma aba aberta consulta o gateway a cada 10-60 s)
+e prazo absoluto (`session_seconds`, padrão 43200 s = 12 h, máximo 24 h). O
+cookie de sessão não tem Max-Age. Cada aba guarda só um marcador sem segredo em
+`sessionStorage`; ao abrir o painel sem marcador, ele só continua se for a
+primeira página após o login (`new_login`, informado uma única vez) ou se outra
+aba aberta responder pelo `BroadcastChannel`. Caso contrário a página encerra a
+sessão (logout com CSRF) e pede login de novo. Todo login manda `prompt=login`
+e `max_age` ao IdP, então senha e segundo fator são pedidos mesmo que o IdP
+ainda tenha sessão SSO, e `auth_time` precisa ser deste fluxo. Não há refresh
+token nem logout global no IdP; operador desativado ou permissão revogada é
+recusado na consulta seguinte, sem esperar a sessão acabar. Logout local exige POST, Origin e CSRF e apaga a sessão no servidor.
 Revogação de cliente/operador é revalidada nas consultas subsequentes.
 
 Fluxos/sessões ficam no mesmo SQLite, em tabelas adicionais, com conteúdo AES-GCM
