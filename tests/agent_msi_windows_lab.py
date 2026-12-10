@@ -62,7 +62,12 @@ def msiexec(*args):
     print(time.strftime('%H:%M:%S'), 'msiexec', args[0], flush=True)
     log = Path(args[args.index('/l*v') + 1])
     try:
-        code = subprocess.run([str(SYSTEMROOT / 'System32/msiexec.exe'), *args], env=ENV, timeout=600).returncode
+        # msiexec wants PROPERTY="value with spaces"; list quoting ("PROPERTY=value with spaces") makes it
+        # show its usage dialog and wait forever, so build the command line by hand.
+        line = '"%s" %s' % (SYSTEMROOT / 'System32/msiexec.exe', ' '.join(
+            a if ' ' not in a else (a.split('=', 1)[0] + '="' + a.split('=', 1)[1] + '"' if '=' in a and not a.startswith(('/', '"')) else '"' + a + '"')
+            for a in args))
+        code = subprocess.run(line, env=ENV, timeout=600).returncode
     except subprocess.TimeoutExpired:
         code = 'timeout'
     if code not in (0,):

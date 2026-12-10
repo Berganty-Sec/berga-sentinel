@@ -198,7 +198,7 @@ echo " ok"
   fi
   UID_OP=$(k get users -r sentinel -q username="$EMAIL" -q exact=true --fields id --format csv --noquotes)
   if [ -z "$UID_OP" ]; then
-    k create users -r sentinel -s username="$EMAIL" -s email="$EMAIL" -s enabled=true -s emailVerified=true \
+    k create users -r sentinel -s username="$EMAIL" -s email="$EMAIL" -s firstName=Administrador -s lastName=Sentinel -s enabled=true -s emailVerified=true \
       -s 'requiredActions=["UPDATE_PASSWORD","CONFIGURE_TOTP"]'
     UID_OP=$(k get users -r sentinel -q username="$EMAIL" -q exact=true --fields id --format csv --noquotes)
     TEMP=$(head -c 30 /dev/urandom | base64 | tr -d '/+=\n' | head -c 20)

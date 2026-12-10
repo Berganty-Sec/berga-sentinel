@@ -223,12 +223,15 @@ def main():
         if 'totpSecret' in fields:
             steps.append('totp')
             status, url, page = browser.open(action, dict(fields, totp=totp(fields['totpSecret'].encode()), userLabel='lab'))
+        elif 'firstName' in fields:
+            steps.append('profile')
+            status, url, page = browser.open(action, dict(fields, firstName=fields['firstName'] or 'Lab', lastName=fields['lastName'] or 'Lab'))
         elif 'password-new' in page:
             steps.append('password')
             status, url, page = browser.open(action, dict(fields, **{'password-new': new_password, 'password-confirm': new_password}))
         else:
             raise AssertionError('Unexpected Keycloak page: %s %s fields=%s text=%s' % (status, url, sorted(fields), page_text(page)))
-    check('first_login_requires_new_password_and_totp', sorted(steps) == ['password', 'totp'], steps)
+    check('first_login_requires_new_password_and_totp', sorted(steps) == ['password', 'totp'], steps)  # no profile page: the installer fills the name
     check('keycloak_returns_to_panel', action == 'https://%s/auth/callback' % PANEL and 'code' in fields, (action, list(fields)))
     status, url, page = browser.open(action, fields)
     check('panel_session_opened', status == 200 and url == 'https://%s/' % PANEL, (status, url, page[:500]))
