@@ -5,6 +5,15 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Achados e alertas dos controles do Windows: BitLocker, Secure Boot, Área de
+  Trabalho Remota (com e sem NLA), SMBv1, contas internas, nível do UAC, saúde
+  do Defender (tempo real, assinaturas, adulteração, modo passivo) e Windows
+  Update (serviço desativado, mais de 35 dias sem instalar, pausado, pendências)
+  viram achados com gravidade e recomendação em português, entram na lista de
+  prioridades do painel e nos alertas por e-mail e webhook (que agora levam a
+  recomendação). Cada cartão da aba Segurança mostra o resultado da regra e a
+  gravidade. Nova versão de regras: o worker reanalisa o snapshot mais recente;
+  análises antigas continuam legíveis com o escopo que tinham.
 - Relatório de segurança em PDF por cliente: botão "Relatório PDF" no topo do
   painel (nome da empresa na capa é opcional). O servidor gera um PDF A4 com
   capa e indicadores, resumo executivo com os principais pontos de atenção e

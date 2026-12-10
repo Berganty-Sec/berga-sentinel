@@ -10,7 +10,8 @@ from uuid import uuid4
 import httpx
 import test_backend_analysis as analysis_fixtures
 import test_backend_processing as processing_fixtures
-from berga_sentinel.agent.models import CollectionStatus
+from berga_sentinel.agent.models import CollectionStatus, HARDENING_FIELDS
+from berga_sentinel.backend import analysis
 from berga_sentinel.backend.analysis import CentralRiskAnalyzer
 from berga_sentinel.backend.dashboard_api import create_dashboard_app
 from berga_sentinel.backend.dashboard_queries import DashboardReader
@@ -273,7 +274,12 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.seed(legacy)
         self.analyzer.analyze(self.principal, legacy.snapshot_id, reference_time=self.reference)
         result = next(r for r in (await self.get('analyses')).json()['items'] if r['snapshot_id'] == legacy.snapshot_id)
-        self.assertEqual(result['state'], 'completed')
+        # An old agent does not collect the hardening controls: partial, never presumed safe.
+        self.assertEqual(result['state'], 'partial')
+        hardening = [e for e in result['evaluations'] if e['evidence_kind'] not in analysis.LEGACY_SCOPE]
+        self.assertEqual(len(hardening), 8)
+        self.assertEqual({e['state'] for e in hardening}, {'missing'})
+        self.assertFalse(any(name in o['field'] for e in hardening for o in e['observations'] for name in HARDENING_FIELDS))
         legacy_paths = {o['field'] for o in result['security_observations']}
         self.assertIn('security.uac_enabled', legacy_paths)
         self.assertFalse(any(name in path for path in legacy_paths for name in HARDENING_FIELDS))
@@ -434,7 +440,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         item = replace(self.item, snapshot_id=str(uuid4()), security=replace(self.item.security,
             defender_enabled=unknown(self.item.security.defender_enabled),
             uac_enabled=unknown(self.item.security.uac_enabled),
-            firewall_status=unknown(self.item.security.firewall_status), firewall_profiles=()))
+            firewall_status=unknown(self.item.security.firewall_status), firewall_profiles=(),
+            **{name: None for name in HARDENING_FIELDS}), schema_version='1.0', agent_version='0.1.0')
         self.seed(item)
         self.analyzer.analyze(self.principal, item.snapshot_id, reference_time=self.reference)
         failed = replace(self.item, snapshot_id=str(uuid4()))

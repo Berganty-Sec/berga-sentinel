@@ -286,6 +286,24 @@ test('a pending restart or old signatures turn an otherwise healthy control into
   assert.ok(d.details.includes('Assinaturas de vírus atualizadas há 1 dia'),JSON.stringify(d.details));
   assert.deepEqual([uac2.tone,uac2.status],['alert','Ativado, mas administradores não recebem confirmação']);
 });
+test('each card shows the outcome and worst severity of the rules behind it',()=>{
+  const kinds=['windows.defender.antivirus_enabled','windows.defender.protection','windows.uac.enable_lua','windows.uac.admin_prompt',
+    'windows.firewall.disabled_profiles','windows.updates.status','windows.bitlocker.system_drive','windows.secure_boot.enabled',
+    'windows.remote_desktop.exposure','windows.smb1.enabled','windows.accounts.builtin'];
+  const id=k=>'posture.'+k.replaceAll('.','_');
+  const hits={'windows.bitlocker.system_drive':'Alta','windows.updates.status':'Baixa'};
+  const r=securityControls({security_observations:healthy(),
+    evaluations:kinds.map(k=>({evidence_kind:k,rule_id:id(k),state:k in hits?'finding':k==='windows.defender.protection'?'missing':'no_finding',observations:[]})),
+    findings:Object.entries(hits).map(([k,severity])=>({rule_id:id(k),severity}))});
+  const by=Object.fromEntries(r.controls.map(c=>[c.id,c.rule]));
+  assert.equal(by.bitlocker,'Regra avaliada · gerou achado (gravidade Alta)');
+  assert.equal(by.updates,'Regra avaliada · gerou achado (gravidade Baixa)');
+  assert.equal(by.defender,'Regra não avaliada por completo · Ausente');
+  for (const c of ['firewall','uac','secure_boot','remote_desktop','smb1','guest']) assert.equal(by[c],'Regra avaliada · sem achado',c);
+  // An analysis from before these rules keeps the indicative text.
+  const old=securityControls({security_observations:healthy(),evaluations:evaluations('no_finding')});
+  assert.equal(old.controls.find(c=>c.id==='bitlocker').rule,'Indicativo · análise anterior sem regra de achado');
+});
 test('older analyses without security observations fall back to rule evidence',()=>{
   const r=securityControls({evaluations:[{evidence_kind:'windows.defender.antivirus_enabled',state:'no_finding',observations:[sec('security.defender_enabled',true)]}]});
   assert.equal(r.controls[1].status,'Antivírus ativo');assert.equal(r.controls[1].tone,'unknown');

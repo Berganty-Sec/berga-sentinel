@@ -107,6 +107,181 @@ WINDOWS_RULES: dict[str, tuple[str, int, str, str]] = {
 }
 
 
+# Windows hardening controls (agent schema 1.1). The agent evidence importer derives
+# one condition keyword per control from the collected fields; only the conditions
+# listed here are findings, and any other value must be one of the known safe
+# conditions. Scores map to severity through the configured thresholds
+# (defaults 80/60/40/20), so >= 62 stays "Alta" after the 0.95 evidence confidence.
+HARDENING_SAFE_VALUES: dict[str, tuple[str, ...]] = {
+    "windows.bitlocker.system_drive": ("protected", "encrypting", "not_supported"),
+    "windows.secure_boot.enabled": ("enabled",),
+    "windows.remote_desktop.exposure": ("disabled",),
+    "windows.smb1.enabled": ("disabled",),
+    "windows.accounts.builtin": ("disabled",),
+    "windows.uac.admin_prompt": ("prompts", "uac_disabled"),
+    "windows.defender.protection": ("healthy", "antivirus_disabled"),
+    "windows.updates.status": ("current",),
+}
+HARDENING_RULES: dict[str, dict[str, tuple[str, int, str, str]]] = {
+    "windows.bitlocker.system_drive": {
+        "off": (
+            "BitLocker desligado no disco do sistema", 62,
+            "Ative o BitLocker no disco C: (Configurações > Privacidade e segurança > Criptografia do dispositivo, "
+            "ou Painel de Controle > Criptografia de Unidade de Disco BitLocker) e guarde a chave de recuperação "
+            "fora do computador.",
+            "O Windows informou que o disco do sistema não está criptografado; se o computador for perdido "
+            "ou roubado, os arquivos podem ser lidos retirando o disco.",
+        ),
+        "suspended": (
+            "BitLocker suspenso no disco do sistema", 62,
+            "Retome a proteção do BitLocker no disco C: (Gerenciar BitLocker > Retomar proteção).",
+            "O Windows informou que a proteção BitLocker do disco do sistema está pausada; enquanto isso a "
+            "chave fica acessível e o disco pode ser lido.",
+        ),
+        "decrypting": (
+            "BitLocker sendo removido do disco do sistema", 62,
+            "Confirme se a remoção da criptografia foi autorizada; se não foi, ative o BitLocker de novo.",
+            "O Windows informou que o disco do sistema está sendo descriptografado.",
+        ),
+    },
+    "windows.secure_boot.enabled": {
+        "disabled": (
+            "Inicialização segura (Secure Boot) desativada", 45,
+            "Ative o Secure Boot nas configurações UEFI do computador, depois de confirmar que o sistema "
+            "inicia em modo UEFI.",
+            "O Windows informou que o Secure Boot está desligado; programas maliciosos podem carregar "
+            "antes do Windows.",
+        ),
+    },
+    "windows.remote_desktop.exposure": {
+        "enabled_without_nla": (
+            "Área de Trabalho Remota ligada sem autenticação prévia (NLA)", 75,
+            "Desligue a Área de Trabalho Remota se ninguém precisa dela; se precisar, exija autenticação no "
+            "nível da rede (NLA) e não a exponha diretamente à internet.",
+            "O registro do Windows informou acesso remoto permitido sem exigir NLA, o que deixa a tela de "
+            "login exposta a ataques pela rede.",
+        ),
+        "enabled": (
+            "Área de Trabalho Remota ligada", 50,
+            "Desligue a Área de Trabalho Remota se ninguém precisa acessar este computador remotamente; se "
+            "precisar, restrinja quem pode entrar e não a exponha diretamente à internet.",
+            "O registro do Windows informou que conexões de Área de Trabalho Remota são aceitas; ela é "
+            "um alvo comum de tentativas de senha e ransomware.",
+        ),
+    },
+    "windows.smb1.enabled": {
+        "enabled": (
+            "Compartilhamento antigo (SMBv1) ativado", 70,
+            "Desative o SMBv1 (Recursos do Windows > Suporte para Compartilhamento de Arquivos SMB 1.0/CIFS) "
+            "depois de confirmar que nenhum equipamento antigo depende dele.",
+            "O Windows informou o protocolo SMBv1 ativado; ele foi usado por ransomware como o WannaCry.",
+        ),
+    },
+    "windows.accounts.builtin": {
+        "guest_and_admin": (
+            "Contas internas Convidado e Administrador ativadas", 65,
+            "Desative a conta Convidado e o Administrador interno; use contas nomeadas com senha forte.",
+            "O Windows informou as duas contas internas ativadas; elas são alvos conhecidos de ataque.",
+        ),
+        "guest": (
+            "Conta Convidado ativada", 62,
+            "Desative a conta Convidado (Gerenciamento do Computador > Usuários e Grupos Locais).",
+            "O Windows informou a conta Convidado ativada; ela permite entrar sem uma conta própria.",
+        ),
+        "admin": (
+            "Administrador interno ativado", 50,
+            "Desative o Administrador interno e use uma conta nomeada com permissão de administrador.",
+            "O Windows informou o Administrador interno ativado; o nome é conhecido e alvo comum de "
+            "tentativas de senha.",
+        ),
+    },
+    "windows.uac.admin_prompt": {
+        "silent": (
+            "UAC eleva permissões de administrador sem perguntar", 55,
+            "Volte o nível do UAC para o padrão do Windows (notificar quando programas tentarem fazer "
+            "alterações).",
+            "O UAC está ligado, mas configurado para elevar administradores sem confirmação, o que permite "
+            "a programas maliciosos ganhar permissão total sem aviso.",
+        ),
+    },
+    "windows.defender.protection": {
+        "realtime_off": (
+            "Proteção em tempo real do Defender desligada", 70,
+            "Ligue a proteção em tempo real (Segurança do Windows > Proteção contra vírus e ameaças).",
+            "O Defender está no controle do computador, mas informou a proteção em tempo real desligada.",
+        ),
+        "signatures_stale": (
+            "Assinaturas do Defender desatualizadas", 55,
+            "Atualize as definições de vírus (Segurança do Windows > Atualizações de proteção) e verifique "
+            "por que a atualização automática parou.",
+            "As assinaturas de vírus do Defender tinham mais de 7 dias na data da coleta.",
+        ),
+        "tamper_off": (
+            "Proteção contra adulteração do Defender desligada", 45,
+            "Ligue a proteção contra adulteração (Segurança do Windows > Proteção contra vírus e ameaças > "
+            "Gerenciar configurações).",
+            "O Defender informou a proteção contra adulteração desligada; um programa malicioso pode "
+            "desativar o antivírus.",
+        ),
+        "passive": (
+            "Defender em modo passivo (outro antivírus no controle)", 15,
+            "Confirme que o outro antivírus instalado é o aprovado pela organização e está atualizado.",
+            "O Defender informou modo passivo; a proteção depende de outro produto que o Sentinel não avalia.",
+        ),
+    },
+    "windows.updates.status": {
+        "service_disabled": (
+            "Serviço Windows Update desativado", 70,
+            "Volte o tipo de inicialização do serviço Windows Update para Manual e confirme que o "
+            "computador volta a receber atualizações.",
+            "O serviço Windows Update está desativado; o computador não recebe correções de segurança.",
+        ),
+        "stale": (
+            "Atualizações do Windows paradas há mais de 35 dias", 65,
+            "Abra o Windows Update, instale as atualizações e reinicie; verifique por que a instalação "
+            "automática parou.",
+            "A última instalação de atualizações registrada pelo Windows foi há mais de 35 dias da coleta.",
+        ),
+        "paused": (
+            "Atualizações do Windows pausadas", 50,
+            "Retome as atualizações no Windows Update, a menos que a pausa tenha sido combinada.",
+            "O Windows informou as atualizações pausadas na data da coleta.",
+        ),
+        "pending": (
+            "Atualizações do Windows aguardando instalação ou reinício", 35,
+            "Instale as atualizações disponíveis e reinicie o computador para concluí-las.",
+            "O Windows informou atualizações baixadas sem instalar ou um reinício pendente.",
+        ),
+    },
+}
+
+
+def _hardening_state(evidence_kind: str) -> RuleEvaluator:
+    conditions, safe = HARDENING_RULES[evidence_kind], HARDENING_SAFE_VALUES[evidence_kind]
+
+    def evaluate(_result: AuditResult, device: Device | None, evidence: Evidence):
+        value = evidence.value.strip()
+        if value in safe:
+            return
+        if value not in conditions:
+            yield _finding(
+                "Estado de segurança Windows não pôde ser interpretado",
+                "Confirme manualmente o estado do controle e revise o log técnico da coleta.",
+                "Verificação Windows", 10, evidence,
+                "O valor retornado não correspondeu ao formato esperado; nenhum estado inseguro foi presumido.",
+                f"posture.windows.unreadable:{evidence_kind}",
+                _context(device, collection_source=evidence.source),
+            )
+            return
+        title, score, recommendation, justification = conditions[value]
+        yield _finding(
+            title, recommendation, "Postura Windows", score, evidence, justification,
+            f"posture.{evidence_kind.replace('.', '_')}",
+            _context(device, collection_source=evidence.source, observed_value=value),
+        )
+    return evaluate
+
+
 def _windows_state(evidence_kind: str) -> RuleEvaluator:
     title, score, recommendation, justification = WINDOWS_RULES[evidence_kind]
 
@@ -179,6 +354,8 @@ for _kind, _evaluator in (
     )
 for _kind in WINDOWS_RULES:
     DEFAULT_RULES.register(f"posture.{_kind.replace('.', '_')}", _kind, _windows_state(_kind))
+for _kind in HARDENING_RULES:
+    DEFAULT_RULES.register(f"posture.{_kind.replace('.', '_')}", _kind, _hardening_state(_kind))
 DEFAULT_RULES.register("posture.windows.collection_error", "windows.*.error", _windows_error)
 DEFAULT_RULES.register("posture.windows.local_checks_unavailable", "windows.not_available",
                        _windows_not_available)
