@@ -8,7 +8,10 @@ root key never goes to the repository, the server or any online machine:
   leaves it. Only the DNS name given here goes into the certificate.
 - ``sign-agents`` signs the agents' CSRs from the fleet manifest without
   touching the backend database; the server registers the public certificates
-  afterwards with ``registry register``.
+  afterwards with ``registry register`` (or ``registry register-signed`` for a
+  whole output folder). With ``--requests-dir`` it signs the requests that the
+  Windows agent package left in a folder (``<agent_id>.json`` + ``.csr``) and
+  moves them to ``processados`` so the next batch does not sign them again.
 
 Agent and server certificates are issued directly by the root, because the
 NGINX template verifies clients with ``ssl_verify_depth 1``. This CA is
@@ -26,7 +29,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from berga_sentinel.backend.registry import _check_ca, _client_public_key, _issue, _load_manifest
+from berga_sentinel.agent.models import canonical_uuid
+from berga_sentinel.backend.registry import MAX_BATCH, _check_ca, _client_public_key, _issue, _load_manifest
 from berga_sentinel.mtls_lab.pki import dns_name
 
 ROOT_KEY_BITS = 4096
@@ -169,6 +173,37 @@ def sign_agents(root, key, requests, *, days=365, clock=None):
     return issued
 
 
+REQUEST_KEYS = {'client_id', 'endpoint_id', 'agent_id', 'csr_file'}
+
+
+def load_requests_dir(directory):
+    """Pending requests written by the Windows agent package: <agent_id>.json beside <agent_id>.csr.
+
+    Returns (requests, files): the requests for sign_agents and the files to move once signed.
+    """
+    directory = Path(directory)
+    requests, files = [], []
+    for path in sorted(directory.glob('*.json')):
+        item = json.loads(path.read_text(encoding='utf-8-sig'))
+        if not isinstance(item, dict) or not REQUEST_KEYS <= set(item) or set(item) - REQUEST_KEYS - {'hostname'}:
+            raise ValueError('Request needs client_id, endpoint_id, agent_id and csr_file')
+        for key in ('client_id', 'endpoint_id', 'agent_id'):
+            if not isinstance(item[key], str) or canonical_uuid(item[key]) != item[key]:
+                raise ValueError('Request identifiers must be canonical UUIDs')
+        if path.stem != item['agent_id'] or item['csr_file'] != item['agent_id'] + '.csr':
+            raise ValueError('Request files must be named after the agent')
+        if 'hostname' in item and (not isinstance(item['hostname'], str) or len(item['hostname']) > 255):
+            raise ValueError('Invalid hostname')
+        csr = directory / item['csr_file']
+        requests.append({k: item[k] for k in ('client_id', 'endpoint_id', 'agent_id')} | {'csr': csr.read_bytes()})
+        files += [path, csr]
+    if not requests:
+        raise ValueError('No pending requests')
+    if len(requests) > MAX_BATCH:
+        raise ValueError('Too many requests for one batch')
+    return requests, files
+
+
 def _new_passphrase():
     first = getpass.getpass('New root passphrase (not logged): ').encode()
     if getpass.getpass('Repeat the root passphrase: ').encode() != first:
@@ -193,7 +228,10 @@ def main(argv=None):
     server.add_argument('--days', type=int, default=MAX_LEAF_DAYS)
     agents = commands.add_parser('sign-agents', help='Sign agent CSRs from the fleet manifest')
     agents.add_argument('--ca-dir', type=Path, required=True)
-    agents.add_argument('--manifest', type=Path, required=True)
+    source = agents.add_mutually_exclusive_group(required=True)
+    source.add_argument('--manifest', type=Path)
+    source.add_argument('--requests-dir', type=Path,
+                        help='Folder with the requests left by the agent package (<agent_id>.json + .csr)')
     agents.add_argument('--output', type=Path, required=True, help='New directory for public certificates')
     agents.add_argument('--days', type=int, default=365)
     args = parser.parse_args(argv)
@@ -212,12 +250,22 @@ def main(argv=None):
             print(json.dumps({'server_names': args.server_name, 'sha256_fingerprint': _fingerprint(certificate),
                               'not_after': certificate.not_valid_after_utc.isoformat()}, indent=2))
             return
-        issued = sign_agents(ca, key, _load_manifest(args.manifest), days=args.days)
+        if args.manifest is not None:
+            requests, files = _load_manifest(args.manifest), []
+        else:
+            requests, files = load_requests_dir(args.requests_dir)
+        issued = sign_agents(ca, key, requests, days=args.days)
         args.output.mkdir(mode=0o700)
         for entry in issued:
             _write_new(args.output / (entry['agent_id'] + '.pem'), entry['certificate'])
         summary = [{k: v for k, v in entry.items() if k != 'certificate'} for entry in issued]
         _write_new(args.output / 'enrollment.json', json.dumps(summary, indent=2).encode())
+        _write_new(args.output / 'ca.pem', ca.public_bytes(serialization.Encoding.PEM))
+        if files:
+            done = args.requests_dir / 'processados'
+            done.mkdir(exist_ok=True)
+            for path in files:
+                path.replace(done / path.name)
         print(json.dumps({'status': 'signed', 'agents': len(issued)}))
     except (OSError, ValueError, TypeError, x509.ExtensionNotFound):
         parser.exit(1, 'CA operation failed; nothing was overwritten. Check inputs and passphrase.\n')
