@@ -1,4 +1,4 @@
-import {label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection} from './core.js';
+import {label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer} from './core.js';
 
 const root=document.getElementById('app');
 const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
@@ -354,7 +354,7 @@ function securityPriorities() {
 }
 
 function sessionView() {
-  return [card('Sessão do operador',el('div',{},el('p',{class:'mono'},s.session?.operator_id),el('p',{},`Expira em ${date(s.session?new Date(s.session.expires_at*1000).toISOString():null)}`),el('p',{class:'muted'},'Autenticação OIDC no gateway. Credenciais e tokens não são enviados ao JavaScript.'),logout())),
+  return [card('Sessão do operador',el('div',{},el('p',{class:'mono'},s.session?.operator_id),el('p',{},'Sessão válida enquanto houver uma aba do painel aberta. Ao fechar todas as abas, um novo login é solicitado.'),el('p',{class:'muted'},`Limite de segurança: ${date(s.session?new Date(s.session.expires_at*1000).toISOString():null)}`),el('p',{class:'muted'},'Autenticação OIDC no gateway. Credenciais e tokens não são enviados ao JavaScript.'),logout())),
     card('Clientes autorizados',table(['Cliente','Permissões de leitura'],s.clients.map(c=>el('tr',{},el('td',{},button(c.client_id,()=>selectClient(c.client_id))),el('td',{},c.permissions.join(', ')))))),
     card('Atualização automática',el('label',{},'Intervalo de consulta',el('select',{id:'poll',onchange:e=>{poller.interval=Number(e.target.value)*1000;restart();}},[10,30,60].map(n=>el('option',{value:n,selected:poller.interval===n*1000},`${n} segundos`)))) )];
 }
@@ -383,4 +383,16 @@ function render() {
 window.addEventListener('pagehide',()=>poller.stop());
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&s.scopeOpen){s.scopeOpen=false;render();document.getElementById('scope-toggle')?.focus();}});
 matchMedia('(max-width:600px)').addEventListener('change',()=>{if(s.view==='overview')render();});
-render();poller.start();
+const peer=tabPeer(typeof BroadcastChannel==='function'?new BroadcastChannel('berga-sentinel-tab'):null,sessionStorage);
+async function boot() {
+  render();
+  let session;
+  try { session=await readJSON('/ui/session',AbortSignal.timeout(15000)); }
+  catch(error) { if(error instanceof APIError&&error.status===401) return expired(); poller.start(); return; }
+  if(await claimTab(sessionStorage,session,peer.ask)) { s.session=session; poller.start(); return; }
+  // Every tab was closed since this login: end it here and ask for credentials again.
+  root.replaceChildren(el('p',{class:'loading'},'A aba do painel foi fechada. Solicitando novo login…'));
+  try { await fetch('/auth/logout',{method:'POST',credentials:'same-origin',redirect:'manual',signal:AbortSignal.timeout(15000),body:new URLSearchParams({csrf:session.csrf})}); } catch {}
+  location.assign('/auth/login');
+}
+boot();

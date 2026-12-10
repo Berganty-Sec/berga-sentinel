@@ -197,6 +197,25 @@ export function observationValue(o) {
   if (path==='inventory.interfaces_status') return `${value} ${value===1?'adaptador':'adaptadores'}`;
   return String(value);
 }
+// The login lasts while at least one dashboard tab stays open. A tab keeps a
+// marker in sessionStorage (gone when the tab closes); a new tab is accepted
+// only if it is the page of a fresh login or another open tab vouches for it.
+export const TAB_MARKER='berga-sentinel-tab';
+export async function claimTab(storage, session, askPeer) {
+  try { if(storage.getItem(TAB_MARKER)) return true; } catch { return false; }
+  if(session?.new_login===true || await askPeer()) { storage.setItem(TAB_MARKER,'1'); return true; }
+  return false;
+}
+export function tabPeer(channel, storage, wait=500, setTimer=setTimeout, clearTimer=clearTimeout) {
+  if(!channel) return {ask:()=>Promise.resolve(false)};
+  channel.addEventListener('message',event=>{ try { if(event.data==='ping'&&storage.getItem(TAB_MARKER)) channel.postMessage('pong'); } catch {} });
+  return {ask:()=>new Promise(resolve=>{
+    const done=value=>{clearTimer(timer);channel.removeEventListener('message',listen);resolve(value);};
+    const listen=event=>{if(event.data==='pong')done(true);};
+    const timer=setTimer(()=>done(false),wait);
+    channel.addEventListener('message',listen);channel.postMessage('ping');
+  })};
+}
 
 // Grouped endpoint profile: one entry per disk/adapter instead of one row per property.
 // Only "ok" values are shown as facts; every other status stays visible as a gap.

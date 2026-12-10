@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE} from './core.js';
+import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -137,6 +137,34 @@ test('inventory values are readable and field paths are named',()=>{
  assert.equal(fieldLabel('inventory.disks[1].free_bytes'),'Disco 2 · espaço livre');
  assert.equal(fieldLabel('inventory.interfaces[0].description'),'Adaptador 1 · descrição');
  assert.equal(fieldLabel('inventory.unknown_field'),'inventory.unknown_field');
+});
+function memoryStorage(){const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v))};}
+function bus(){const listeners=new Set();return ()=>{const own=new Set();return {addEventListener:(_,f)=>{own.add(f);listeners.add([own,f]);},removeEventListener:(_,f)=>{own.delete(f);},postMessage:data=>{for(const [set,f] of listeners) if(set!==own&&set.has(f)) f({data});}};};}
+test('login survives reload and other open tabs but not closing every tab',async()=>{
+ const never=()=>{throw new Error('peer asked');};
+ const fresh=memoryStorage();
+ assert.equal(await claimTab(fresh,{new_login:true},never),true);
+ assert.equal(fresh.getItem(TAB_MARKER),'1');
+ assert.equal(await claimTab(fresh,{new_login:false},never),true); // reload of the same tab
+ const reopened=memoryStorage();
+ assert.equal(await claimTab(reopened,{new_login:false},async()=>false),false);
+ assert.equal(reopened.getItem(TAB_MARKER),null);
+ const vouched=memoryStorage();
+ assert.equal(await claimTab(vouched,{new_login:false},async()=>true),true);
+ const broken={getItem(){throw new Error('denied');},setItem(){}};
+ assert.equal(await claimTab(broken,{new_login:true},never),false);
+});
+test('only a marked open tab vouches for a new tab',async()=>{
+ const channel=bus();const timers=[];
+ const fakeTimer=(f)=>{timers.push(f);return timers.length;};
+ const openTab=memoryStorage();openTab.setItem(TAB_MARKER,'1');
+ tabPeer(channel(),openTab);
+ assert.equal(await tabPeer(channel(),memoryStorage(),500,fakeTimer,()=>{}).ask(),true);
+ const lonely=bus();const unmarked=memoryStorage();tabPeer(lonely(),unmarked);
+ const pending=tabPeer(lonely(),memoryStorage(),500,fakeTimer,()=>{}).ask();
+ timers.at(-1)();
+ assert.equal(await pending,false);
+ assert.equal(await tabPeer(null,memoryStorage()).ask(),false);
 });
 test('inventory profile groups each disk and adapter into one entry',()=>{
  const ok=(field,value)=>({field,value,status:'ok',source:'CIM'});

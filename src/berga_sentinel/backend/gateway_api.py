@@ -107,9 +107,9 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
         with readonly._connection() as db:
             return resolve_operator(db, session['issuer'], session['subject'])
 
-    async def authenticate(request):
+    async def authenticate(request, *, claim=False):
         session_id = cookie(request, SESSION_COOKIE)
-        session = await run_in_threadpool(state.get, session_id)
+        session = await run_in_threadpool(lambda: state.get(session_id, claim=claim))
         if session is None:
             raise UnauthorizedOperator('Authentication required')
         try:
@@ -173,12 +173,15 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
 
     @app.get('/ui/session')
     async def ui_session(request: Request):
-        session = await authenticate(request)
         if request.query_params or not browser_origin(request):
+            await authenticate(request)
             return error('invalid_request', 403)
+        session = await authenticate(request, claim=True)
         context = await run_in_threadpool(operator, session)
+        # new_login lets the page tell its own fresh login apart from a reopened tab.
         return JSONResponse({'schema_version': 'gateway-ui.v1', 'operator_id': context.operator_id,
-                             'expires_at': session['expires'], 'csrf': session['csrf'], 'poll_seconds': 10})
+                             'expires_at': session['deadline'], 'idle_seconds': config.idle_seconds,
+                             'new_login': session['new_login'], 'csrf': session['csrf'], 'poll_seconds': 10})
 
     @app.get('/assets/{name}')
     async def asset(request: Request, name: str):
@@ -216,8 +219,8 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
                 await run_in_threadpool(operator, {'issuer': identity.issuer, 'subject': identity.subject})
                 session_id, session = await run_in_threadpool(state.create, identity, flow)
                 response = RedirectResponse('/', status_code=303)
-                response.set_cookie(SESSION_COOKIE, session_id, secure=True, httponly=True, samesite='lax', path='/',
-                                    max_age=max(1, int(session['expires'] - clock())))
+                # Browser-session cookie (no Max-Age): the server enforces idle and absolute limits.
+                response.set_cookie(SESSION_COOKIE, session_id, secure=True, httponly=True, samesite='lax', path='/')
             except (OIDCRejected, UnauthorizedOperator):
                 response = error('authentication_required', 401)
             except OIDCUnavailable:

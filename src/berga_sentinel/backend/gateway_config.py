@@ -39,7 +39,12 @@ class GatewayConfig:
     gateway_secret: str
     session_key: bytes
     environment: str = 'production'
-    session_seconds: int = 600
+    # Absolute upper bound of one dashboard login. The dashboard itself asks for a
+    # new login as soon as the operator opens it again after closing every tab.
+    session_seconds: int = 43200
+    # Server-side backstop: an open tab polls the gateway, so a session that sees
+    # no request for this long belongs to closed tabs and is ended.
+    idle_seconds: int = 600
     flow_seconds: int = 120
     jwks_cache_seconds: int = 300
     jwks_refresh_seconds: int = 15
@@ -66,12 +71,15 @@ class GatewayConfig:
             raise ValueError('Credentials must be distinct')
         if self.environment not in {'production', 'laboratory'}:
             raise ValueError('Explicit environment required')
-        for name, lower, upper in (('session_seconds', 30, 900), ('flow_seconds', 30, 300),
+        for name, lower, upper in (('session_seconds', 300, 86400), ('idle_seconds', 120, 3600),
+                                   ('flow_seconds', 30, 300),
                                    ('jwks_cache_seconds', 30, 3600), ('jwks_refresh_seconds', 1, 300),
                                    ('max_response_bytes', 8192, 1024 * 1024),
                                    ('agent_interval_seconds', 60, 86400)):
             if type(getattr(self, name)) is not int or not lower <= getattr(self, name) <= upper:
                 raise ValueError('Invalid gateway bound')
+        if self.idle_seconds > self.session_seconds:
+            raise ValueError('Idle bound exceeds session bound')
         if self.jwks_refresh_seconds > self.jwks_cache_seconds:
             raise ValueError('Invalid JWKS refresh policy')
         if type(self.request_timeout_seconds) not in (int, float) or not math.isfinite(self.request_timeout_seconds) or not 0.1 <= self.request_timeout_seconds <= 30:
@@ -131,7 +139,7 @@ def load_config(path):
     raw = strict_json(private_file(path))
     allowed = {'issuer', 'client_id', 'redirect_uri', 'database', 'api_socket',
                'client_secret_file', 'gateway_secret_file', 'session_key_file', 'environment',
-               'session_seconds', 'flow_seconds', 'jwks_cache_seconds', 'jwks_refresh_seconds',
+               'session_seconds', 'idle_seconds', 'flow_seconds', 'jwks_cache_seconds', 'jwks_refresh_seconds',
                'request_timeout_seconds', 'max_response_bytes', 'tls_certificate_file', 'tls_key_file', 'cursor_key_file', 'oidc_ca_file',
                'agent_interval_seconds'}
     if not isinstance(raw, dict) or not raw.keys() <= allowed:

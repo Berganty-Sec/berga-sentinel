@@ -114,6 +114,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.json()['items'][0]['findings']), 2)
         self.assertEqual(result.json()['items'][0]['rules_version'], self.analyzer.rules_version)
         self.assertIsNotNone(self.lab.last_verifier)
+        # Each dashboard login asks the provider for credentials/2FA again.
+        self.assertEqual(self.lab.last_authorization['prompt'], 'login')
+        self.assertEqual(self.lab.last_authorization['max_age'], str(self.config.flow_seconds))
         self.assertEqual(self.lab.token_reads, 1)
         self.assertEqual((await self.browser.get(self.path(principal=self.other))).status_code, 404)
         self.assertNotIn(self.lab.last_token, response.text + str(response.headers))
@@ -260,12 +263,63 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('LAB-UNAVAILABLE', response.text)
         self.assertEqual((await self.browser.get(self.path())).status_code, 401)
 
-    async def test_existing_session_survives_idp_outage_until_absolute_expiry(self):
+    async def test_existing_session_survives_idp_outage_until_idle_expiry(self):
         await self.login()
         self.lab.unavailable = True
         self.assertEqual((await self.browser.get(self.path())).status_code, 200)
-        self.tick += 301
+        self.tick += self.config.idle_seconds + 1
         self.assertEqual((await self.browser.get(self.path())).status_code, 401)
+
+    async def test_open_tab_keeps_session_past_id_token_until_absolute_bound(self):
+        await self.login()
+        token = self.browser.cookies.get(SESSION_COOKIE)
+        deadline = self.state.get(token)['deadline']
+        self.assertEqual(deadline, self.tick + self.config.session_seconds)
+        start = self.tick
+        # A polling tab outlives the 300 s ID token and slides only the idle bound.
+        while self.tick + 60 < start + self.config.session_seconds:
+            self.tick += 60
+            self.assertEqual((await self.browser.get(self.path())).status_code, 200)
+            session = self.state.get(token)
+            self.assertEqual(session['deadline'], deadline)
+            self.assertLessEqual(session['expires'], deadline)
+        self.tick = deadline
+        self.assertEqual((await self.browser.get(self.path())).status_code, 401)
+        self.assertIsNone(self.state.get(token))
+
+    async def test_closed_tabs_end_session_after_idle_bound(self):
+        await self.login()
+        token = self.browser.cookies.get(SESSION_COOKIE)
+        self.tick += self.config.idle_seconds - 1
+        self.assertEqual((await self.browser.get(self.path())).status_code, 200)
+        self.tick += self.config.idle_seconds - 1
+        self.assertEqual((await self.browser.get(self.path())).status_code, 200)
+        self.tick += self.config.idle_seconds
+        self.assertEqual((await self.browser.get(self.path())).status_code, 401)
+        self.assertIsNone(self.state.get(token))
+
+    async def test_new_login_is_reported_once_and_cookie_dies_with_browser(self):
+        response = await self.login()
+        session_cookie = next(c for c in response.headers.get_list('set-cookie') if c.startswith(SESSION_COOKIE))
+        self.assertNotIn('max-age', session_cookie.lower())
+        self.assertNotIn('expires', session_cookie.lower())
+        first = (await self.browser.get('/ui/session')).json()
+        self.assertIs(first['new_login'], True)
+        self.assertEqual(first['idle_seconds'], self.config.idle_seconds)
+        self.assertEqual(first['expires_at'], self.tick + self.config.session_seconds)
+        for _ in range(2):
+            self.assertIs((await self.browser.get('/ui/session')).json()['new_login'], False)
+        # A rejected request does not consume the one-time flag of a fresh login.
+        await self.login()
+        self.assertEqual((await self.browser.get('/ui/session', headers={'Sec-Fetch-Site': 'cross-site'})).status_code, 403)
+        self.assertIs((await self.browser.get('/ui/session')).json()['new_login'], True)
+
+    async def test_stale_provider_authentication_cannot_start_session(self):
+        self.lab.overrides = {'auth_time': self.tick - self.config.flow_seconds - 31}
+        fields = await self.flow()
+        self.assertEqual((await self.browser.post('/auth/callback', data=fields)).status_code, 401)
+        self.lab.overrides = {'auth_time': self.tick - self.config.flow_seconds}
+        await self.login()
 
     async def test_cookies_have_secure_flags_and_no_javascript_oidc_tokens(self):
         start = await self.browser.get('/auth/login')
@@ -362,10 +416,17 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_session_tampering_and_future_request_do_not_extend_expiry(self):
         await self.login()
         token = self.browser.cookies.get(SESSION_COOKIE)
-        old = self.state.get(token)['expires']
+        old = self.state.get(token)
         self.tick += 10
         await self.browser.get(self.path())
-        self.assertEqual(self.state.get(token)['expires'], old)
+        self.assertEqual(self.state.get(token)['expires'], old['expires'])
+        self.tick += 100
+        await self.browser.get(self.path())
+        self.assertEqual(self.state.get(token)['expires'], self.tick + self.config.idle_seconds)
+        self.assertEqual(self.state.get(token)['deadline'], old['deadline'])
+        with self.repository._connection() as db:
+            db.execute('UPDATE gateway_sessions SET expires=? WHERE session_hash=?', (old['deadline'] + 999, token_hash(token)))
+        self.assertIsNone(self.state.get(token))
         with self.repository._connection() as db:
             db.execute('UPDATE gateway_sessions SET body=? WHERE session_hash=?', (b'FICTITIOUS tampering', token_hash(token)))
         self.assertEqual((await self.browser.get(self.path())).status_code, 401)
@@ -379,6 +440,8 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_configuration_and_runtime_do_not_have_insecure_fallback(self):
         for options in ({'issuer': 'http://idp.example.test'}, {'redirect_uri': 'https://gateway.example.test/other'},
                         {'session_key': b'short'}, {'client_secret': 'short'}, {'session_seconds': 0},
+                        {'session_seconds': 86401}, {'idle_seconds': 119}, {'idle_seconds': 3601},
+                        {'session_seconds': 600, 'idle_seconds': 900},
                         {'session_key': bytes.fromhex(self.config.gateway_secret)}):
             with self.assertRaises(ValueError):
                 replace(self.config, **options)

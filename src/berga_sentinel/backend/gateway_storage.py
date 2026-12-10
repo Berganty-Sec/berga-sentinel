@@ -116,12 +116,15 @@ class GatewayState:
         return flow
 
     def create(self, identity, flow):
+        # The ID token only proves this login; the dashboard session then lives while
+        # a tab keeps using it (idle_seconds), never past session_seconds.
         now = self.clock()
-        session_id = opaque()
-        session = {'issuer': identity.issuer, 'subject': identity.subject, 'csrf': opaque(),
-                   'expires': min(identity.expires_at, now + self.config.session_seconds)}
-        if session['expires'] <= now:
+        if identity.expires_at <= now:
             raise ValueError('Expired identity')
+        session_id = opaque()
+        deadline = now + self.config.session_seconds
+        session = {'issuer': identity.issuer, 'subject': identity.subject, 'csrf': opaque(),
+                   'expires': min(now + self.config.idle_seconds, deadline), 'deadline': deadline, 'claimed': False}
         with self.repository._connection() as db:
             db.execute('BEGIN IMMEDIATE')
             require_gateway_schema(db)
@@ -135,22 +138,49 @@ class GatewayState:
             db.commit()
         return session_id, session
 
-    def get(self, session_id):
+    def _read(self, db, digest, now):
+        row = db.execute('SELECT * FROM gateway_sessions WHERE session_hash=? AND expires>?', (digest, now)).fetchone()
+        if row is None:
+            return None, None
+        value = self._decrypt(row['body'], 'session')
+        if (not isinstance(value, dict) or set(value) != {'issuer', 'subject', 'csrf', 'expires', 'deadline', 'claimed'}
+                or value['expires'] != row['expires'] or value['issuer'] != self.config.issuer
+                or type(value['deadline']) not in (int, float) or not value['expires'] <= value['deadline']
+                or type(value['claimed']) is not bool
+                or not isinstance(value['subject'], str) or token_hash(value['csrf']) is None):
+            return None, None
+        return row, value
+
+    def get(self, session_id, *, claim=False):
+        """Return the live session and slide its idle deadline (never past the absolute one).
+
+        With claim=True the result carries new_login: true exactly once, for the first
+        dashboard page after the login callback; later pages and tabs get false.
+        """
         digest = token_hash(session_id)
         if digest is None:
             return None
+        now = self.clock()
         with DashboardRepository(self.config.database)._connection() as db:
             require_gateway_schema(db)
-            row = db.execute('SELECT * FROM gateway_sessions WHERE session_hash=? AND expires>?',
-                (digest, self.clock())).fetchone()
-        if row is None:
+            _, value = self._read(db, digest, now)
+        if value is None:
             return None
-        value = self._decrypt(row['body'], 'session')
-        if (not isinstance(value, dict) or set(value) != {'issuer', 'subject', 'csrf', 'expires'}
-                or value['expires'] != row['expires'] or value['issuer'] != self.config.issuer
-                or not isinstance(value['subject'], str) or token_hash(value['csrf']) is None):
-            return None
-        return value
+        expires = min(now + self.config.idle_seconds, value['deadline'])
+        if expires - value['expires'] < 30 and not (claim and not value['claimed']):
+            return dict(value, new_login=False) if claim else value
+        with self.repository._connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            require_gateway_schema(db)
+            row, value = self._read(db, digest, now)
+            if value is None:
+                return None
+            new_login = claim and not value['claimed']
+            value = dict(value, expires=max(value['expires'], expires), claimed=value['claimed'] or claim)
+            db.execute('UPDATE gateway_sessions SET expires=?, body=? WHERE session_hash=?',
+                (value['expires'], self._encrypt(value, 'session'), digest))
+            db.commit()
+        return dict(value, new_login=new_login) if claim else value
 
     def invalidate(self, session_id):
         with self.repository._connection() as db:
