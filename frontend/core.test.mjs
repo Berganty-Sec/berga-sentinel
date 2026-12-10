@@ -210,7 +210,9 @@ const healthy=()=>[sec('security.active_profiles[0]','Private'),sec('security.ac
   sec('security.firewall_status',3),sec('security.uac_enabled',true),sec('security.updates_last_install','2026-12-05T12:00:00+00:00'),sec('security.updates_service_state','Stopped'),
   sec('security.defender_signature_updated','2026-12-09T20:00:00+00:00'),sec('security.defender_tamper_protected',true),sec('security.bitlocker_system_drive',1),
   sec('security.secure_boot_enabled',true),sec('security.remote_desktop_enabled',false),sec('security.remote_desktop_nla',true),sec('security.reboot_pending',false),
-  sec('security.guest_account_enabled',false),sec('security.smb1_enabled',false)];
+  sec('security.guest_account_enabled',false),sec('security.smb1_enabled',false),
+  sec('security.updates_pending_count',0),sec('security.updates_last_search','2026-12-10T06:00:00+00:00'),sec('security.defender_running_mode','Normal'),
+  sec('security.uac_admin_prompt',5),sec('security.uac_secure_desktop',true),sec('security.updates_service_start','Manual')];
 const evaluations=state=>['windows.defender.antivirus_enabled','windows.uac.enable_lua','windows.firewall.disabled_profiles'].map(k=>({evidence_kind:k,state,observations:[]}));
 test('security controls show each Windows control state, not only findings',()=>{
   const r=securityControls({security_observations:healthy(),evaluations:evaluations('no_finding')});
@@ -227,6 +229,8 @@ test('security controls show each Windows control state, not only findings',()=>
   assert.ok(def.details.includes('Proteção contra adulteração: ativada'));
   assert.deepEqual([bl.status,sb.status,rdp.status,smb.status,guest.status],['Ativada','Ativada','Desativada','Desativado','Desativada']);
   assert.ok(upd.details.includes('Reinício pendente: não'));
+  assert.ok(upd.details.includes('Disponíveis sem instalar: 0'));
+  assert.ok(upd.details.includes('Última busca do Windows: 10/12/2026'));
   assert.equal(uac.status,'Ativado');
   assert.equal(upd.status,'Atualização instalada há 4 dias');
   assert.ok(upd.details.includes('Última instalação: 05/12/2026'));
@@ -260,6 +264,18 @@ test('a pending restart or old signatures turn an otherwise healthy control into
   const def=r.controls.find(c=>c.id==='defender'),upd=r.controls.find(c=>c.id==='updates');
   assert.deepEqual([def.tone,def.status],['alert','Antivírus ativo, assinaturas de 39 dias atrás']);
   assert.deepEqual([upd.tone,upd.status],['alert','Reinício pendente para concluir atualizações']);
+  const avail=securityControls({security_observations:healthy().map(o=>o.field==='security.updates_pending_count'?{...o,value:3}:o)}).controls.find(c=>c.id==='updates');
+  assert.deepEqual([avail.tone,avail.status],['alert','3 atualizações disponíveis sem instalar']);
+  const tweak=(f,v)=>securityControls({security_observations:[...healthy().filter(o=>o.field!==f),sec(f,v)]}).controls;
+  const upd2=tweak('security.updates_service_start','Disabled').find(c=>c.id==='updates');
+  assert.deepEqual([upd2.tone,upd2.status],['alert','Serviço Windows Update desativado']);
+  const upd3=tweak('security.updates_paused_until','2026-12-20T00:00:00+00:00').find(c=>c.id==='updates');
+  assert.deepEqual([upd3.tone,upd3.status],['alert','Atualizações pausadas até 20/12/2026']);
+  assert.equal(tweak('security.updates_paused_until','2026-12-01T00:00:00+00:00').find(c=>c.id==='updates').tone,'ok');
+  const def2=tweak('security.defender_running_mode','Passive Mode').find(c=>c.id==='defender');
+  assert.deepEqual([def2.tone,def2.status],['alert','Em modo passivo: outro antivírus está no controle']);
+  const uac2=tweak('security.uac_admin_prompt',0).find(c=>c.id==='uac');
+  assert.deepEqual([uac2.tone,uac2.status],['alert','Ativado, mas administradores não recebem confirmação']);
 });
 test('older analyses without security observations fall back to rule evidence',()=>{
   const r=securityControls({evaluations:[{evidence_kind:'windows.defender.antivirus_enabled',state:'no_finding',observations:[sec('security.defender_enabled',true)]}]});

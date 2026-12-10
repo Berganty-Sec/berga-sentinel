@@ -27,6 +27,9 @@ STARTUP_TYPES = frozenset({'Auto', 'Manual', 'Disabled', 'Boot', 'System', 'Unkn
 # without administrator rights: 0 not encryptable, 1 on, 2 off, 3 encrypting,
 # 4 decrypting, 5 suspended, 6 on and locked.
 BITLOCKER_STATES = frozenset(range(7))
+# ConsentPromptBehaviorAdmin: 0 elevates without asking ... 5 default (consent for non-Windows binaries).
+UAC_PROMPT_LEVELS = frozenset(range(6))
+SERVICE_START_TYPES = frozenset({'Automatic', 'AutomaticDelayedStart', 'Manual', 'Disabled', 'Boot', 'System'})
 UPDATE_STATES = frozenset({'Running', 'Stopped', 'Paused', 'StartPending', 'StopPending',
                           'ContinuePending', 'PausePending'})
 
@@ -159,6 +162,13 @@ class SecurityPosture:
     reboot_pending: CollectedField | None = None
     guest_account_enabled: CollectedField | None = None
     smb1_enabled: CollectedField | None = None
+    updates_pending_count: CollectedField | None = None
+    updates_last_search: CollectedField | None = None
+    defender_running_mode: CollectedField | None = None
+    uac_admin_prompt: CollectedField | None = None
+    uac_secure_desktop: CollectedField | None = None
+    updates_service_start: CollectedField | None = None
+    updates_paused_until: CollectedField | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +248,9 @@ TYPES = {
     'bitlocker_system_drive': int, 'secure_boot_enabled': bool,
     'remote_desktop_enabled': bool, 'remote_desktop_nla': bool,
     'reboot_pending': bool, 'guest_account_enabled': bool, 'smb1_enabled': bool,
+    'updates_pending_count': int, 'updates_last_search': str,
+    'defender_running_mode': str, 'uac_admin_prompt': int, 'uac_secure_desktop': bool,
+    'updates_service_start': str, 'updates_paused_until': str,
     'version': str, 'state': str, 'startup_type': str, 'software_status': int,
     'services_status': int,
 }
@@ -254,7 +267,9 @@ LISTS = {
 
 HARDENING_FIELDS = ('defender_signature_updated', 'defender_tamper_protected', 'bitlocker_system_drive',
                     'secure_boot_enabled', 'remote_desktop_enabled', 'remote_desktop_nla',
-                    'reboot_pending', 'guest_account_enabled', 'smb1_enabled')
+                    'reboot_pending', 'guest_account_enabled', 'smb1_enabled',
+                    'updates_pending_count', 'updates_last_search', 'defender_running_mode',
+                    'uac_admin_prompt', 'uac_secure_desktop', 'updates_service_start', 'updates_paused_until')
 
 
 def encode(value):
@@ -334,12 +349,15 @@ def validate_snapshot(raw):
     if result.identity.agent_id.status != CollectionStatus.OK:
         raise ValueError('Agent ID required')
     canonical_uuid(result.identity.agent_id.value)
-    for item in (result.security.updates_last_install, result.security.defender_signature_updated):
+    for item in (result.security.updates_last_install, result.security.defender_signature_updated,
+                 result.security.updates_last_search, result.security.updates_paused_until):
         if item is not None and item.status == CollectionStatus.OK:
             timestamp(item.value)
     drive = result.security.bitlocker_system_drive
-    if drive is not None and drive.status == CollectionStatus.OK and drive.value not in BITLOCKER_STATES:
-        raise ValueError('Unexpected BitLocker state')
+    for item, allowed in ((drive, BITLOCKER_STATES), (result.security.uac_admin_prompt, UAC_PROMPT_LEVELS),
+                          (result.security.updates_service_start, SERVICE_START_TYPES)):
+        if item is not None and item.status == CollectionStatus.OK and item.value not in allowed:
+            raise ValueError('Unexpected enumerated security value')
     for count, items in ((result.software_status, result.software),
                          (result.services_status, result.services),
                          (result.inventory.disks_status, result.inventory.disks),

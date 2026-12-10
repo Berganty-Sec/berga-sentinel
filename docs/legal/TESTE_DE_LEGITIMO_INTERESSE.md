@@ -18,7 +18,7 @@
 | Qual o interesse? | Proteger equipamentos, sistemas e informações da Empresa, encontrando computadores com antivírus, firewall, UAC ou atualizações desligados ou atrasados. |
 | É legítimo e lícito? | Sim. A LGPD obriga o controlador a adotar medidas de segurança (art. 46) e admite o legítimo interesse para apoiar as atividades do controlador (art. 10, I). |
 | É concreto e atual? | [Descrever: número de computadores, incidentes anteriores, exigências de clientes, seguradora ou auditoria.] |
-| Grupos de coleta ativados | [identity, cpu, ram, firewall, active_profiles, defender, uac, updates_service, updates_last, services, bitlocker, secure_boot, remote_desktop, reboot_pending, guest_account, smb1; hostname, disks, interfaces se ativados] |
+| Grupos de coleta ativados | [identity, cpu, ram, firewall, active_profiles, defender, uac, updates_service, updates_last, services, bitlocker, secure_boot, remote_desktop, reboot_pending, guest_account, smb1, updates_pending; hostname, disks, interfaces se ativados] |
 
 ## 2. Necessidade
 

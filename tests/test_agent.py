@@ -31,12 +31,16 @@ FIXTURES = {
     'firewall': [dict(name='Public', enabled=False), dict(name='Private', enabled=True)],
     'active_profiles': ['Public'],
     'defender': dict(defender_enabled=True, defender_realtime_enabled=False, defender_signature_version='1.2',
-                     defender_signature_updated='2001-01-01T00:00:00+00:00', defender_tamper_protected=True),
+                     defender_signature_updated='2001-01-01T00:00:00+00:00', defender_tamper_protected=True,
+                     defender_running_mode='Normal'),
     'bitlocker': dict(bitlocker_system_drive=2), 'secure_boot': dict(secure_boot_enabled=True),
     'remote_desktop': dict(remote_desktop_enabled=True, remote_desktop_nla=True),
     'reboot_pending': dict(reboot_pending=False), 'guest_account': dict(guest_account_enabled=False),
     'smb1': dict(smb1_enabled=False),
-    'uac': dict(uac_enabled=True), 'updates_service': dict(updates_service_state='Running'),
+    'updates_pending': dict(updates_pending_count=2, updates_last_search='2001-01-02T00:00:00+00:00',
+                            updates_paused_until='2001-01-03T00:00:00+00:00'),
+    'uac': dict(uac_enabled=True, uac_admin_prompt=5, uac_secure_desktop=True),
+    'updates_service': dict(updates_service_state='Running', updates_service_start='Manual'),
     'updates_last': dict(updates_last_install='2001-01-01T00:00:00+00:00'),
     'software': [dict(name='Test App', version='1.0')],
     'services': [dict(name='WinDefend', state='Running', startup_type='Auto')],
@@ -168,6 +172,12 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIs(security.reboot_pending.value, False)
         self.assertIs(security.guest_account_enabled.value, False)
         self.assertIs(security.smb1_enabled.value, False)
+        self.assertEqual(security.updates_pending_count.value, 2)
+        self.assertEqual(security.updates_last_search.value, '2001-01-02T00:00:00+00:00')
+        self.assertEqual((security.defender_running_mode.value, security.uac_admin_prompt.value, security.uac_secure_desktop.value),
+                         ('Normal', 5, True))
+        self.assertEqual((security.updates_service_start.value, security.updates_paused_until.value),
+                         ('Manual', '2001-01-03T00:00:00+00:00'))
         self.assertIs(security.defender_tamper_protected.value, True)
         self.assertEqual(security.defender_signature_updated.value, '2001-01-01T00:00:00+00:00')
         self.assertEqual(AgentSnapshot.from_json(result.to_json()), result)
@@ -209,6 +219,13 @@ class HardeningContractTests(unittest.TestCase):
         made = collectors(lambda n, c: {**FIXTURES['defender'], 'defender_signature_updated': 'yesterday'})['defender'].collect(AgentConfig())
         self.assertEqual(made['defender_signature_updated'].status, Status.COLLECTION_FAILED)
         self.assertEqual(made['defender_enabled'].status, Status.OK)
+        made = collectors(lambda n, c: {'updates_pending_count': -1, 'updates_last_search': 'never'})['updates_pending'].collect(AgentConfig())
+        self.assertEqual((made['updates_pending_count'].status, made['updates_last_search'].status),
+                         (Status.COLLECTION_FAILED, Status.COLLECTION_FAILED))
+        made = collectors(lambda n, c: {'uac_enabled': True, 'uac_admin_prompt': 7})['uac'].collect(AgentConfig())
+        self.assertEqual((made['uac_enabled'].status, made['uac_admin_prompt'].status), (Status.OK, Status.COLLECTION_FAILED))
+        made = collectors(lambda n, c: {'updates_service_state': 'Running', 'updates_service_start': 'Sometimes'})['updates_service'].collect(AgentConfig())
+        self.assertEqual(made['updates_service_start'].status, Status.COLLECTION_FAILED)
         made = collectors(lambda n, c: {'secure_boot_enabled': 1})['secure_boot'].collect(AgentConfig())
         self.assertEqual(made['secure_boot_enabled'].status, Status.COLLECTION_FAILED)
         raw = json.loads(snapshot().to_json())
@@ -219,7 +236,8 @@ class HardeningContractTests(unittest.TestCase):
     def test_queries_read_without_admin_sources_and_fixed_text(self):
         for name, source in (('bitlocker', 'Shell/System.Volume.BitLockerProtection'), ('secure_boot', 'Registry/SecureBoot/State'),
                              ('remote_desktop', 'Registry/TerminalServer'), ('reboot_pending', 'Registry/RebootRequired'),
-                             ('guest_account', 'CIM/Win32_UserAccount/RID-501'), ('smb1', 'Registry/Services/mrxsmb10')):
+                             ('guest_account', 'CIM/Win32_UserAccount/RID-501'), ('smb1', 'Registry/Services/mrxsmb10'),
+                             ('updates_pending', 'WindowsUpdate/Searcher/offline')):
             self.assertEqual(QUERIES[name].source, source)
             command = build_command(name, AgentConfig())
             self.assertNotIn('Set-', command[-1])
@@ -332,7 +350,14 @@ class RunnerTests(unittest.TestCase):
     def test_queries_use_no_online_update_search_or_product_msi(self):
         scripts = ' '.join(q.expression for q in QUERIES.values())
         self.assertNotIn('Win32_Product', scripts)
-        self.assertNotIn('CreateUpdateSearcher', scripts)
+        # The only update search allowed is Windows' local cache (Online=$false): never a new online scan.
+        self.assertEqual(scripts.count('CreateUpdateSearcher'), 1)
+        self.assertEqual(scripts.count('.Search('), 1)
+        pending = QUERIES['updates_pending'].expression
+        self.assertLess(pending.index('$se.Online=$false'), pending.index('$se.Search('))
+        self.assertNotIn('Online=$true', scripts)
+        self.assertNotIn('Download', scripts)
+        self.assertNotIn('Install', scripts.replace('LastInstallationSuccessDate', '').replace('IsInstalled=0', ''))
         self.assertNotIn('HKCU', scripts)
         self.assertNotIn('Invoke-Expression', scripts)
 

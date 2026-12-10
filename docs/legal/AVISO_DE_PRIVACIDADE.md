@@ -47,7 +47,7 @@ concordou por escrito].
 | Adaptadores de rede físicos | nome e se está habilitado (sem endereço IP nem MAC) |
 | Firewall e tipo de rede conectada | perfis ligados ou desligados; rede pública, privada ou de domínio |
 | Antivírus Defender e UAC | ligado ou desligado, versão e data das assinaturas, proteção contra adulteração |
-| Windows Update | serviço ativo, data da última atualização instalada e se há reinício pendente |
+| Windows Update | serviço ativo, data da última atualização instalada, quantas atualizações faltam instalar, pausa e reinício pendente |
 | Proteções do Windows | criptografia do disco do sistema (BitLocker), inicialização segura, Área de Trabalho Remota, conta Convidado e SMBv1: só ligado ou desligado |
 | Serviços de segurança do Windows | se estão em execução |
 

@@ -111,7 +111,8 @@ def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collector
                                  items('active_profiles'), **collected['defender'], **collected['uac'],
                                  **collected['updates_service'], **collected['updates_last'],
                                  **collected['bitlocker'], **collected['secure_boot'], **collected['remote_desktop'],
-                                 **collected['reboot_pending'], **collected['guest_account'], **collected['smb1']),
+                                 **collected['reboot_pending'], **collected['guest_account'], **collected['smb1'],
+                                 **collected['updates_pending']),
         software_status=status('software'), software=items('software'),
         services_status=status('services'), services=items('services'))
     # Several individually bounded collectors can still exceed the aggregate limit.

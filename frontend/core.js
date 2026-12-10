@@ -293,6 +293,9 @@ const updateServiceNames=Object.freeze({Running:'em execução',Stopped:'parado 
 const ruleOutcome=Object.freeze({finding:'Regra avaliada · gerou achado',no_finding:'Regra avaliada · sem achado'});
 export const UPDATE_ATTENTION_DAYS=35;
 export const SIGNATURE_ATTENTION_DAYS=7;
+const defenderModes=Object.freeze({'Normal':'normal (protegendo)','Passive Mode':'passivo','SxS Passive Mode':'passivo (lado a lado)','EDR Block Mode':'bloqueio EDR','Not running':'parado'});
+const uacLevels=Object.freeze({0:'eleva sem perguntar',1:'pede senha na tela protegida',2:'pede confirmação na tela protegida',3:'pede senha',4:'pede confirmação',5:'padrão do Windows (confirma programas de terceiros)'});
+const startTypes=Object.freeze({Automatic:'automático',AutomaticDelayedStart:'automático (atrasado)',Manual:'manual (o Windows inicia quando precisa)',Disabled:'desativado',Boot:'na inicialização',System:'pelo sistema'});
 const bitlockerStates=Object.freeze({0:{tone:'unknown',status:'Disco não suporta criptografia'},1:{tone:'ok',status:'Ativada'},2:{tone:'alert',status:'Desativada',detail:'Sem criptografia, os dados podem ser lidos se o computador for perdido ou roubado'},
   3:{tone:'unknown',status:'Criptografando agora'},4:{tone:'alert',status:'Sendo removida (descriptografando)'},5:{tone:'alert',status:'Suspensa',detail:'A proteção está pausada; retome-a no Windows'},6:{tone:'ok',status:'Ativada (disco bloqueado)'}});
 export function securityControls(analysis) {
@@ -321,29 +324,44 @@ export function securityControls(analysis) {
   // Microsoft Defender: antivirus, realtime protection, signature age and tamper protection.
   const av=ok('security.defender_enabled'),realtime=ok('security.defender_realtime_enabled'),signatures=ok('security.defender_signature_version');
   const sigDays=daysBefore('security.defender_signature_updated'),tamper=ok('security.defender_tamper_protected');
-  const defenderAlert=av===false||realtime===false||(sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS)||tamper===false;
+  const mode=ok('security.defender_running_mode'),passive=mode!=null&&mode!=='Normal';
+  const defenderAlert=av===false||realtime===false||passive||(sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS)||tamper===false;
   const defender={id:'defender',title:'Microsoft Defender',
     tone:defenderAlert?'alert':av===true&&realtime===true?'ok':'unknown',
-    status:av===true?(realtime===false?'Antivírus ativo, proteção em tempo real desligada':sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS?`Antivírus ativo, assinaturas de ${sigDays} dias atrás`:'Antivírus ativo'):av===false?'Antivírus desativado':gap('security.defender_enabled'),
+    status:av===true?(passive?(/passive/i.test(mode)?'Em modo passivo: outro antivírus está no controle':`Antivírus em modo ${mode}`):realtime===false?'Antivírus ativo, proteção em tempo real desligada':sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS?`Antivírus ativo, assinaturas de ${sigDays} dias atrás`:'Antivírus ativo'):av===false?'Antivírus desativado':gap('security.defender_enabled'),
     details:[`Proteção em tempo real: ${realtime!=null?yes(realtime,'ativada','desativada'):gap('security.defender_realtime_enabled').toLowerCase()}`,
       sigDays!=null?`Assinaturas de vírus atualizadas ${sigDays===0?'no dia da coleta':`há ${sigDays} ${sigDays===1?'dia':'dias'}`}`:null,
       signatures?`Versão das assinaturas: ${signatures}`:null,
-      tamper!=null?`Proteção contra adulteração: ${yes(tamper,'ativada','desativada')}`:null],rule:rule('windows.defender.antivirus_enabled')};
+      tamper!=null?`Proteção contra adulteração: ${yes(tamper,'ativada','desativada')}`:null,
+      mode!=null?`Modo do Defender: ${defenderModes[mode]??mode}`:null],rule:rule('windows.defender.antivirus_enabled')};
   // UAC.
-  const lua=ok('security.uac_enabled');
-  const uac={id:'uac',title:'Controle de Conta de Usuário (UAC)',tone:lua===true?'ok':lua===false?'alert':'unknown',
-    status:lua===true?'Ativado':lua===false?'Desativado':gap('security.uac_enabled'),
-    details:['Pede confirmação antes de mudanças com permissão de administrador'],rule:rule('windows.uac.enable_lua')};
+  const lua=ok('security.uac_enabled'),prompt=ok('security.uac_admin_prompt'),secureDesktop=ok('security.uac_secure_desktop');
+  const silent=lua===true&&prompt===0;
+  const uac={id:'uac',title:'Controle de Conta de Usuário (UAC)',tone:lua===false||silent?'alert':lua===true?'ok':'unknown',
+    status:silent?'Ativado, mas administradores não recebem confirmação':lua===true?'Ativado':lua===false?'Desativado':gap('security.uac_enabled'),
+    details:['Pede confirmação antes de mudanças com permissão de administrador',
+      prompt!=null?`Nível para administradores: ${uacLevels[prompt]??prompt}`:null,
+      secureDesktop!=null?`Tela protegida na confirmação: ${yes(secureDesktop,'sim','não')}`:null],rule:rule('windows.uac.enable_lua')};
   // Windows Update: last installation, measured against the collection time, and pending restart.
   const lastObs=byField.get('security.updates_last_install'),last=ok('security.updates_last_install'),service=ok('security.updates_service_state');
   const lastAt=Date.parse(last),days=daysBefore('security.updates_last_install'),reboot=ok('security.reboot_pending');
-  const update={id:'updates',title:'Windows Update',tone:days==null?'unknown':days>UPDATE_ATTENTION_DAYS||reboot===true?'alert':'ok',
-    status:days==null?(lastObs?.status==='ok'?'Nenhuma instalação registrada pelo Windows':gap('security.updates_last_install')):
-      days>UPDATE_ATTENTION_DAYS?`Sem instalar atualizações há ${days} dias`:reboot===true?'Reinício pendente para concluir atualizações':
+  const pending=ok('security.updates_pending_count'),searchAt=Date.parse(ok('security.updates_last_search'));
+  const startType=ok('security.updates_service_start'),serviceOff=startType==='Disabled';
+  const pausedAt=Date.parse(ok('security.updates_paused_until')),pausedSeen=Date.parse(byField.get('security.updates_paused_until')?.observed_at);
+  const paused=Number.isFinite(pausedAt)&&Number.isFinite(pausedSeen)&&pausedAt>pausedSeen;
+  const pausedText=paused?new Date(pausedAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null;
+  const update={id:'updates',title:'Windows Update',tone:serviceOff||paused||reboot===true||pending>0||(days!=null&&days>UPDATE_ATTENTION_DAYS)?'alert':days==null?'unknown':'ok',
+    status:serviceOff?'Serviço Windows Update desativado':paused?`Atualizações pausadas até ${pausedText}`:reboot===true?'Reinício pendente para concluir atualizações':pending>0?`${pending} ${pending===1?'atualização disponível':'atualizações disponíveis'} sem instalar`:
+      days==null?(lastObs?.status==='ok'?'Nenhuma instalação registrada pelo Windows':gap('security.updates_last_install')):
+      days>UPDATE_ATTENTION_DAYS?`Sem instalar atualizações há ${days} dias`:
       days===0?'Atualização instalada no dia da coleta':`Atualização instalada há ${days} ${days===1?'dia':'dias'}`,
     details:[Number.isFinite(lastAt)?'Última instalação: '+new Date(lastAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null,
+      pending!=null?`Disponíveis sem instalar: ${pending}`:null,
       reboot!=null?`Reinício pendente: ${reboot?'sim':'não'}`:null,
-      `Serviço Windows Update: ${service?updateServiceNames[service]??service:gap('security.updates_service_state').toLowerCase()}`],
+      Number.isFinite(searchAt)?'Última busca do Windows: '+new Date(searchAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null,
+      `Serviço Windows Update: ${service?updateServiceNames[service]??service:gap('security.updates_service_state').toLowerCase()}`,
+      startType?`Início do serviço: ${startTypes[startType]??startType}`:null,
+      paused?`Pausadas até: ${pausedText}`:null],
     rule:`Indicativo · sem regra de achado (atenção acima de ${UPDATE_ATTENTION_DAYS} dias)`};
   // Schema 1.1 hardening controls; an older agent does not collect them.
   const indicative='Indicativo · sem regra de achado';

@@ -9,9 +9,13 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   todos lidos sem administrador: criptografia do disco do sistema (BitLocker,
   pela propriedade do Shell), Secure Boot, Área de Trabalho Remota e NLA (com a
   política de grupo prevalecendo), reinício pendente, conta Convidado (RID 501),
-  SMBv1 (driver `mrxsmb10`), data das assinaturas e proteção contra adulteração
-  do Defender. Novos grupos `bitlocker`, `secure_boot`, `remote_desktop`,
-  `reboot_pending`, `guest_account`, `smb1` (no modelo `agent.json.example`). O
+  SMBv1 (driver `mrxsmb10` e servidor), data das assinaturas, proteção contra
+  adulteração e modo do Defender (passivo vira Atenção), nível de confirmação
+  do UAC, tipo de início e pausa do Windows Update, e quantas atualizações o
+  Windows já encontrou e não instalou (só o cache local, `Online=$false`, sem
+  busca online). Novos grupos `bitlocker`, `secure_boot`, `remote_desktop`,
+  `reboot_pending`, `guest_account`, `smb1`, `updates_pending` (no modelo
+  `agent.json.example`). O
   servidor continua aceitando snapshots 1.0 do agente 0.1.0 (fila local e
   histórico), sem os campos novos e com o mesmo conteúdo canônico. A aba
   Segurança mostra 9 cartões; com agente antigo os novos aparecem como "Não

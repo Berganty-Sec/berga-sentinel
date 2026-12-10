@@ -10,7 +10,7 @@ from .queries import QUERIES, MINIMIZED_IDENTITY_QUERY
 from ..config import AgentConfig
 from ..logging import collection_status
 from ..models import CollectedField, CollectionStatus as Status, MAX_ITEMS, TYPES, check_value, now, timestamp
-from ..models import BITLOCKER_STATES, MAX_SERVICES, SERVICE_STATES, STARTUP_TYPES, UPDATE_STATES, strict_json
+from ..models import BITLOCKER_STATES, SERVICE_START_TYPES, UAC_PROMPT_LEVELS, MAX_SERVICES, SERVICE_STATES, STARTUP_TYPES, UPDATE_STATES, strict_json
 
 
 class CollectionError(Exception):
@@ -209,10 +209,12 @@ class WindowsCollector:
                 for key in query.fields:
                     try:
                         result[key] = field(raw.get(key), query.source, observed_at, TYPES[key])
-                        if key in {'updates_last_install', 'defender_signature_updated'} and result[key].status == Status.OK:
+                        if key in {'updates_last_install', 'defender_signature_updated', 'updates_last_search', 'updates_paused_until'} and result[key].status == Status.OK:
                             timestamp(result[key].value)
-                        if key == 'bitlocker_system_drive' and result[key].status == Status.OK and result[key].value not in BITLOCKER_STATES:
-                            raise ValueError('Unexpected BitLocker state')
+                        allowed = {'bitlocker_system_drive': BITLOCKER_STATES, 'uac_admin_prompt': UAC_PROMPT_LEVELS,
+                                   'updates_service_start': SERVICE_START_TYPES}.get(key)
+                        if allowed is not None and result[key].status == Status.OK and result[key].value not in allowed:
+                            raise ValueError('Unexpected enumerated value')
                         if key == 'updates_service_state' and result[key].status == Status.OK and result[key].value not in UPDATE_STATES:
                             raise ValueError('Unexpected service state')
                     except ValueError:
