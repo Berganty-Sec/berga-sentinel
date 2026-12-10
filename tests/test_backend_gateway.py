@@ -38,12 +38,15 @@ class ASGIInternal:
         self.key = key
         self.last_headers = None
 
-    async def read(self, path, query, session):
+    async def read(self, path, query, session, *, report=False):
         from fastapi.responses import Response
         headers = {'X-Berga-Operator-Proxy-Token': self.key, 'X-Berga-Operator-Verified': 'SUCCESS',
             'X-Berga-Operator-Issuer': session['issuer'], 'X-Berga-Operator-Subject': session['subject']}
         self.last_headers = headers
         response = await self.client.get(path, params=query, headers=headers)
+        if report and response.headers['content-type'] == 'application/pdf':
+            return Response(response.content, media_type='application/pdf',
+                            headers={'Content-Disposition': response.headers['content-disposition']})
         return Response(response.content, status_code=response.status_code, media_type='application/json')
 
     async def close(self):
@@ -395,6 +398,24 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.browser.get(self.path(), headers={'Host': 'evil.example.test'})).status_code, 400)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://gateway.example.test') as insecure:
             self.assertEqual((await insecure.get('/auth/login')).status_code, 400)
+
+    async def test_pdf_report_is_downloaded_with_its_own_parameters_only(self):
+        report = '/dashboard/v1/clients/' + self.principal.client_id + '/report'
+        self.assertEqual((await self.browser.get(report)).status_code, 401)
+        await self.login()
+        response = await self.browser.get(report, params={'company': 'Cliente Exemplo', 'utc_offset': '-180'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['content-type'], 'application/pdf')
+        self.assertTrue(response.content.startswith(b'%PDF-'))
+        self.assertRegex(response.headers['content-disposition'], r'filename="relatorio-seguranca-cliente-exemplo-\d{8}\.pdf"')
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        for params in ({'limit': 1}, {'cursor': 'x'}, {'access_token': 'LAB-SECRET'}):
+            self.assertEqual((await self.browser.get(report, params=params)).status_code, 400)
+        # Pagination routes still refuse the report parameters.
+        self.assertEqual((await self.browser.get(self.path(), params={'company': 'x'})).status_code, 400)
+        self.assertEqual((await self.browser.get(report, headers={'Sec-Fetch-Site': 'cross-site'})).status_code, 403)
+        other = '/dashboard/v1/clients/' + self.other.client_id + '/report'
+        self.assertEqual((await self.browser.get(other)).status_code, 404)
 
     async def test_query_callback_duplicate_fields_and_cookie_shadowing_denied(self):
         fields = await self.flow()
