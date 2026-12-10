@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import hmac
 import html
+import html.parser
 import http.cookiejar
 import json
 from pathlib import Path
@@ -92,12 +93,39 @@ class Browser:
             return error.code, url, error.read().decode('utf-8', 'replace')
 
 
+class _Forms(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.forms, self.text = [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == 'form':
+            self.forms.append((a.get('action') or '', {}))
+        elif tag == 'input' and self.forms and a.get('name'):
+            if a.get('type') in ('checkbox', 'radio') and 'checked' not in a:
+                return
+            self.forms[-1][1][a['name']] = a.get('value') or ''
+
+    def handle_data(self, data):
+        if data.strip():
+            self.text.append(data.strip())
+
+
 def form_of(page):
-    match = re.search(r'<form[^>]*action="([^"]+)"', page)
-    if not match:
-        raise AssertionError('No form in page:\n' + page[:2000])
-    fields = {html.unescape(n): html.unescape(v) for n, v in re.findall(r'<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"', page)}
-    return html.unescape(match[1]), fields
+    parser = _Forms()
+    parser.feed(page)
+    forms = [f for f in parser.forms if f[0]]
+    if not forms:
+        raise AssertionError('No form in page: ' + ' | '.join(parser.text)[:2000])
+    action, fields = max(forms, key=lambda f: len(f[1]))
+    return action, fields
+
+
+def page_text(page):
+    parser = _Forms()
+    parser.feed(page)
+    return ' | '.join(t for t in parser.text if len(t) < 300)[:2000]
 
 
 def main():
@@ -199,7 +227,7 @@ def main():
             steps.append('password')
             status, url, page = browser.open(action, dict(fields, **{'password-new': new_password, 'password-confirm': new_password}))
         else:
-            raise AssertionError('Unexpected Keycloak page:\n' + page[:3000])
+            raise AssertionError('Unexpected Keycloak page: %s %s fields=%s text=%s' % (status, url, sorted(fields), page_text(page)))
     check('first_login_requires_new_password_and_totp', sorted(steps) == ['password', 'totp'], steps)
     check('keycloak_returns_to_panel', action == 'https://%s/auth/callback' % PANEL and 'code' in fields, (action, list(fields)))
     status, url, page = browser.open(action, fields)

@@ -67,6 +67,7 @@ jobs:
       - run: python -B ci/test-installed-wheel.py --wheel-dir .test-tmp/wheels --out .test-tmp/installed-wheel
   agent-msi:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -79,6 +80,7 @@ jobs:
       - run: python -B tests/agent_msi_windows_lab.py --lab --wix wix
   server-install:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

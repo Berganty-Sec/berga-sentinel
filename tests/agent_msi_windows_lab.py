@@ -59,20 +59,23 @@ def powershell(command, expect=0):
 
 
 def msiexec(*args):
-    return subprocess.run([str(SYSTEMROOT / 'System32/msiexec.exe'), *args], env=ENV).returncode
+    print(time.strftime('%H:%M:%S'), 'msiexec', args[0], flush=True)
+    return subprocess.run([str(SYSTEMROOT / 'System32/msiexec.exe'), *args], env=ENV, timeout=900).returncode
 
 
 def run_task():
+    print(time.strftime('%H:%M:%S'), 'running the scheduled task', flush=True)
     before = powershell("(Get-ScheduledTaskInfo -TaskName 'Berga Sentinel').LastRunTime.Ticks")
     powershell("Start-ScheduledTask -TaskName 'Berga Sentinel'")
     deadline = time.monotonic() + 600
+    info = None
     while time.monotonic() < deadline:
         time.sleep(3)
         info = json.loads(powershell("$i=Get-ScheduledTaskInfo -TaskName 'Berga Sentinel';$t=Get-ScheduledTask -TaskName 'Berga Sentinel';"
                                      "@{state=\"$($t.State)\";ticks=\"$($i.LastRunTime.Ticks)\";result=$i.LastTaskResult}|ConvertTo-Json"))
         if info['state'] == 'Ready' and info['ticks'] != before:
             return info['result']
-    raise AssertionError('Scheduled task did not finish in 10 minutes')
+    raise AssertionError('Scheduled task did not finish in 10 minutes: %s\n%s' % (info, log_text()))
 
 
 def log_text():
@@ -144,12 +147,29 @@ class Backend:
                 self.end_headers()
                 self.wfile.write(response.content)
 
-        self.server = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
-        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def get_request(self):
+                # Handshake in the handler thread, with a deadline, so a stuck client never blocks accept.
+                sock, address = self.socket.accept()
+                sock.settimeout(30)
+                return context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), address
+
+            def process_request_thread(self, request, client_address):
+                try:
+                    request.do_handshake()
+                except (OSError, ssl.SSLError) as error:
+                    backend.responses.append(('handshake', type(error).__name__ + ': ' + str(error)[:200]))
+                    self.shutdown_request(request)
+                    return
+                super().process_request_thread(request, client_address)
+
+        self.server = Server(('127.0.0.1', PORT), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
-        self.server.shutdown()
+        threading.Thread(target=self.server.shutdown, daemon=True).start()
 
 
 def main():
@@ -170,13 +190,15 @@ def main():
     codesign = work / 'codesign'
     subprocess.run([PS, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'packaging/CodeSigning.ps1'),
                     '-Action', 'NewAuthority', '-OutDir', str(codesign), '-RootPasswordFile', str(rootpw),
-                    '-SigningPasswordFile', str(signpw)], check=True, capture_output=True, env=ENV)
+                    '-SigningPasswordFile', str(signpw)], check=True, capture_output=True, env=ENV, timeout=300)
+    print(time.strftime('%H:%M:%S'), 'signing CA ready', flush=True)
     out = work / 'dist'
     subprocess.run([sys.executable, '-B', str(ROOT / 'packaging/build-agent-msi.py'), '--out', str(out),
                     '--python-base', str(Path(sys.base_prefix)), '--wix', args.wix,
                     '--codesign-pfx', str(codesign / 'sentinel-codesign.pfx'), '--codesign-password-file', str(signpw),
                     '--codesign-root-cer', str(codesign / 'sentinel-codesign-root.cer'),
-                    '--codesign-publisher-cer', str(codesign / 'sentinel-codesign-publisher.cer')], check=True)
+                    '--codesign-publisher-cer', str(codesign / 'sentinel-codesign-publisher.cer')], check=True, timeout=1500)
+    print(time.strftime('%H:%M:%S'), 'MSI built', flush=True)
     msi = next(out.glob('BergaSentinel-Agent-*.msi'))
     check('msi_built', msi.stat().st_size > 5 * 1024 * 1024, msi.stat().st_size)
     for target in (msi, out / 'payload/BergaSentinel.ps1'):
@@ -216,7 +238,7 @@ def main():
     check('data_folder_only_system_and_admins', sorted(set(acl.split())) == ['S-1-5-18', 'S-1-5-32-544'], acl)
     imports = subprocess.run([str(PROGRAM / 'runtime/python.exe'), '-B', '-c',
                               'import berga_sentinel.agent.runner, berga_sentinel.pipeline, sys; print(sys.flags.isolated or sys.path)'],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, timeout=120)
     check('embedded_runtime_imports_agent_and_auditor', imports.returncode == 0, imports.stderr)
 
     # 5. First run: CNG key and certificate request in the enrollment folder, nothing collected.
