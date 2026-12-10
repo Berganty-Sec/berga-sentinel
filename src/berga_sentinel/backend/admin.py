@@ -443,6 +443,7 @@ def main(argv=None):
     reg.add_argument('--issuer',required=True);reg.add_argument('--subject',required=True);reg.add_argument('--apply',action='store_true')
     grant=sub.add_parser('grant-read');grant.add_argument('--operator-id',required=True);grant.add_argument('--client-id',required=True)
     grant.add_argument('--permissions',nargs='+',choices=sorted(PERMISSIONS),required=True);grant.add_argument('--apply',action='store_true')
+    grant.add_argument('--new-client',action='store_true',help='Client without agents yet (first operator of a new server)')
     revoke=sub.add_parser('revoke-read');revoke.add_argument('--operator-id',required=True);revoke.add_argument('--client-id',required=True)
     revoke.add_argument('--permissions',nargs='+',choices=sorted(PERMISSIONS),required=True);revoke.add_argument('--apply',action='store_true')
     off=sub.add_parser('disable-operator');off.add_argument('--operator-id',required=True);off.add_argument('--apply',action='store_true')
@@ -521,7 +522,7 @@ def main(argv=None):
         elif args.operation=='disable-operator':registry.disable(args.operator_id)
         elif args.operation=='revoke-read':
             for permission in sorted(set(args.permissions)):registry.revoke(args.operator_id,args.client_id,permission)
-        else:registry.grant(args.operator_id,args.client_id,frozenset(args.permissions))
+        else:registry.grant(args.operator_id,args.client_id,frozenset(args.permissions),new_client=args.new_client)
         print(json.dumps({'status':'applied','operation':args.operation}));return 0
     except Exception:
         print(json.dumps({'status':'failed','error':'invalid_or_unavailable'}));return 1

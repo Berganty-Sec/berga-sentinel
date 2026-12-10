@@ -65,3 +65,30 @@ jobs:
       - run: python -B ci/build-wheel.py --out .test-tmp/wheels
       - run: python -B ci/verify-wheel.py .test-tmp/wheels
       - run: python -B ci/test-installed-wheel.py --wheel-dir .test-tmp/wheels --out .test-tmp/installed-wheel
+  agent-msi:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python ci/require-approved-lock.py windows-py312
+      - run: 'python -m pip install --require-hashes --only-binary=:all: -r requirements/windows-py312.lock.txt'
+      - run: python -m pip install --no-deps --no-build-isolation -e .
+      - run: dotnet tool install --global wix --version 5.0.2
+      - run: python -B tests/agent_msi_windows_lab.py --lab --wix wix
+  server-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python ci/require-approved-lock.py linux-py312
+      - run: 'python -m pip install --require-hashes --only-binary=:all: -r requirements/linux-py312.lock.txt'
+      - run: python -m pip install --no-deps --no-build-isolation -e .
+      - run: python -B packaging/build-ubuntu-kit.py --out .test-tmp/kit
+      - run: mkdir .test-tmp/srv && tar -xzf .test-tmp/kit/BergaSentinel-Ubuntu-*-amd64.tar.gz -C .test-tmp/srv
+      - run: python -B tests/server_install_lab.py --lab --kit .test-tmp/srv/berga-sentinel

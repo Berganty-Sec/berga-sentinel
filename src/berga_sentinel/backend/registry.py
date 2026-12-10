@@ -237,6 +237,26 @@ def _load_manifest(path):
     return requests
 
 
+def load_signed_dir(directory):
+    """Public certificates from a sign-agents output folder, checked against its enrollment.json."""
+    directory = Path(directory)
+    summary = json.loads((directory / 'enrollment.json').read_text(encoding='utf-8'))
+    if not isinstance(summary, list) or not 1 <= len(summary) <= MAX_BATCH:
+        raise ValueError('enrollment.json must list the signed agents')
+    entries = []
+    for item in summary:
+        if not isinstance(item, dict) or not {'agent_id', 'client_id', 'endpoint_id', 'fingerprint'} <= set(item):
+            raise ValueError('Incomplete enrollment entry')
+        for key in ('agent_id', 'client_id', 'endpoint_id'):
+            canonical_uuid(item[key])
+        certificate = (directory / (canonical_uuid(item['agent_id']) + '.pem')).read_bytes()
+        if certificate_fingerprint(certificate) != item['fingerprint']:
+            raise ValueError('Certificate does not match enrollment.json')
+        entries.append({'certificate': certificate, 'client_id': item['client_id'],
+                        'endpoint_id': item['endpoint_id'], 'agent_id': item['agent_id']})
+    return entries
+
+
 def _write_private(path, content):
     with Path(path).open('xb') as stream:  # never overwrite an issued certificate or summary
         if os.name == 'posix':
@@ -255,6 +275,8 @@ def main():
     register.add_argument('--certificate', type=Path, required=True)
     for name in ('client-id', 'endpoint-id', 'agent-id'):
         register.add_argument('--' + name, required=True)
+    signed = commands.add_parser('register-signed', help='Register every certificate of a sign-agents output folder')
+    signed.add_argument('--signed-dir', type=Path, required=True)
     disable = commands.add_parser('disable')
     choice = disable.add_mutually_exclusive_group(required=True)
     choice.add_argument('--agent-id')
@@ -285,6 +307,13 @@ def main():
             parser.exit(1, 'Batch rejected: fix the manifest or CSRs; nothing was signed or registered.\n')
         print(json.dumps({'status': 'preview', 'agents': len(rows), 'renew': renew, 'changes_applied': False}))
         return
+    if args.operation == 'register-signed' and not args.apply:
+        try:
+            entries = load_signed_dir(args.signed_dir)
+        except (ValueError, TypeError, OSError, x509.ExtensionNotFound):
+            parser.exit(1, 'Signed folder rejected: nothing was registered.\n')
+        print(json.dumps({'status': 'preview', 'agents': len(entries), 'changes_applied': False}))
+        return
     if not args.apply:
         print('Preview only; no database changes. Review command, add --apply and confirm.')
         return
@@ -300,6 +329,11 @@ def main():
             registry = AgentRegistry(repository)
             if args.operation == 'register':
                 registry.register(args.certificate.read_bytes(), args.client_id, args.endpoint_id, args.agent_id)
+            elif args.operation == 'register-signed':
+                entries = load_signed_dir(args.signed_dir)
+                for entry in entries:  # idempotent: an agent already registered the same way is kept
+                    registry.register(entry['certificate'], entry['client_id'], entry['endpoint_id'], entry['agent_id'])
+                print(json.dumps({'status': 'applied', 'agents': len(entries)}))
             elif args.operation == 'enroll-batch':
                 requests = _load_manifest(args.manifest)
                 password = getpass.getpass('CA key passphrase (not logged): ').encode() or None

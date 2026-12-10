@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Berga Sentinel Agent: per-machine MSI for GPO/Intune/SCCM (WiX Toolset 5, MS-RL licence).
+  Built by packaging/build-agent-msi.py; $(var.Payload) is the staged folder (runtime, app,
+  BergaSentinel.ps1). Properties (all optional; without them the task waits for
+  %ProgramData%\BergaSentinel\organizacao.json distributed by the IT team):
+    SERVIDOR CLIENTE CA_SHA256 RESPONSAVEL VALIDADE [PASTA] [FINALIDADE] [REFERENCIA] [VARREDURA=1]
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Berga Sentinel Agent" Manufacturer="Berga CyberSec" Version="$(var.Version)"
+           UpgradeCode="5b0f6a8e-3c1d-4f7a-9e62-1d2b8c4a7f30" Scope="perMachine" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="Berga Sentinel Agent $(var.Version)" Manufacturer="Berga CyberSec" />
+    <MajorUpgrade DowngradeErrorMessage="Uma versao mais nova do Berga Sentinel Agent ja esta instalada." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Launch Condition="VersionNT64" Message="O Berga Sentinel Agent precisa do Windows 64 bits." />
+    <Launch Condition="Privileged" Message="Instale como administrador." />
+
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="Coleta somente leitura de controles de seguranca, enviada por mTLS ao servidor da organizacao." />
+    <Property Id="SERVIDOR" Secure="yes" />
+    <Property Id="CLIENTE" Secure="yes" />
+    <Property Id="CA_SHA256" Secure="yes" />
+    <Property Id="PASTA" Secure="yes" />
+    <Property Id="RESPONSAVEL" Secure="yes" />
+    <Property Id="VALIDADE" Secure="yes" />
+    <Property Id="FINALIDADE" Secure="yes" />
+    <Property Id="REFERENCIA" Secure="yes" />
+    <Property Id="VARREDURA" Secure="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Berga Sentinel" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+      <Files Include="$(var.Payload)\**" />
+    </ComponentGroup>
+
+    <Feature Id="Agent" Title="Berga Sentinel Agent" Level="1">
+      <ComponentGroupRef Id="Payload" />
+    </Feature>
+
+    <!-- Deferred, as LocalSystem: the command line is formatted when the script is generated. -->
+    <CustomAction Id="ConfigurarAgente" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="check"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]BergaSentinel.ps1&quot; -Acao Instalar -Servidor &quot;[SERVIDOR]&quot; -Cliente &quot;[CLIENTE]&quot; -CaSha256 &quot;[CA_SHA256]&quot; -Pasta &quot;[PASTA]&quot; -Responsavel &quot;[RESPONSAVEL]&quot; -Validade &quot;[VALIDADE]&quot; -Finalidade &quot;[FINALIDADE]&quot; -Referencia &quot;[REFERENCIA]&quot; -Varredura &quot;[VARREDURA]&quot;" />
+    <CustomAction Id="RemoverTarefa" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]BergaSentinel.ps1&quot; -Acao Remover" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RemoverTarefa" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="ConfigurarAgente" After="InstallFiles" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

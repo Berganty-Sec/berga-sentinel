@@ -192,6 +192,75 @@ class ProductionCATests(unittest.TestCase):
         self.assertFalse((self.work / 'issued2').exists())
 
 
+    def write_request(self, folder, request, **extra):
+        name = request['agent_id']
+        (folder / (name + '.csr')).write_bytes(request['csr'])
+        entry = {k: request[k] for k in ('client_id', 'endpoint_id', 'agent_id')} | {'csr_file': name + '.csr'}
+        (folder / (name + '.json')).write_text(json.dumps(entry | extra), encoding='utf-8')
+
+    def test_requests_dir_from_the_agent_package_is_signed_moved_and_registered(self):
+        from berga_sentinel.backend import registry as registry_module
+        root_dir = self.base / 'root'
+        inbox = self.work / 'pedidos'
+        inbox.mkdir()
+        requests = [self.request(_key()) for _ in range(2)]
+        for request in requests:
+            self.write_request(inbox, request, hostname='PC-FICTICIO')
+        with patch('getpass.getpass', return_value=PASSWORD.decode()):
+            production_ca.main(['sign-agents', '--ca-dir', str(root_dir), '--requests-dir', str(inbox),
+                                '--output', str(self.work / 'assinados')])
+        out = self.work / 'assinados'
+        self.assertEqual(sorted(p.name for p in out.iterdir()),
+                         sorted(['ca.pem', 'enrollment.json'] + [r['agent_id'] + '.pem' for r in requests]))
+        self.assertEqual((out / 'ca.pem').read_bytes(), self.root.public_bytes(serialization.Encoding.PEM))
+        self.assertEqual(list(inbox.glob('*.json')), [])  # moved, so the next batch does not sign them again
+        self.assertEqual(len(list((inbox / 'processados').iterdir())), 4)
+        with patch('getpass.getpass', return_value=PASSWORD.decode()), self.assertRaises(SystemExit):
+            production_ca.main(['sign-agents', '--ca-dir', str(root_dir), '--requests-dir', str(inbox),
+                                '--output', str(self.work / 'vazio')])  # nothing pending
+        repository = SQLiteSnapshotRepository(self.work / 'backend.sqlite3')
+        repository.initialize()
+        migrate(repository)
+        argv = ['registry', '--database', str(repository.path), 'register-signed', '--signed-dir', str(out)]
+        with patch.object(sys, 'argv', argv), patch('builtins.print') as printed:
+            registry_module.main()
+        self.assertIn('"preview"', printed.call_args_list[0].args[0])
+        self.assertEqual(registry_module.list_registry(repository), [])
+        for _ in range(2):  # a second run changes nothing
+            with patch.object(sys, 'argv', argv[:3] + ['--apply'] + argv[3:]), \
+                    patch('builtins.input', return_value='APPLY REGISTRY'), patch('builtins.print'):
+                registry_module.main()
+        listed = {a['agent_id']: a for a in registry_module.list_registry(repository)}
+        self.assertEqual(set(listed), {r['agent_id'] for r in requests})
+        for request in requests:
+            self.assertEqual(listed[request['agent_id']]['client_id'], request['client_id'])
+            self.assertEqual(len(listed[request['agent_id']]['credentials']), 1)
+
+    def test_requests_dir_refuses_malformed_requests(self):
+        cases = [
+            lambda d, r: self.write_request(d, r, extra='x'),
+            lambda d, r: self.write_request(d, dict(r, agent_id=r['agent_id'].upper())),
+            lambda d, r: (self.write_request(d, r), (d / (r['agent_id'] + '.json')).rename(d / 'outro.json')),
+            lambda d, r: self.write_request(d, dict(r, client_id='nao-e-uuid')),
+        ]
+        for index, case in enumerate(cases):
+            folder = self.work / f'caso-{index}'
+            folder.mkdir()
+            case(folder, self.request(_key()))
+            with self.assertRaises(ValueError):
+                production_ca.load_requests_dir(folder)
+
+    def test_register_signed_refuses_a_swapped_certificate(self):
+        from berga_sentinel.backend import registry as registry_module
+        issued = production_ca.sign_agents(self.root, self.root_key, [self.request(_key()), self.request(_key())])
+        folder = self.work / 'trocado'
+        folder.mkdir()
+        (folder / (issued[0]['agent_id'] + '.pem')).write_bytes(issued[1]['certificate'])
+        (folder / 'enrollment.json').write_text(json.dumps([{k: v for k, v in issued[0].items() if k != 'certificate'}]))
+        with self.assertRaises(ValueError):
+            registry_module.load_signed_dir(folder)
+
+
 class NameConstrainedRootTests(unittest.TestCase):
     """Optional NameConstraints: a stolen root key cannot impersonate other sites."""
     @classmethod
