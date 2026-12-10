@@ -5,6 +5,13 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Achados dos controles do agente 0.3.0: perfil do firewall que aceita entrada
+  sem regra (Alta), nenhum antivírus ligado (Alta), antivírus com assinaturas
+  desatualizadas (Média) e mais de uma conta administradora local ativa (Média),
+  com recomendação em português e alertas. O Defender passivo deixa de gerar o
+  achado Informativo quando outro antivírus ligado e atualizado está no
+  controle. Nova versão de regras; com agente 0.2.0 esses 3 controles ficam
+  "não avaliados" e a análise fica parcial.
 - Agente 0.3.0 (contrato de snapshot 1.2) cobre as lacunas que faltavam na aba
   Segurança, tudo lido sem administrador: ação padrão de entrada de cada perfil
   do Firewall (política efetiva, `ActiveStore`; "entrada liberada" vira

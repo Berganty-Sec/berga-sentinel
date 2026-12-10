@@ -119,8 +119,11 @@ HARDENING_SAFE_VALUES: dict[str, tuple[str, ...]] = {
     "windows.smb1.enabled": ("disabled",),
     "windows.accounts.builtin": ("disabled",),
     "windows.uac.admin_prompt": ("prompts", "uac_disabled"),
-    "windows.defender.protection": ("healthy", "antivirus_disabled"),
+    "windows.defender.protection": ("healthy", "antivirus_disabled", "replaced"),
     "windows.updates.status": ("current",),
+    "windows.firewall.inbound_default": ("block",),
+    "windows.accounts.local_admins": ("single",),
+    "windows.antivirus.status": ("active",),
 }
 HARDENING_RULES: dict[str, dict[str, tuple[str, int, str, str]]] = {
     "windows.bitlocker.system_drive": {
@@ -251,6 +254,38 @@ HARDENING_RULES: dict[str, dict[str, tuple[str, int, str, str]]] = {
             "Atualizações do Windows aguardando instalação ou reinício", 35,
             "Instale as atualizações disponíveis e reinicie o computador para concluí-las.",
             "O Windows informou atualizações baixadas sem instalar ou um reinício pendente.",
+        ),
+    },
+    # Agent schema 1.2.
+    "windows.firewall.inbound_default": {
+        "allow": (
+            "Firewall aceita conexões de entrada sem regra", 62,
+            "Volte a ação padrão de entrada do perfil para Bloquear (Firewall do Windows com Segurança "
+            "Avançada > Propriedades) e libere só os programas que precisam, com regras próprias.",
+            "O Windows informou um perfil do firewall que aceita qualquer conexão de entrada que nenhuma "
+            "regra bloqueia; o padrão do Windows é bloquear.",
+        ),
+    },
+    "windows.accounts.local_admins": {
+        "multiple": (
+            "Mais de uma conta administradora local ativa", 45,
+            "Deixe uma só conta administradora no computador e use contas comuns no dia a dia; desative "
+            "contas administradoras que ninguém usa.",
+            "Cada conta administradora a mais é mais uma senha que, se descoberta, dá controle total do "
+            "computador.",
+        ),
+    },
+    "windows.antivirus.status": {
+        "none": (
+            "Nenhum antivírus ativo", 80,
+            "Ative o Microsoft Defender ou o antivírus aprovado pela organização e confirme a proteção em "
+            "Segurança do Windows > Proteção contra vírus e ameaças.",
+            "A Central de Segurança do Windows não informou nenhum antivírus ligado.",
+        ),
+        "outdated": (
+            "Antivírus com assinaturas desatualizadas", 55,
+            "Atualize as definições do antivírus e verifique por que a atualização automática parou.",
+            "A Central de Segurança do Windows informou um antivírus ligado com definições desatualizadas.",
         ),
     },
 }
