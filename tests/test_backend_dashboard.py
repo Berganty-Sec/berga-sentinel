@@ -281,7 +281,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         # An old agent does not collect the hardening controls: partial, never presumed safe.
         self.assertEqual(result['state'], 'partial')
         hardening = [e for e in result['evaluations'] if e['evidence_kind'] not in analysis.LEGACY_SCOPE]
-        self.assertEqual(len(hardening), 8)
+        self.assertEqual(len(hardening), 11)
         self.assertEqual({e['state'] for e in hardening}, {'missing'})
         self.assertFalse(any(name in o['field'] for e in hardening for o in e['observations'] for name in HARDENING_FIELDS))
         legacy_paths = {o['field'] for o in result['security_observations']}

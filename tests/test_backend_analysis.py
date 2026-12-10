@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_backend_processing as processing_fixtures
-from berga_sentinel.agent.models import CollectedField, CollectionStatus, FirewallProfile, OPTIONAL_FIELDS, timestamp
+from berga_sentinel.agent.models import AntivirusProduct, CollectedField, CollectionStatus, FirewallProfile, OPTIONAL_FIELDS, timestamp
 from berga_sentinel.agent_evidence import EndpointBinding, agent_snapshot_to_evidence
 from berga_sentinel.backend.analysis import CentralRiskAnalyzer, AnalysisPolicy
 from berga_sentinel.backend.analysis_models import AnalysisState, AnalysisIntegrityError
@@ -28,9 +28,18 @@ def secure_hardening(item, **values):
     at = security.updates_last_install.observed_at
     safe = dict(bitlocker_system_drive=1, remote_desktop_enabled=False, updates_pending_count=0,
                 updates_last_install=at, defender_realtime_enabled=True,
-                defender_signature_updated=security.defender_signature_updated.observed_at)
+                defender_signature_updated=security.defender_signature_updated.observed_at,
+                firewall_public_inbound='Block', antivirus_products=(('Windows Defender', True, True),))
     safe.update(values)
     changes = {}
+    products = safe.pop('antivirus_products')
+    if products is not None:
+        # (name, enabled, up_to_date) rows; the list count follows.
+        template = security.antivirus_products[0]
+        changes['antivirus_products'] = tuple(AntivirusProduct(*(replace(getattr(template, key), value=value,
+            status=CollectionStatus.OK, error=None) for key, value in zip(('name', 'enabled', 'up_to_date'), row)))
+            for row in products)
+        changes['antivirus_status'] = replace(security.antivirus_status, value=len(products))
     for name, value in safe.items():
         field = getattr(security, name)
         changes[name] = (replace(field, value=None, status=CollectionStatus.NOT_AVAILABLE) if value is None
@@ -113,7 +122,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result.state, AnalysisState.COMPLETED)
         self.assertEqual(result.findings, ())
         self.assertEqual({e.state for e in result.evaluations}, {'no_finding'})
-        self.assertEqual(len(result.evaluations), 11)
+        self.assertEqual(len(result.evaluations), 14)
         self.assertTrue(any(o.field_path == 'inventory.cpu' for o in result.observations))
         self.assertTrue(all('cpu' not in e.rule_id and 'ram' not in e.rule_id for e in result.evaluations))
 
@@ -191,6 +200,20 @@ class AnalysisTests(unittest.TestCase):
             (dict(reboot_pending=True), 'updates_status', 'Atualizações do Windows aguardando instalação ou reinício', 'Baixa'),
             (dict(updates_service_start='Disabled', updates_pending_count=4, updates_last_install=days(90)),
              'updates_status', 'Serviço Windows Update desativado', 'Alta'),
+            # Schema 1.2 coverage controls.
+            (dict(firewall_public_inbound='Allow'), 'firewall_inbound_default', 'Firewall aceita conexões de entrada sem regra', 'Alta'),
+            (dict(firewall_domain_inbound='NotConfigured'), None, None, None),
+            (dict(local_admins_enabled=2), 'accounts_local_admins', 'Mais de uma conta administradora local ativa', 'Média'),
+            (dict(local_admins_enabled=0, local_users_enabled=1), None, None, None),
+            (dict(antivirus_products=()), 'antivirus_status', 'Nenhum antivírus ativo', 'Alta'),
+            (dict(antivirus_products=(('Windows Defender', False, True),)), 'antivirus_status', 'Nenhum antivírus ativo', 'Alta'),
+            (dict(antivirus_products=(('Windows Defender', True, False),)), 'antivirus_status',
+             'Antivírus com assinaturas desatualizadas', 'Média'),
+            (dict(antivirus_products=(('Windows Defender', False, True), ('Fictional AV', True, False))), 'antivirus_status',
+             'Antivírus com assinaturas desatualizadas', 'Média'),
+            # Defender passive because another up-to-date antivirus is in control: expected, no finding.
+            (dict(defender_running_mode='Passive Mode', defender_realtime_enabled=False,
+                  antivirus_products=(('Windows Defender', False, True), ('Fictional AV', True, True))), None, None, None),
         ]
         self.assertEqual(self.hardening_findings(self.item), {})
         for overrides, control, title, severity in cases:
@@ -216,9 +239,22 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual({f.rule_id: f.severity for f in result.findings}, {
             'posture.windows_bitlocker_system_drive': 'Alta', 'posture.windows_updates_status': 'Baixa'})
         states = {e.evidence_kind: e.state for e in result.evaluations}
-        self.assertEqual(len(states), 11)
+        self.assertEqual(len(states), 14)
         self.assertEqual(sum(s == 'finding' for s in states.values()), 2)
         self.assertEqual(self.query().analysis, result)  # stored result passes the integrity checks
+
+    def test_agent_0_2_0_snapshot_is_partial_with_coverage_missing(self):
+        # Schema 1.1 has no coverage fields: those 3 controls are missing, never presumed safe.
+        from berga_sentinel.agent.models import COVERAGE_FIELDS
+        self.item = replace(self.item, schema_version='1.1', agent_version='0.2.0',
+                            security=replace(self.item.security, **{name: None for name in COVERAGE_FIELDS}))
+        self.seed()
+        result = self.analyze().analysis
+        self.assertEqual(result.state, AnalysisState.PARTIAL)
+        states = {e.evidence_kind: e.state for e in result.evaluations}
+        self.assertEqual({k for k, s in states.items() if s == 'missing'},
+                         {'windows.firewall.inbound_default', 'windows.accounts.local_admins', 'windows.antivirus.status'})
+        self.assertEqual(result.findings, ())
 
     def test_failed_hardening_field_is_missing_not_safe(self):
         failed = replace(self.item.security.smb1_enabled, value=None, status=CollectionStatus.COLLECTION_FAILED, error='timeout')

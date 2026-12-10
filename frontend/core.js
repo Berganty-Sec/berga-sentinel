@@ -363,7 +363,7 @@ export function securityControls(analysis) {
     tone:byField.get('security.firewall_status')?.status!=='ok'||!known.length?'unknown':disabled.length||allowIn.length?'alert':known.length===profiles.length?'ok':'unknown',
     details:[...profiles.map(p=>`${firewallProfileNames[p.name]??p.name??'Perfil '+(p.index+1)}: ${yes(p.enabled,'ativado','desativado')}${p.enabled===true?inboundText(p.name):''}`),
       networks.length?`Rede em uso: ${networks.join(', ')}`:null,
-      allowIn.length?'Conexões de entrada sem regra são aceitas; o padrão do Windows é bloquear':null],rule:rule('windows.firewall.disabled_profiles')};
+      allowIn.length?'Conexões de entrada sem regra são aceitas; o padrão do Windows é bloquear':null],rule:rule(['windows.firewall.disabled_profiles','windows.firewall.inbound_default'])};
   firewall.status=disabled.length?`Desativado em ${disabled.length} ${disabled.length===1?'perfil':'perfis'}`:
     firewall.tone==='alert'?`Entrada liberada por padrão: ${allowIn.map(n=>firewallProfileNames[n]).join(', ')}`:
     firewall.tone==='ok'?'Ativado em todos os perfis':
@@ -451,14 +451,14 @@ export function securityControls(analysis) {
       outdatedAv.length?`Assinaturas desatualizadas: ${outdatedAv.map(p=>p.name??'antivírus sem nome').join(', ')}`:
       activeAv.length===1?`${activeAv[0].name??'Antivírus'} ativo e atualizado`:`${activeAv.length} antivírus ativos e atualizados`,
     details:[...products.map(p=>`${p.name??'Antivírus sem nome'}: ${p.enabled===true?'ativo':p.enabled===false?'desligado':'estado não informado'}${p.up_to_date===true?' · atualizado':p.up_to_date===false?' · desatualizado':''}`),
-      'Antivírus registrados na Central de Segurança do Windows'],rule:indicative};
+      'Antivírus registrados na Central de Segurança do Windows'],rule:rule('windows.antivirus.status',indicative)};
   const users=ok('security.local_users_enabled'),admins=ok('security.local_admins_enabled');
   const accounts={id:'local_accounts',title:'Contas locais e administradores',tone:admins==null?'unknown':admins>1?'alert':'ok',
     status:admins==null?gap('security.local_admins_enabled'):admins>1?`${admins} contas administradoras ativas`:
       `${users??'?'} ${users===1?'conta ativa':'contas ativas'}, ${admins===0?'nenhuma administradora':'1 administradora'}`,
     details:[users!=null?`Contas locais ativas: ${users}`:null,admins!=null?`Administradoras ativas: ${admins}`:null,
       admins>1?'Deixe uma só conta administradora e use contas comuns no dia a dia':'Desative contas que ninguém usa mais',
-      'Contas de domínio ou do Microsoft Entra ID não entram na contagem'],rule:indicative};
+      'Contas de domínio ou do Microsoft Entra ID não entram na contagem'],rule:rule('windows.accounts.local_admins',indicative)};
   const controls=[firewall,defender,update,bitlocker,uac,secureBoot,remote,smb1,guest,antivirus,accounts].map(c=>({...c,details:c.details.filter(Boolean)}));
   return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
 }

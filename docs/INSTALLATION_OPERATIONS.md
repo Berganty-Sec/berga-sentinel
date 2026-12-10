@@ -312,7 +312,7 @@ Achados de postura do Windows (agente 0.2.0) e a gravidade padrão de cada um
 | Defender | antivírus desligado | Alta |
 | Defender | proteção em tempo real desligada | Alta |
 | Defender | assinaturas com mais de 7 dias / proteção contra adulteração desligada | Média |
-| Defender | modo passivo (outro antivírus no controle) | Informativa |
+| Defender | modo passivo sem outro antivírus ativo e atualizado na Central de Segurança | Informativa |
 | UAC | desligado | Alta |
 | UAC | administradores elevam sem confirmação | Média |
 | Windows Update | serviço desativado / mais de 35 dias sem instalar | Alta |
@@ -325,9 +325,16 @@ Achados de postura do Windows (agente 0.2.0) e a gravidade padrão de cada um
 | SMBv1 | ligado | Alta |
 | Contas internas | Convidado ligada (sozinha ou com o Administrador) | Alta |
 | Contas internas | Administrador interno ligado | Média |
+| Firewall (agente 0.3.0) | algum perfil aceita conexões de entrada sem regra | Alta |
+| Antivírus (agente 0.3.0) | nenhum antivírus ligado na Central de Segurança | Alta |
+| Antivírus (agente 0.3.0) | antivírus ligado com assinaturas desatualizadas | Média |
+| Contas locais (agente 0.3.0) | mais de uma conta administradora local ativa | Média |
 
 Um controle que o agente não conseguiu ler fica "não avaliado", nunca seguro; um
-agente 0.1.0 não coleta os controles novos e a análise fica parcial. Para receber
+agente 0.1.0 não coleta os controles novos e a análise fica parcial; um agente
+0.2.0 deixa parciais só a regra de entrada do firewall, os antivírus e as contas
+locais. No Windows Server (sem Central de Segurança) o antivírus fica "não
+avaliado". Para receber
 também os de gravidade Média, use `"alert_severities": ["Crítica", "Alta", "Média"]`.
 
 Cada condição é enviada uma vez por canal. Se ela some (o achado foi corrigido ou

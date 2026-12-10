@@ -99,6 +99,10 @@ HARDENING_SOURCES = {
     'windows.uac.admin_prompt': ('uac_admin_prompt', 'uac_enabled'),
     'windows.defender.protection': ('defender_running_mode', 'defender_enabled'),
     'windows.updates.status': ('updates_service_start', 'updates_pending_count', 'reboot_pending'),
+    # Schema 1.2 coverage controls; an agent 0.2.0 leaves them 'missing'.
+    'windows.firewall.inbound_default': ('firewall_domain_inbound', 'firewall_private_inbound', 'firewall_public_inbound'),
+    'windows.accounts.local_admins': ('local_admins_enabled', 'local_users_enabled'),
+    'windows.antivirus.status': ('antivirus_status',),
 }
 UPDATE_STALE_DAYS = 35
 SIGNATURE_STALE_DAYS = 7
@@ -111,6 +115,13 @@ def _days_before(item, observed):
     """Whole UTC calendar days from a collected timestamp to the collection itself."""
     utc = lambda value: timestamp(value).astimezone(timezone.utc).date()
     return (utc(observed.observed_at) - utc(item.value)).days
+
+
+def _third_party_covered(security, ok):
+    """An antivirus other than Defender is registered active and every such product is up to date."""
+    others = [p for p in security.antivirus_products or () if ok(p.enabled) and p.enabled.value is True
+              and ok(p.name) and 'defender' not in p.name.value.casefold()]
+    return bool(others) and all(ok(p.up_to_date) and p.up_to_date.value is True for p in others)
 
 
 def _hardening_conditions(security):
@@ -147,7 +158,8 @@ def _hardening_conditions(security):
             if not v[1]:
                 value = 'antivirus_disabled'  # the existing antivirus rule reports it
             elif v[0] in _PASSIVE_MODES:
-                value = 'passive'
+                # Another antivirus registered as active and up to date is the expected reason.
+                value = 'replaced' if _third_party_covered(security, ok) else 'passive'
             elif v[0] == 'Normal' and ok(realtime):
                 value = ('realtime_off' if realtime.value is False else
                          'signatures_stale' if ok(signatures) and _days_before(signatures, signatures) > SIGNATURE_STALE_DAYS else
@@ -158,6 +170,14 @@ def _hardening_conditions(security):
                      'stale' if ok(last) and _days_before(last, last) > UPDATE_STALE_DAYS else
                      'paused' if ok(paused) and timestamp(paused.value) > timestamp(paused.observed_at) else
                      'pending' if v[1] > 0 or v[2] else 'current')
+        elif kind == 'windows.firewall.inbound_default':
+            value = 'allow' if 'Allow' in v else 'block'
+        elif kind == 'windows.accounts.local_admins':
+            value = 'multiple' if v[0] > 1 else 'single'
+        elif kind == 'windows.antivirus.status':
+            active = [p for p in security.antivirus_products or () if ok(p.enabled) and p.enabled.value is True]
+            value = ('none' if not active else
+                     'outdated' if any(ok(p.up_to_date) and p.up_to_date.value is False for p in active) else 'active')
         if value is not None:
             yield kind, names, value
 
