@@ -517,6 +517,8 @@ class ClientTests(unittest.TestCase):
                              completed_at='2026-12-09T20:01:30+00:00')
         profile = SimpleNamespace(scope='192.168.0.0/24')
         uploads = []
+        logged = []
+        logs = logged.append
 
         def upload(path, agent_config):
             uploads.append((json.loads(Path(path).read_text(encoding='utf-8'))['scope'], agent_config))
@@ -524,21 +526,58 @@ class ClientTests(unittest.TestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             code = scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
-                                      detect=lambda: profile, audit=lambda *a: result, upload=upload)
+                                      detect=lambda: profile, audit=lambda *a: result, upload=upload, logs=logs)
         self.assertEqual(code, 0)
+        self.assertEqual(logged, [self.root / 'out'])
         self.assertEqual(json.loads(output.getvalue())['event'], 'network_scan_sent')
         self.assertEqual(uploads, [('192.168.0.0/24', (self.root / 'agent.json').as_posix())])
         self.assertEqual(sorted(p.name for p in (self.root / 'out').iterdir()), ['ultima-varredura.json'])
         with redirect_stdout(io.StringIO()):
             self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
-                detect=lambda: profile, audit=lambda *a: result,
+                detect=lambda: profile, audit=lambda *a: result, logs=logs,
                 upload=lambda *a: 'Envio ao servidor falhou (x). Os relatórios locais foram gerados normalmente.'), 1)
             cancelled = AuditResult(scope='192.168.0.0/24', cancelled=True)
             self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
-                detect=lambda: profile, audit=lambda *a: cancelled, upload=lambda *a: self.fail('no upload')), 1)
+                detect=lambda: profile, audit=lambda *a: cancelled, logs=logs,
+                upload=lambda *a: self.fail('no upload')), 1)
             config.write_text('[scan]\nmax_hosts = 256\n', encoding='utf-8')
             self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
-                detect=lambda: self.fail('no scan'), upload=lambda *a: self.fail('no upload')), 1)
+                detect=lambda: self.fail('no scan'), logs=logs, upload=lambda *a: self.fail('no upload')), 1)
+
+    def test_headless_scan_retries_slow_interface_detection(self):
+        from types import SimpleNamespace
+        from berga_sentinel.pipeline import scan_and_send_main
+        config = self.root / 'berga-sentinel.toml'
+        config.write_text('[server]\nagent_config = "%s"\n' % (self.root / 'agent.json').as_posix(), encoding='utf-8')
+        result = AuditResult(scope='192.168.0.0/24', devices=[Device(ip='192.168.0.1', discovered_by=['ARP'])],
+                             completed_at='2026-12-09T20:01:30+00:00')
+        calls = []
+
+        def detect():
+            calls.append(1)
+            if len(calls) < 3:
+                raise OSError('Comando demorou mais de 25 s: powershell.exe')
+            return SimpleNamespace(scope='192.168.0.0/24')
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
+                detect=detect, audit=lambda *a: result, logs=lambda path: None,
+                upload=lambda *a: 'Envio ao servidor: 1 dispositivos enviados.'), 0)
+        self.assertEqual(len(calls), 3)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(scan_and_send_main(['--config', str(config), '--output', str(self.root / 'out')],
+                detect=lambda: (_ for _ in ()).throw(OSError('sem rede')), logs=lambda path: None,
+                upload=lambda *a: self.fail('no upload')), 1)
+        self.assertEqual(json.loads(output.getvalue())['event'], 'network_scan_failed')
+
+    def test_interface_command_timeout_becomes_os_error(self):
+        import subprocess
+        from berga_sentinel import network_interface
+        with patch('berga_sentinel.network_interface.subprocess.run',
+                   side_effect=subprocess.TimeoutExpired(['powershell.exe'], 25)), \
+             self.assertRaisesRegex(OSError, 'demorou mais de 25 s'):
+            network_interface._run(['powershell.exe'], timeout=25)
+        self.assertGreaterEqual(network_interface.WINDOWS_DETECT_TIMEOUT, 20)
 
     def test_server_section_in_auditor_configuration(self):
         path = self.root / 'berga-sentinel.toml'
