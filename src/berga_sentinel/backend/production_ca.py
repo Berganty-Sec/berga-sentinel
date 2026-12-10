@@ -255,6 +255,7 @@ def main(argv=None):
         else:
             requests, files = load_requests_dir(args.requests_dir)
         issued = sign_agents(ca, key, requests, days=args.days)
+        args.output.parent.mkdir(parents=True, exist_ok=True)  # e.g. assinados\lote-N on first use
         args.output.mkdir(mode=0o700)
         for entry in issued:
             _write_new(args.output / (entry['agent_id'] + '.pem'), entry['certificate'])

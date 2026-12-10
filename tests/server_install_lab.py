@@ -80,7 +80,14 @@ class Browser:
     def __init__(self, ca):
         context = ssl.create_default_context(cafile=str(ca))
         self.cookies = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
+        self.history = []
+        browser = self
+
+        class Redirects(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                browser.history.append((code, req.get_method(), req.full_url.split('?')[0], newurl.split('?')[0]))
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), Redirects,
                                                   urllib.request.HTTPCookieProcessor(self.cookies))
 
     def open(self, url, form=None, headers=None):
@@ -233,8 +240,10 @@ def main():
             raise AssertionError('Unexpected Keycloak page: %s %s fields=%s text=%s' % (status, url, sorted(fields), page_text(page)))
     check('first_login_requires_new_password_and_totp', sorted(steps) == ['password', 'totp'], steps)  # no profile page: the installer fills the name
     check('keycloak_returns_to_panel', action == 'https://%s/auth/callback' % PANEL and 'code' in fields, (action, list(fields)))
+    browser.history.clear()
     status, url, page = browser.open(action, fields)
-    check('panel_session_opened', status == 200 and url == 'https://%s/' % PANEL, (status, url, page[:500]))
+    check('panel_session_opened', status == 200 and url == 'https://%s/' % PANEL,
+          (status, url, page[:300], sorted(fields), browser.history, [(c.name, c.domain, c.path) for c in browser.cookies]))
     deadline = time.monotonic() + 120
     while True:
         status, _, page = browser.open('https://%s/dashboard/v1/clients/%s/endpoints' % (PANEL, client_id))
