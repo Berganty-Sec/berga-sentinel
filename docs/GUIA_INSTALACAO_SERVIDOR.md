@@ -9,6 +9,38 @@ VM Ubuntu 24.04.5: agente Windows real enviando por mTLS com a CA de produção,
 login no painel pelo Keycloak e atualização com rollback disponível. O que ainda
 não foi comprovado em instalação real está marcado com **(não homologado)**.
 
+## Instalação rápida (um comando)
+
+O assistente `deploy/instalar-servidor.sh` faz os passos 1 a 11 deste guia e o
+bloqueio de senha do realm `master` (passo 14). Ele pergunta só o domínio e o
+e-mail do administrador do painel; o IP vem da rota padrão. No Ubuntu Server
+24.04, na pasta do pacote:
+
+    sha256sum -c SHA256SUMS.txt
+    tar -xzf BergaSentinel-Ubuntu-*-amd64.tar.gz
+    sudo bash berga-sentinel/deploy/instalar-servidor.sh
+
+A primeira execução instala tudo e para no certificado: ela mostra o comando
+que a máquina offline da CA roda para assinar `/root/berga-sentinel-servidor.csr`
+com os três nomes. Com `server.pem` e `ca.pem` de volta:
+
+    sudo bash berga-sentinel/deploy/instalar-servidor.sh --certificado server.pem --ca ca.pem
+
+No fim aparecem o endereço do painel, onde está a senha temporária do
+administrador (o login é o e-mail; no primeiro acesso ele troca a senha e liga
+o app autenticador), o UUID do cliente e a linha de comando pronta do
+`BergaSentinel-Agent.msi` para os computadores (`docs/GUIA_INSTALACAO_AGENTE.md`).
+O assistente pode ser rodado de novo a qualquer momento: o que já existe fica
+como está. Para automatizar, use `--dominio`, `--email`, `--ip` e `--sim` (não
+pergunta nada).
+
+Comprovado no CI (`tests/server_install_lab.py`) num Ubuntu 24.04 limpo: as
+duas etapas, os seis serviços e os dois timers ativos, recusa de agente sem
+certificado, cadastro de um agente pela pasta de pedidos, envio de snapshot por
+mTLS, login do administrador pelo e-mail com troca de senha e TOTP, o computador
+aparecendo para ele, `/admin` do Keycloak fechado e uma terceira execução sem
+mudanças. O resto deste guia descreve os mesmos passos à mão.
+
 ## O que vai ser instalado
 
 | Peça | Onde | Exposta na rede? |

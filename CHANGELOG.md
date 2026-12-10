@@ -18,6 +18,20 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   `antivirus`. O servidor continua aceitando snapshots 1.0 (agente 0.1.0) e 1.1
   (agente 0.2.0) sem alterar o conteúdo canônico. A aba Segurança mostra 11
   cartões. Textos legais 1.3.
+- Instalação simples para clientes. Servidor: `deploy/instalar-servidor.sh`
+  instala tudo num Ubuntu 24.04 com um comando, perguntando só o domínio e o
+  e-mail do administrador (o login do painel é o e-mail), em duas etapas por
+  causa do certificado assinado na CA offline, e pode ser rodado de novo.
+  Agente: `BergaSentinel-Agent-<versão>-x64.msi` (WiX 5, gerado por
+  `packaging/build-agent-msi.py`, assinado com a CA de assinatura própria) com
+  Python isolado, agente, auditor de rede e a tarefa "Berga Sentinel" como
+  SYSTEM; instala em silêncio por Intune, GPO ou `msiexec`, cria a chave CNG e o
+  pedido de certificado sozinho numa pasta de cadastro e se configura quando o
+  certificado assinado aparece. Cadastro da frota em lote com
+  `production_ca sign-agents --requests-dir` e `registry register-signed`.
+  Guias `docs/GUIA_INSTALACAO_SERVIDOR.md` (instalação rápida) e
+  `docs/GUIA_INSTALACAO_AGENTE.md`; laboratórios no CI
+  `tests/server_install_lab.py` e `tests/agent_msi_windows_lab.py`.
 - Achados e alertas dos controles do Windows: BitLocker, Secure Boot, Área de
   Trabalho Remota (com e sem NLA), SMBv1, contas internas, nível do UAC, saúde
   do Defender (tempo real, assinaturas, adulteração, modo passivo) e Windows

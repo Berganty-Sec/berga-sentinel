@@ -107,7 +107,8 @@ class OperatorRegistry:
                 raise ValueError('Existing operator differs or is disabled')
             db.commit()
 
-    def grant(self, operator_id, client_id, permissions):
+    def grant(self, operator_id, client_id, permissions, *, new_client=False):
+        """new_client: the client has no agent yet (first operator of a new server); typos still need a UUID."""
         canonical_uuid(operator_id)
         canonical_uuid(client_id)
         if not isinstance(permissions, frozenset) or not permissions or not permissions <= PERMISSIONS:
@@ -116,7 +117,7 @@ class OperatorRegistry:
             db.execute('BEGIN IMMEDIATE')
             require_operator_schema(db)
             if (db.execute('SELECT 1 FROM operators WHERE operator_id=? AND enabled=1', (operator_id,)).fetchone() is None
-                    or db.execute('SELECT 1 FROM agents WHERE client_id=?', (client_id,)).fetchone() is None):
+                    or not new_client and db.execute('SELECT 1 FROM agents WHERE client_id=?', (client_id,)).fetchone() is None):
                 raise ValueError('Operator/client not available')
             db.executemany('INSERT OR IGNORE INTO operator_permissions VALUES (?,?,?)',
                            [(operator_id, client_id, permission) for permission in sorted(permissions)])

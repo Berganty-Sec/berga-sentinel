@@ -513,3 +513,13 @@ class CoverageControlTests(unittest.TestCase):
                           security.antivirus_status.status}, {Status.UNKNOWN})
         self.assertEqual(security.antivirus_products, ())
         AgentSnapshot.from_json(result.to_json())
+
+    def test_msi_and_example_configs_enable_every_collection_group(self):
+        import re
+        from berga_sentinel.agent.policy import ALLOWED_GROUPS
+        root = Path(__file__).resolve().parents[1]
+        script = (root / 'packaging/msi/BergaSentinel.ps1').read_text(encoding='utf-8')
+        block = re.search(r"\$Groups = @\((.*?)\)", script, re.S).group(1)
+        self.assertEqual(set(re.findall(r"'(\w+)'", block)), set(ALLOWED_GROUPS))
+        example = json.loads((root / 'deploy/agent.json.example').read_text(encoding='utf-8'))
+        self.assertEqual(set(example['groups']), set(ALLOWED_GROUPS))
