@@ -18,6 +18,17 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   `antivirus`. O servidor continua aceitando snapshots 1.0 (agente 0.1.0) e 1.1
   (agente 0.2.0) sem alterar o conteúdo canônico. A aba Segurança mostra 11
   cartões. Textos legais 1.3.
+- Relatório de segurança em PDF por cliente: botão "Relatório PDF" no topo do
+  painel (nome da empresa na capa é opcional). O servidor gera um PDF A4 com
+  capa e indicadores, resumo executivo com os principais pontos de atenção e
+  recomendações, matriz dos 11 controles por computador, uma seção por
+  computador (Windows, hardware, discos, controles com detalhes e achados) e a
+  última varredura da rede com online/offline. Rota
+  `GET /dashboard/v1/clients/{id}/report` (exige `endpoints:read`,
+  `inventory:read` e `analyses:read`), lida pelas mesmas consultas autorizadas
+  do painel; datas no fuso de quem baixa. A leitura dos cartões é a mesma do
+  painel, conferida por `tests/fixtures/security_controls_parity.json` nos
+  testes Python e JavaScript.
 - Login do painel: quem passa do tempo, recarrega a página de retorno ou é
   recusado vê uma página simples "O login não foi concluído" com o link
   "Entrar de novo", em vez do JSON `authentication_required`. O tempo para

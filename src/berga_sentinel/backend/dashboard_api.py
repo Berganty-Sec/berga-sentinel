@@ -9,12 +9,13 @@ import json
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from .analysis_storage import require_analysis_schema
 from .dashboard_queries import (DashboardReader, DashboardResponseLimit, InvalidDashboardRequest, ExpiredDashboardCursor,
                                 SCHEMA_VERSION)
+from .dashboard_report import build_report, report_options
 from .dashboard_storage import DashboardRepository
 from .operator_auth import OperatorProxyAuthentication
 from .operator_storage import DashboardNotAvailable, UnauthorizedOperator, require_operator_schema
@@ -119,6 +120,27 @@ def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: st
     @app.get('/dashboard/v1/clients/{client_id}/network')
     async def network(request: Request, client_id: str):
         return await read(request, reader.network, client_id)
+
+    @app.get('/dashboard/v1/clients/{client_id}/report')
+    async def report(request: Request, client_id: str):
+        """Per-client PDF report; same operator authorization as the JSON routes it reads."""
+        try:
+            parameters = request.query_params
+            if set(parameters) - {'company', 'utc_offset'} or any(len(parameters.getlist(n)) != 1 for n in parameters):
+                raise InvalidDashboardRequest('Invalid report parameters')
+            company, tz = report_options(parameters.get('company'), parameters.get('utc_offset'))
+            content, filename = await run_in_threadpool(build_report, reader, request.state.operator, client_id,
+                                                        reference=clock(), company=company, tz=tz)
+        except DashboardNotAvailable:
+            return error('not_available', 404)
+        except UnauthorizedOperator:
+            return error('authentication_required', 401)
+        except InvalidDashboardRequest:
+            return error('invalid_request', 400)
+        except Exception:
+            return error('data_unavailable', 503)
+        return Response(content, media_type='application/pdf',
+                        headers={'Content-Disposition': f'attachment; filename="{filename}"'})
 
     @app.get('/dashboard/v1/clients/{client_id}/worker')
     async def worker(request: Request, client_id: str):

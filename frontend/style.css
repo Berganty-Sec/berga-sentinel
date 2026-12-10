@@ -95,6 +95,18 @@ summary { cursor:pointer; }
 .overview-shell .refresh-button { display: flex; align-items: center; gap: 8px; padding: 9px 13px; background: #1a2a41; border: 1px solid #314968; border-radius: 7px; color: #c8daf1; font-size: 12px; min-height: 40px; }
 .overview-shell .refresh-button svg { width: 14px; height: 14px; }
 .overview-shell .refresh-button:hover { background: #263d5d; }
+.overview-shell .report-control { position: relative; }
+.overview-shell .report-menu { position: absolute; z-index: 6; right: 0; top: 48px; width: 330px; background: #19263a; border: 1px solid #3b4e6c; padding: 18px; border-radius: 12px; box-shadow: 0 15px 45px #0008; text-align: left; }
+.overview-shell .report-menu[hidden] { display: none; }
+.overview-shell .report-menu .report-title { font-size: 13px; font-weight: 600; color: var(--text); margin: 0 0 6px; }
+.overview-shell .report-menu p { font-size: 11px; line-height: 1.5; color: var(--muted); margin: 0 0 12px; }
+.overview-shell .report-menu label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--secondary); }
+.overview-shell .report-menu input { box-sizing: border-box; background: #101a2b; width: 100%; padding: 10px; border: 1px solid #475c7b; border-radius: 7px; color: var(--text); font-size: 12px; }
+.overview-shell .report-download { margin-top: 12px; width: 100%; min-height: 40px; border-radius: 7px; border: 1px solid #3f8f7c; background: #1f5f52; color: #e9fbf5; font-size: 12px; font-weight: 600; }
+.overview-shell .report-download:hover:not(:disabled) { background: #26705f; }
+.overview-shell .report-download:disabled { opacity: .7; }
+.overview-shell .report-menu .report-status { margin: 10px 0 0; color: var(--secondary); }
+@media (max-width:600px) { .overview-shell .report-menu { width: min(330px, calc(100vw - 32px)); } }
 .overview-shell .context-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; color: #afbdd2; font-size: 12px; margin-bottom: 12px; }
 .overview-shell .context-line>div { display: flex; align-items: center; gap: 12px; }
 .overview-shell .context-name { color: #c4d5eb; }

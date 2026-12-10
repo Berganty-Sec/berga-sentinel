@@ -23,7 +23,11 @@ from .operator_storage import resolve_operator, UnauthorizedOperator
 SESSION_COOKIE = '__Host-berga_session'
 FLOW_COOKIE = '__Host-berga_oidc'
 SCHEMA = 'gateway.v1'
-ROUTE = re.compile(r'/dashboard/v1/clients/([0-9a-f-]{36})/(endpoints|worker|network|endpoints/([0-9a-f-]{36})/(inventory|analyses(?:/current)?))')
+ROUTE = re.compile(r'/dashboard/v1/clients/([0-9a-f-]{36})/(endpoints|worker|network|report|endpoints/([0-9a-f-]{36})/(inventory|analyses(?:/current)?))')
+# The PDF report is the only non-JSON response; it gets its own size and time budget.
+REPORT_MAX_BYTES = 16 * 1024 * 1024
+REPORT_TIMEOUT_SECONDS = 25
+REPORT_FILENAME = re.compile(r'attachment; filename="relatorio-seguranca-[a-z0-9-]{1,48}-\d{8}\.pdf"')
 
 
 def cookie(request, name):
@@ -51,21 +55,36 @@ class InternalDashboard:
     async def close(self):
         await self.client.aclose()
 
-    async def read(self, path, query, session):
+    async def read(self, path, query, session, *, report=False):
         protected_socket(self.config.api_socket)
         headers = {'X-Berga-Operator-Proxy-Token': self.config.gateway_secret,
                    'X-Berga-Operator-Verified': 'SUCCESS', 'X-Berga-Operator-Issuer': session['issuer'],
-                   'X-Berga-Operator-Subject': session['subject'], 'Accept': 'application/json', 'Accept-Encoding': 'identity'}
+                   'X-Berga-Operator-Subject': session['subject'],
+                   'Accept': 'application/pdf, application/json' if report else 'application/json',
+                   'Accept-Encoding': 'identity'}
+        limit = REPORT_MAX_BYTES if report else self.config.max_response_bytes
+        timeout = max(self.config.request_timeout_seconds, REPORT_TIMEOUT_SECONDS) if report else self.config.request_timeout_seconds
         # No browser header, cookie, Authorization or arbitrary URL is forwarded.
-        async with self.client.stream('GET', 'http://internal' + path, params=query, headers=headers) as response:
-            if (response.status_code not in {200, 400, 401, 404, 405, 503} or response.headers.get('content-type', '').split(';')[0] != 'application/json'
+        async with self.client.stream('GET', 'http://internal' + path, params=query, headers=headers,
+                                      timeout=timeout) as response:
+            media_type = response.headers.get('content-type', '').split(';')[0]
+            pdf = report and response.status_code == 200 and media_type == 'application/pdf'
+            disposition = response.headers.get('content-disposition', '')
+            if (response.status_code not in {200, 400, 401, 404, 405, 503}
+                    or (media_type != 'application/json' and not pdf)
+                    or (pdf and not REPORT_FILENAME.fullmatch(disposition))
                     or response.headers.get('content-encoding', 'identity') != 'identity'):
                 raise ValueError('Internal dashboard unavailable')
             body = bytearray()
             async for chunk in response.aiter_bytes(chunk_size=8192):
                 body.extend(chunk)
-                if len(body) > self.config.max_response_bytes:
+                if len(body) > limit:
                     raise ValueError('Internal response exceeds bound')
+            if pdf:
+                if not body.startswith(b'%PDF-'):
+                    raise ValueError('Internal report is not a PDF')
+                return Response(bytes(body), status_code=200, media_type='application/pdf',
+                                headers={'Content-Disposition': disposition})
             return Response(bytes(body), status_code=response.status_code, media_type='application/json')
 
 
@@ -278,9 +297,13 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
         origins = request.headers.getlist('origin')
         if origins and (len(origins) != 1 or not same_origin(origins[0], config.public_origin)):
             return error('cross_origin_rejected', 403)
-        if len(request.scope.get('query_string', b'')) > 4096 or set(request.query_params) - {'limit', 'cursor'}:
+        report = bool(match and match[2] == 'report')
+        allowed = {'company', 'utc_offset'} if report else {'limit', 'cursor'}
+        if len(request.scope.get('query_string', b'')) > 4096 or set(request.query_params) - allowed:
             return error('invalid_request', 400)
         try:
+            if report:
+                return await internal.read('/' + path, request.query_params.multi_items(), session, report=True)
             return await internal.read('/' + path, request.query_params.multi_items(), session)
         except Exception:
             return error('dashboard_unavailable', 503)
