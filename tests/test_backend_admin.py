@@ -89,6 +89,14 @@ class AdminCliTests(unittest.TestCase):
         with self.assertRaises(ValueError):  # a disabled operator cannot receive new grants
             registry.grant(self.operator_id, self.client_id, frozenset({'analyses:read'}))
 
+    def test_grant_to_a_client_without_agents_needs_new_client(self):
+        self.admin('register-operator', '--operator-id', self.operator_id, '--issuer', ISSUER, '--subject', 'admin-1', '--apply')
+        fresh = str(uuid4())
+        arguments = ('grant-read', '--operator-id', self.operator_id, '--client-id', fresh, '--permissions', 'endpoints:read', '--apply')
+        self.assertEqual(self.admin(*arguments)[0], 1)  # a mistyped client is still refused by default
+        self.assertEqual(self.admin(*arguments, '--new-client')[0], 0)
+        self.assertEqual(self.operators()[self.operator_id]['grants'], [{'client_id': fresh, 'permission': 'endpoints:read'}])
+
     def test_invalid_operator_input_fails_without_details(self):
         code, result = self.admin('disable-operator', '--operator-id', 'not-a-uuid', '--apply')
         self.assertEqual((code, result), (1, {'status': 'failed', 'error': 'invalid_or_unavailable'}))

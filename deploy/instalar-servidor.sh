@@ -330,14 +330,13 @@ say "8/9 Administrador do painel e cliente"
 CLIENTE=$(cat $ETC/cliente-id.txt)
 SUBJECT=$(cat $ETC/operador-subject.txt)
 [ -n "$SUBJECT" ] || fail "o usuário $EMAIL não foi encontrado no Keycloak."
-if [ ! -s $ETC/operador-id.txt ]; then
-  OP=$(python3 -c 'import uuid;print(uuid.uuid4())')
-  admin() { local r; r=$(cd /tmp && sudo -u berga /usr/bin/python3 $ROOT/launch.py admin "$@" 2>&1) || fail "admin $1: $r"; }
-  admin register-operator --operator-id "$OP" --issuer "https://$IDP/realms/sentinel" --subject "$SUBJECT" --apply
-  admin grant-read --operator-id "$OP" --client-id "$CLIENTE" --permissions analyses:read endpoints:read inventory:read --apply
-  printf '%s\n' "$OP" > $ETC/operador-id.txt
-  echo "Operador do painel ligado a $EMAIL, com leitura do cliente $CLIENTE."
-fi
+[ -s $ETC/operador-id.txt ] || python3 -c 'import uuid;print(uuid.uuid4())' > $ETC/operador-id.txt
+OP=$(cat $ETC/operador-id.txt)
+admin() { local r; r=$(cd /tmp && sudo -u berga /usr/bin/python3 $ROOT/launch.py admin "$@" 2>&1) || fail "admin $1: $r"; }
+# Both are idempotent: the same operator and grants are kept as they are.
+admin register-operator --operator-id "$OP" --issuer "https://$IDP/realms/sentinel" --subject "$SUBJECT" --apply
+admin grant-read --operator-id "$OP" --client-id "$CLIENTE" --permissions analyses:read endpoints:read inventory:read --new-client --apply
+echo "Operador do painel ligado a $EMAIL, com leitura do cliente $CLIENTE."
 
 say "9/9 Backup diário e manutenção"
 for u in maintenance backup; do
