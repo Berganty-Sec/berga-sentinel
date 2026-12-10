@@ -244,7 +244,7 @@ Quatro segredos aleatórios, só do `berga`:
       "oidc_ca_file": "/var/lib/berga/sentinel/state/oidc-ca.pem",
       "session_seconds": 43200,
       "idle_seconds": 600,
-      "flow_seconds": 120,
+      "flow_seconds": 300,
       "jwks_cache_seconds": 300,
       "jwks_refresh_seconds": 15,
       "request_timeout_seconds": 5,

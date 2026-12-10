@@ -5,6 +5,11 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Login do painel: quem passa do tempo, recarrega a página de retorno ou é
+  recusado vê uma página simples "O login não foi concluído" com o link
+  "Entrar de novo", em vez do JSON `authentication_required`. O tempo para
+  concluir o login (`flow_seconds`) passa de 2 para 5 minutos no padrão e no
+  modelo, para dar tempo do segundo fator.
 - Agente 0.2.0 (contrato de snapshot 1.1) coleta mais controles de proteção,
   todos lidos sem administrador: criptografia do disco do sistema (BitLocker,
   pela propriedade do Shell), Secure Boot, Área de Trabalho Remota e NLA (com a

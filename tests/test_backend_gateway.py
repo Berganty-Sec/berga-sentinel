@@ -153,7 +153,14 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.browser.post('/auth/callback', data=wrong)).status_code, 401)
         fields = await self.flow()
         self.tick += self.config.flow_seconds + 1
-        self.assertEqual((await self.browser.post('/auth/callback', data=fields)).status_code, 401)
+        expired = await self.browser.post('/auth/callback', data=fields)
+        self.assertEqual(expired.status_code, 401)
+        # A person sees a plain page with a fresh start, not a JSON error.
+        self.assertTrue(expired.headers['content-type'].startswith('text/html'))
+        self.assertIn('href="/auth/login"', expired.text)
+        self.assertIn('expirou', expired.text)
+        self.assertNotIn('<script', expired.text)
+        self.assertIn("script-src 'self'", expired.headers['content-security-policy'])
         self.assertEqual(self.lab.token_reads, 0)
 
     async def test_concurrent_flow_consumption_has_one_winner(self):
