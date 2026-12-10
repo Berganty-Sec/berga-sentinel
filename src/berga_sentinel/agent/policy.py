@@ -5,7 +5,10 @@ from .collectors.queries import QUERIES, MINIMIZED_IDENTITY_QUERY
 from .models import CollectedField, CollectionStatus
 
 BASIC_GROUPS = frozenset({'identity', 'cpu', 'ram', 'firewall', 'active_profiles',
-                         'defender', 'uac', 'updates_service', 'updates_last', 'services'})
+                         'defender', 'uac', 'updates_service', 'updates_last', 'services',
+                         # Schema 1.1 hardening controls (configuration state only).
+                         'bitlocker', 'secure_boot', 'remote_desktop', 'reboot_pending',
+                         'guest_account', 'smb1', 'updates_pending'})
 # Opt-in inventory shown on the dashboard. 'hostname' is not a query of its own:
 # it switches the identity query from the minimized one to the full one
 # (hostname and uptime), so it is only meaningful together with 'identity'.

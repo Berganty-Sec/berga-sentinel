@@ -45,7 +45,7 @@ class GatewayConfig:
     # Server-side backstop: an open tab polls the gateway, so a session that sees
     # no request for this long belongs to closed tabs and is ended.
     idle_seconds: int = 600
-    flow_seconds: int = 120
+    flow_seconds: int = 300
     jwks_cache_seconds: int = 300
     jwks_refresh_seconds: int = 15
     request_timeout_seconds: float = 5

@@ -283,3 +283,117 @@ export function ago(value, now=Date.now()) {
 export function newestCollection(records) {
   return records.map(r=>r.inventory?.metadata?.completed_at).filter(v=>Number.isFinite(Date.parse(v))).sort().at(-1)??null;
 }
+// Windows security controls of one analysed snapshot, each with its own state, so
+// the security view shows Firewall/Defender/UAC/Windows Update instead of only
+// findings. Rule-backed controls also carry the Core rule outcome; Windows Update
+// has no finding rule and its age is only an indication, never a finding.
+const firewallProfileNames=Object.freeze({Domain:'Domínio',Private:'Privado',Public:'Público'});
+const networkCategoryNames=Object.freeze({Public:'Pública',Private:'Privada',DomainAuthenticated:'Domínio'});
+const updateServiceNames=Object.freeze({Running:'em execução',Stopped:'parado no momento (o Windows o inicia quando precisa)',Paused:'pausado',StartPending:'iniciando',StopPending:'parando',ContinuePending:'retomando',PausePending:'pausando'});
+const ruleOutcome=Object.freeze({finding:'Regra avaliada · gerou achado',no_finding:'Regra avaliada · sem achado'});
+export const UPDATE_ATTENTION_DAYS=35;
+export const SIGNATURE_ATTENTION_DAYS=7;
+// Calendar days in the viewer's time zone: yesterday 22:00 -> today 07:00 is 1 day, not 0.
+export function calendarDays(at,seen) {
+  const day=ms=>{const d=new Date(ms);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());};
+  return Math.max(0,Math.round((day(seen)-day(at))/86400000));
+}
+const localDateTime=ms=>new Date(ms).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const defenderModes=Object.freeze({'Normal':'normal (protegendo)','Passive Mode':'passivo','SxS Passive Mode':'passivo (lado a lado)','EDR Block Mode':'bloqueio EDR','Not running':'parado'});
+const uacLevels=Object.freeze({0:'eleva sem perguntar',1:'pede senha na tela protegida',2:'pede confirmação na tela protegida',3:'pede senha',4:'pede confirmação',5:'padrão do Windows (confirma programas de terceiros)'});
+const startTypes=Object.freeze({Automatic:'automático',AutomaticDelayedStart:'automático (atrasado)',Manual:'manual (o Windows inicia quando precisa)',Disabled:'desativado',Boot:'na inicialização',System:'pelo sistema'});
+const bitlockerStates=Object.freeze({0:{tone:'unknown',status:'Disco não suporta criptografia'},1:{tone:'ok',status:'Ativada'},2:{tone:'alert',status:'Desativada',detail:'Sem criptografia, os dados podem ser lidos se o computador for perdido ou roubado'},
+  3:{tone:'unknown',status:'Criptografando agora'},4:{tone:'alert',status:'Sendo removida (descriptografando)'},5:{tone:'alert',status:'Suspensa',detail:'A proteção está pausada; retome-a no Windows'},6:{tone:'ok',status:'Ativada (disco bloqueado)'}});
+export function securityControls(analysis) {
+  const byField=new Map((analysis?.security_observations??[]).map(o=>[String(o.field),o]));
+  for (const e of analysis?.evaluations??[]) for (const o of e.observations??[]) if(!byField.has(String(o.field))) byField.set(String(o.field),o);
+  const ok=path=>{const o=byField.get(path);return o?.status==='ok'?o.value:null;};
+  // A field absent from the snapshot means the agent predates it (schema 1.0).
+  const gap=path=>{const o=byField.get(path);return o?observationValue(o):'Não verificado · requer o agente atualizado';};
+  const daysBefore=path=>{const o=byField.get(path),at=Date.parse(o?.status==='ok'?o.value:null),seen=Date.parse(o?.observed_at);
+    return Number.isFinite(at)&&Number.isFinite(seen)?calendarDays(at,seen):null;};
+  const evaluation=kind=>(analysis?.evaluations??[]).find(e=>e.evidence_kind===kind);
+  const rule=kind=>{const e=evaluation(kind);return e?ruleOutcome[e.state]??`Regra não avaliada · ${label(e.state)}`:null;};
+  const items=(prefix)=>{const list=new Map();for(const [path,o] of byField){const m=new RegExp('^'+prefix.replace(/[.[\]]/g,'\\$&')+'\\[(\\d+)\\](?:\\.(\\w+))?$').exec(path);if(!m)continue;const entry=list.get(Number(m[1]))??{index:Number(m[1])};if(o.status==='ok')entry[m[2]??'value']=o.value;list.set(entry.index,entry);}return [...list.values()].sort((a,b)=>a.index-b.index);};
+  const yes=(value,on,off)=>value===true?on:value===false?off:'não informado';
+  // Firewall: every profile must be enabled.
+  const profiles=items('security.firewall_profiles');
+  const known=profiles.filter(p=>typeof p.enabled==='boolean');
+  const disabled=known.filter(p=>p.enabled===false);
+  const networks=items('security.active_profiles').map(p=>networkCategoryNames[p.value]??p.value).filter(Boolean);
+  const firewall={id:'firewall',title:'Firewall do Windows',
+    tone:byField.get('security.firewall_status')?.status!=='ok'||!known.length?'unknown':disabled.length?'alert':known.length===profiles.length?'ok':'unknown',
+    details:[...profiles.map(p=>`${firewallProfileNames[p.name]??p.name??'Perfil '+(p.index+1)}: ${yes(p.enabled,'ativado','desativado')}`),
+      networks.length?`Rede em uso: ${networks.join(', ')}`:null],rule:rule('windows.firewall.disabled_profiles')};
+  firewall.status=firewall.tone==='ok'?'Ativado em todos os perfis':disabled.length?`Desativado em ${disabled.length} ${disabled.length===1?'perfil':'perfis'}`:
+    byField.get('security.firewall_status')?.status!=='ok'?gap('security.firewall_status'):'Estado dos perfis não informado';
+  // Microsoft Defender: antivirus, realtime protection, signature age and tamper protection.
+  const av=ok('security.defender_enabled'),realtime=ok('security.defender_realtime_enabled'),signatures=ok('security.defender_signature_version');
+  const sigDays=daysBefore('security.defender_signature_updated'),tamper=ok('security.defender_tamper_protected');
+  const mode=ok('security.defender_running_mode'),passive=mode!=null&&mode!=='Normal';
+  const defenderAlert=av===false||realtime===false||passive||(sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS)||tamper===false;
+  const defender={id:'defender',title:'Microsoft Defender',
+    tone:defenderAlert?'alert':av===true&&realtime===true?'ok':'unknown',
+    status:av===true?(passive?(/passive/i.test(mode)?'Em modo passivo: outro antivírus está no controle':`Antivírus em modo ${mode}`):realtime===false?'Antivírus ativo, proteção em tempo real desligada':sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS?`Antivírus ativo, assinaturas de ${sigDays} dias atrás`:'Antivírus ativo'):av===false?'Antivírus desativado':gap('security.defender_enabled'),
+    details:[`Proteção em tempo real: ${realtime!=null?yes(realtime,'ativada','desativada'):gap('security.defender_realtime_enabled').toLowerCase()}`,
+      sigDays!=null?`Assinaturas de vírus atualizadas ${sigDays===0?'no dia da coleta':`há ${sigDays} ${sigDays===1?'dia':'dias'}`}`:null,
+      signatures?`Versão das assinaturas: ${signatures}`:null,
+      tamper!=null?`Proteção contra adulteração: ${yes(tamper,'ativada','desativada')}`:null,
+      mode!=null?`Modo do Defender: ${defenderModes[mode]??mode}`:null],rule:rule('windows.defender.antivirus_enabled')};
+  // UAC.
+  const lua=ok('security.uac_enabled'),prompt=ok('security.uac_admin_prompt'),secureDesktop=ok('security.uac_secure_desktop');
+  const silent=lua===true&&prompt===0;
+  const uac={id:'uac',title:'Controle de Conta de Usuário (UAC)',tone:lua===false||silent?'alert':lua===true?'ok':'unknown',
+    status:silent?'Ativado, mas administradores não recebem confirmação':lua===true?'Ativado':lua===false?'Desativado':gap('security.uac_enabled'),
+    details:['Pede confirmação antes de mudanças com permissão de administrador',
+      prompt!=null?`Nível para administradores: ${uacLevels[prompt]??prompt}`:null,
+      secureDesktop!=null?`Tela protegida na confirmação: ${yes(secureDesktop,'sim','não')}`:null],rule:rule('windows.uac.enable_lua')};
+  // Windows Update: last installation, measured against the collection time, and pending restart.
+  const lastObs=byField.get('security.updates_last_install'),last=ok('security.updates_last_install'),service=ok('security.updates_service_state');
+  const lastAt=Date.parse(last),days=daysBefore('security.updates_last_install'),reboot=ok('security.reboot_pending');
+  const pending=ok('security.updates_pending_count'),searchAt=Date.parse(ok('security.updates_last_search'));
+  const startType=ok('security.updates_service_start'),serviceOff=startType==='Disabled';
+  const pausedAt=Date.parse(ok('security.updates_paused_until')),pausedSeen=Date.parse(byField.get('security.updates_paused_until')?.observed_at);
+  const paused=Number.isFinite(pausedAt)&&Number.isFinite(pausedSeen)&&pausedAt>pausedSeen;
+  const pausedText=paused?new Date(pausedAt).toLocaleDateString('pt-BR'):null;
+  const update={id:'updates',title:'Windows Update',tone:serviceOff||paused||reboot===true||pending>0||(days!=null&&days>UPDATE_ATTENTION_DAYS)?'alert':days==null?'unknown':'ok',
+    status:serviceOff?'Serviço Windows Update desativado':paused?`Atualizações pausadas até ${pausedText}`:reboot===true?(pending>0?`Reinício pendente e ${pending} ${pending===1?'atualização':'atualizações'} sem instalar`:'Reinício pendente para concluir atualizações'):pending>0?`${pending} ${pending===1?'atualização disponível':'atualizações disponíveis'} sem instalar`:
+      days==null?(lastObs?.status==='ok'?'Nenhuma instalação registrada pelo Windows':gap('security.updates_last_install')):
+      days>UPDATE_ATTENTION_DAYS?`Sem instalar atualizações há ${days} dias`:
+      days===0?'Atualização instalada no dia da coleta':`Atualização instalada há ${days} ${days===1?'dia':'dias'}`,
+    details:[Number.isFinite(lastAt)?'Última instalação: '+localDateTime(lastAt):null,
+      pending!=null?`Disponíveis sem instalar: ${pending}`:null,
+      reboot!=null?`Reinício pendente: ${reboot?'sim':'não'}`:null,
+      Number.isFinite(searchAt)?'Última busca do Windows: '+localDateTime(searchAt):null,
+      `Serviço Windows Update: ${service?updateServiceNames[service]??service:gap('security.updates_service_state').toLowerCase()}`,
+      startType?`Início do serviço: ${startTypes[startType]??startType}`:null,
+      paused?`Pausadas até: ${pausedText}`:null],
+    rule:`Indicativo · sem regra de achado (atenção: pendências ou mais de ${UPDATE_ATTENTION_DAYS} dias sem instalar)`};
+  // Schema 1.1 hardening controls; an older agent does not collect them.
+  const indicative='Indicativo · sem regra de achado';
+  const drive=ok('security.bitlocker_system_drive'),driveState=bitlockerStates[drive];
+  const bitlocker={id:'bitlocker',title:'Criptografia do disco (BitLocker)',tone:driveState?.tone??'unknown',
+    status:driveState?.status??gap('security.bitlocker_system_drive'),
+    details:['Disco do sistema (onde o Windows está instalado)',driveState?.detail],rule:indicative};
+  const boot=ok('security.secure_boot_enabled'),bootObs=byField.get('security.secure_boot_enabled');
+  const secureBoot={id:'secure_boot',title:'Inicialização segura (Secure Boot)',tone:boot===true?'ok':boot===false?'alert':'unknown',
+    status:boot===true?'Ativada':boot===false?'Desativada':bootObs?.status==='not_available'?'Não disponível neste computador (BIOS legado)':gap('security.secure_boot_enabled'),
+    details:['Impede que programas maliciosos carreguem antes do Windows'],rule:indicative};
+  const rdp=ok('security.remote_desktop_enabled'),nla=ok('security.remote_desktop_nla');
+  const remote={id:'remote_desktop',title:'Área de Trabalho Remota',tone:rdp===false?'ok':rdp===true?'alert':'unknown',
+    status:rdp===false?'Desativada':rdp===true?(nla===false?'Ativada sem autenticação prévia':'Ativada'):gap('security.remote_desktop_enabled'),
+    details:[rdp===true?'Deixe ativada só se alguém precisa acessar este computador remotamente':'Acesso remoto ao computador pela rede',
+      rdp===true&&nla!=null?`Autenticação no nível da rede (NLA): ${yes(nla,'exigida','não exigida')}`:null],rule:indicative};
+  const smb=ok('security.smb1_enabled');
+  const smb1={id:'smb1',title:'Compartilhamento antigo (SMBv1)',tone:smb===false?'ok':smb===true?'alert':'unknown',
+    status:smb===false?'Desativado':smb===true?'Ativado':gap('security.smb1_enabled'),
+    details:['Protocolo antigo de compartilhamento de arquivos, explorado por ransomware'],rule:indicative};
+  const guestOn=ok('security.guest_account_enabled'),adminOn=ok('security.admin_account_enabled');
+  const guest={id:'guest',title:'Contas internas (Convidado e Administrador)',tone:guestOn===true||adminOn===true?'alert':guestOn===false&&adminOn===false?'ok':'unknown',
+    status:guestOn===true&&adminOn===true?'Convidado e Administrador ativados':guestOn===true?'Conta Convidado ativada':adminOn===true?'Administrador interno ativado':
+      guestOn===false&&adminOn===false?'Desativadas':gap(guestOn==null?'security.guest_account_enabled':'security.admin_account_enabled'),
+    details:[`Convidado (sem senha): ${guestOn!=null?yes(guestOn,'ativada','desativada'):gap('security.guest_account_enabled').toLowerCase()}`,
+      `Administrador interno (alvo comum de ataques): ${adminOn!=null?yes(adminOn,'ativado','desativado'):gap('security.admin_account_enabled').toLowerCase()}`],rule:indicative};
+  const controls=[firewall,defender,update,bitlocker,uac,secureBoot,remote,smb1,guest].map(c=>({...c,details:c.details.filter(Boolean)}));
+  return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
+}

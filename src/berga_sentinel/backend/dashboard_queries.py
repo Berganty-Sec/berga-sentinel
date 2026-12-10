@@ -395,6 +395,11 @@ class DashboardReader:
                         'observations': [{'field': path, **encode(field_map[path])} for path in evaluation.observation_paths],
                         'evidence': [{'kind': e.kind, 'value': e.value, 'source': e.source,
                                      'observed_at': e.observed_at, 'confidence': e.confidence} for e in evaluation.evidence]})
+                # Every collected Windows security control of this snapshot, rule-backed or
+                # descriptive only (realtime protection, signatures, Windows Update), so the
+                # dashboard can show each control's own state instead of only findings.
+                security_observations = [{'field': path, **encode(field_map[path])}
+                                         for path in sorted(field_map) if path.startswith('security.')]
                 findings = [{'rule_id': f.rule_id, 'evaluation_state': 'finding', 'title': f.title,
                     'severity': f.severity, 'risk_score': f.risk_score, 'confidence': f.confidence,
                     'evidence': f.evidence, 'recommendation': f.recommendation, 'category': f.category,
@@ -410,6 +415,7 @@ class DashboardReader:
                     'completed_at': projection.completed_at, 'received_at': projection.received_at,
                     'projected_at': projection.projected_at, 'collection_state': projection.collection_state,
                     'error_code': result.error_code, 'findings': findings, 'evaluations': evaluations,
+                    'security_observations': security_observations,
                     'scope': 'supported_windows_posture_controls'}
                 entries.append(([result.snapshot_id, result.analysis_id], value))
             return self._page(entries, scope, None, limit, reference,

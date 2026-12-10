@@ -33,6 +33,8 @@ configuração do agente". O modelo `deploy/agent.json.example` já vem com todo
 | `firewall`, `active_profiles` | Perfis do Firewall do Windows e perfil de rede ativo |
 | `defender`, `uac` | Antivírus, proteção em tempo real, assinatura e UAC |
 | `updates_service`, `updates_last` | Serviço do Windows Update e última instalação |
+| `updates_pending` | Atualizações já encontradas pelo Windows e não instaladas, última busca e pausa (só o cache local do Windows Update, sem busca online) |
+| `bitlocker`, `secure_boot`, `remote_desktop`, `reboot_pending`, `guest_account`, `smb1` | Criptografia do disco do sistema, Secure Boot, Área de Trabalho Remota e NLA, reinício pendente, contas internas Convidado e Administrador e SMBv1 (agente 0.2.0, contrato 1.1; lidos sem administrador) |
 | `services` | Estado dos serviços de segurança da lista fixa |
 
 Sem `defender`, `uac` e `firewall` a análise de postura fica sem evidência e o

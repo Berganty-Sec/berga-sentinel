@@ -582,3 +582,23 @@ body { background:var(--background); color:var(--text); font-family:Segoe UI,Ari
 .technical-shell .card .toolbar:first-child { padding:0 0 8px;gap:8px; }
 .technical-shell .scope-strip strong .badge { font-size:11px;font-weight:400; }
 .overview-shell .collection-age { border-left:1px solid #33445c;padding-left:12px;margin-left:12px;font-size:11px;color:#b2c9e7; }
+.technical-shell .security-controls { margin:18px 0; }
+.technical-shell .security-controls .card-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px; }
+.technical-shell .security-controls h3 { margin:0;font-size:15px; }
+.technical-shell .control-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px; }
+.technical-shell .control-tile { background:var(--raised);border:1px solid var(--line);border-top:3px solid var(--muted);border-radius:10px;padding:14px 16px;min-width:0; }
+.technical-shell .control-tile.ok { border-top-color:var(--accent); }
+.technical-shell .control-tile.alert { border-top-color:var(--red); }
+.technical-shell .control-head { display:flex;align-items:flex-start;justify-content:space-between;gap:8px; }
+.technical-shell .control-head .tile-title { line-height:1.3; }
+.technical-shell .control-tile strong { display:block;font-size:15px;font-weight:600;line-height:1.35;margin-top:2px;overflow-wrap:anywhere; }
+.technical-shell .control-tile span:not(.control-state) { display:block;color:var(--secondary);font-size:12px;margin-top:4px;line-height:1.45;overflow-wrap:anywhere; }
+.technical-shell .control-state { flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--secondary);white-space:nowrap; }
+.technical-shell .control-state::before { content:'';width:7px;height:7px;border-radius:50%;background:var(--muted); }
+.technical-shell .control-state.ok { color:var(--accent); }
+.technical-shell .control-state.ok::before { background:var(--accent); }
+.technical-shell .control-state.alert { color:var(--red); }
+.technical-shell .control-state.alert::before { background:var(--red); }
+.technical-shell .control-rule { display:block;color:var(--muted);font-size:11px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line); }
+@media(max-width:1100px) { .technical-shell .control-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:600px) { .technical-shell .control-grid { grid-template-columns:1fr; } }

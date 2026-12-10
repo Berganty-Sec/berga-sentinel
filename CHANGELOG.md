@@ -5,6 +5,35 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Login do painel: quem passa do tempo, recarrega a página de retorno ou é
+  recusado vê uma página simples "O login não foi concluído" com o link
+  "Entrar de novo", em vez do JSON `authentication_required`. O tempo para
+  concluir o login (`flow_seconds`) passa de 2 para 5 minutos no padrão e no
+  modelo, para dar tempo do segundo fator.
+- Agente 0.2.0 (contrato de snapshot 1.1) coleta mais controles de proteção,
+  todos lidos sem administrador: criptografia do disco do sistema (BitLocker,
+  pela propriedade do Shell), Secure Boot, Área de Trabalho Remota e NLA (com a
+  política de grupo prevalecendo), reinício pendente, contas internas Convidado e Administrador (RID 501/500),
+  SMBv1 (driver `mrxsmb10` e servidor), data das assinaturas, proteção contra
+  adulteração e modo do Defender (passivo vira Atenção), nível de confirmação
+  do UAC, tipo de início e pausa do Windows Update, e quantas atualizações o
+  Windows já encontrou e não instalou (só o cache local, `Online=$false`, sem
+  busca online). Novos grupos `bitlocker`, `secure_boot`, `remote_desktop`,
+  `reboot_pending`, `guest_account`, `smb1`, `updates_pending` (no modelo
+  `agent.json.example`). O
+  servidor continua aceitando snapshots 1.0 do agente 0.1.0 (fila local e
+  histórico), sem os campos novos e com o mesmo conteúdo canônico. A aba
+  Segurança mostra 9 cartões; com agente antigo os novos aparecem como "Não
+  verificado · requer o agente atualizado". Textos legais 1.2.
+- Aba Segurança: o cartão "Postura Windows" mostra o estado de cada controle
+  coletado, em cartões simples com OK / Atenção / Não verificado: Firewall do
+  Windows (cada perfil e a rede em uso), Microsoft Defender (antivírus, proteção
+  em tempo real e versão das assinaturas), UAC e Windows Update (data da última
+  instalação, há quantos dias e estado do serviço). Antes só aparecia "Nenhum
+  achado". A análise passa a devolver `security_observations` (todos os campos
+  `security.*` do snapshot analisado, lidos com a permissão de análises). Windows
+  Update é indicativo: acima de 35 dias sem instalar fica em Atenção, sem gerar
+  achado.
 - Painel: o login dura enquanto houver uma aba do painel aberta. Fechar todas
   as abas e abrir de novo pede usuário, senha e segundo fator. Limites no
   servidor: 10 min sem nenhuma aba consultando (`idle_seconds`) e 12 h no total

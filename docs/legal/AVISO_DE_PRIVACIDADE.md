@@ -1,6 +1,6 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> Versão 1.1 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor). Modelo revisado com base na legislação
+> Versão 1.2 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows). Modelo revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
 > usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
@@ -46,8 +46,9 @@ concordou por escrito].
 | Unidades de disco e espaço livre | C:, 512 GB, 200 GB livres |
 | Adaptadores de rede físicos | nome e se está habilitado (sem endereço IP nem MAC) |
 | Firewall e tipo de rede conectada | perfis ligados ou desligados; rede pública, privada ou de domínio |
-| Antivírus Defender e UAC | ligado ou desligado, versão das assinaturas |
-| Windows Update | serviço ativo e data da última atualização instalada |
+| Antivírus Defender e UAC | ligado ou desligado, versão e data das assinaturas, proteção contra adulteração |
+| Windows Update | serviço ativo, data da última atualização instalada, quantas atualizações faltam instalar, pausa e reinício pendente |
+| Proteções do Windows | criptografia do disco do sistema (BitLocker), inicialização segura, Área de Trabalho Remota, contas internas Convidado e Administrador e SMBv1: só ligado ou desligado |
 | Serviços de segurança do Windows | se estão em execução |
 
 Cada computador recebe um código aleatório; ele não é ligado ao seu CPF, e-mail

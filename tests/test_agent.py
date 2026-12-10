@@ -30,8 +30,17 @@ FIXTURES = {
     'interfaces': [dict(name='Ethernet', description='Test NIC', enabled=True)],
     'firewall': [dict(name='Public', enabled=False), dict(name='Private', enabled=True)],
     'active_profiles': ['Public'],
-    'defender': dict(defender_enabled=True, defender_realtime_enabled=False, defender_signature_version='1.2'),
-    'uac': dict(uac_enabled=True), 'updates_service': dict(updates_service_state='Running'),
+    'defender': dict(defender_enabled=True, defender_realtime_enabled=False, defender_signature_version='1.2',
+                     defender_signature_updated='2001-01-01T00:00:00+00:00', defender_tamper_protected=True,
+                     defender_running_mode='Normal'),
+    'bitlocker': dict(bitlocker_system_drive=2), 'secure_boot': dict(secure_boot_enabled=True),
+    'remote_desktop': dict(remote_desktop_enabled=True, remote_desktop_nla=True),
+    'reboot_pending': dict(reboot_pending=False), 'guest_account': dict(guest_account_enabled=False, admin_account_enabled=False),
+    'smb1': dict(smb1_enabled=False),
+    'updates_pending': dict(updates_pending_count=2, updates_last_search='2001-01-02T00:00:00+00:00',
+                            updates_paused_until='2001-01-03T00:00:00+00:00'),
+    'uac': dict(uac_enabled=True, uac_admin_prompt=5, uac_secure_desktop=True),
+    'updates_service': dict(updates_service_state='Running', updates_service_start='Manual'),
     'updates_last': dict(updates_last_install='2001-01-01T00:00:00+00:00'),
     'software': [dict(name='Test App', version='1.0')],
     'services': [dict(name='WinDefend', state='Running', startup_type='Auto')],
@@ -142,6 +151,100 @@ class CollectorTests(unittest.TestCase):
         self.assertNotIn('sensitive detail', result.to_json().decode())
 
 
+class HardeningContractTests(unittest.TestCase):
+    """Schema 1.1 adds hardening controls; schema 1.0 snapshots stay valid unchanged."""
+    def legacy_raw(self):
+        from berga_sentinel.agent.models import HARDENING_FIELDS
+        raw = json.loads(snapshot().to_json())
+        for name in HARDENING_FIELDS:
+            del raw['security'][name]
+        raw.update(schema_version='1.0', agent_version='0.1.0')
+        return raw
+
+    def test_new_snapshot_carries_every_hardening_control(self):
+        result = snapshot()
+        self.assertEqual((result.schema_version, result.agent_version), ('1.1', '0.2.0'))
+        security = result.security
+        self.assertEqual(security.bitlocker_system_drive.value, 2)
+        self.assertIs(security.secure_boot_enabled.value, True)
+        self.assertIs(security.remote_desktop_enabled.value, True)
+        self.assertIs(security.remote_desktop_nla.value, True)
+        self.assertIs(security.reboot_pending.value, False)
+        self.assertIs(security.guest_account_enabled.value, False)
+        self.assertIs(security.admin_account_enabled.value, False)
+        self.assertIs(security.smb1_enabled.value, False)
+        self.assertEqual(security.updates_pending_count.value, 2)
+        self.assertEqual(security.updates_last_search.value, '2001-01-02T00:00:00+00:00')
+        self.assertEqual((security.defender_running_mode.value, security.uac_admin_prompt.value, security.uac_secure_desktop.value),
+                         ('Normal', 5, True))
+        self.assertEqual((security.updates_service_start.value, security.updates_paused_until.value),
+                         ('Manual', '2001-01-03T00:00:00+00:00'))
+        self.assertIs(security.defender_tamper_protected.value, True)
+        self.assertEqual(security.defender_signature_updated.value, '2001-01-01T00:00:00+00:00')
+        self.assertEqual(AgentSnapshot.from_json(result.to_json()), result)
+
+    def test_legacy_snapshot_is_accepted_and_reencodes_without_new_fields(self):
+        from berga_sentinel.agent.models import HARDENING_FIELDS, encode, iter_collected_fields
+        from berga_sentinel.backend.ingestion import prepare_snapshot
+        raw = self.legacy_raw()
+        content = json.dumps(raw).encode()
+        result = AgentSnapshot.from_json(content)
+        self.assertTrue(all(getattr(result.security, name) is None for name in HARDENING_FIELDS))
+        self.assertEqual(encode(result), raw)
+        prepared = prepare_snapshot(content)
+        self.assertEqual(json.loads(prepared.content), raw)
+        paths = [path for path, _ in iter_collected_fields(result)]
+        self.assertFalse(any(name in path for path in paths for name in HARDENING_FIELDS))
+
+    def test_versions_and_field_sets_cannot_be_mixed(self):
+        from berga_sentinel.agent.models import HARDENING_FIELDS
+        legacy = self.legacy_raw()
+        current = json.loads(snapshot().to_json())
+        cases = {
+            'legacy version with 1.1 fields': {**current, 'schema_version': '1.0', 'agent_version': '0.1.0'},
+            '1.1 version without new fields': {**legacy, 'schema_version': '1.1', 'agent_version': '0.2.0'},
+            'unknown version': {**current, 'schema_version': '1.2'},
+            'mismatched agent': {**legacy, 'agent_version': '0.2.0'},
+        }
+        partial = copy.deepcopy(current)
+        del partial['security'][HARDENING_FIELDS[0]]
+        cases['1.1 with one field missing'] = partial
+        for name, raw in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(ValueError):
+                    AgentSnapshot.from_json(json.dumps(raw).encode())
+
+    def test_invalid_hardening_values_are_failed_not_guessed(self):
+        made = collectors(lambda n, c: {'bitlocker_system_drive': 9})['bitlocker'].collect(AgentConfig())
+        self.assertEqual(made['bitlocker_system_drive'].status, Status.COLLECTION_FAILED)
+        made = collectors(lambda n, c: {**FIXTURES['defender'], 'defender_signature_updated': 'yesterday'})['defender'].collect(AgentConfig())
+        self.assertEqual(made['defender_signature_updated'].status, Status.COLLECTION_FAILED)
+        self.assertEqual(made['defender_enabled'].status, Status.OK)
+        made = collectors(lambda n, c: {'updates_pending_count': -1, 'updates_last_search': 'never'})['updates_pending'].collect(AgentConfig())
+        self.assertEqual((made['updates_pending_count'].status, made['updates_last_search'].status),
+                         (Status.COLLECTION_FAILED, Status.COLLECTION_FAILED))
+        made = collectors(lambda n, c: {'uac_enabled': True, 'uac_admin_prompt': 7})['uac'].collect(AgentConfig())
+        self.assertEqual((made['uac_enabled'].status, made['uac_admin_prompt'].status), (Status.OK, Status.COLLECTION_FAILED))
+        made = collectors(lambda n, c: {'updates_service_state': 'Running', 'updates_service_start': 'Sometimes'})['updates_service'].collect(AgentConfig())
+        self.assertEqual(made['updates_service_start'].status, Status.COLLECTION_FAILED)
+        made = collectors(lambda n, c: {'secure_boot_enabled': 1})['secure_boot'].collect(AgentConfig())
+        self.assertEqual(made['secure_boot_enabled'].status, Status.COLLECTION_FAILED)
+        raw = json.loads(snapshot().to_json())
+        raw['security']['bitlocker_system_drive']['value'] = 9
+        with self.assertRaises(ValueError):
+            AgentSnapshot.from_json(json.dumps(raw).encode())
+
+    def test_queries_read_without_admin_sources_and_fixed_text(self):
+        for name, source in (('bitlocker', 'Shell/System.Volume.BitLockerProtection'), ('secure_boot', 'Registry/SecureBoot/State'),
+                             ('remote_desktop', 'Registry/TerminalServer'), ('reboot_pending', 'Registry/RebootRequired'),
+                             ('guest_account', 'CIM/Win32_UserAccount/RID-500-501'), ('smb1', 'Registry/Services/mrxsmb10'),
+                             ('updates_pending', 'WindowsUpdate/Searcher/offline')):
+            self.assertEqual(QUERIES[name].source, source)
+            command = build_command(name, AgentConfig())
+            self.assertNotIn('Set-', command[-1])
+            self.assertNotIn('Remove-', command[-1])
+
+
 class ModelTests(unittest.TestCase):
     def test_roundtrip_and_unique_snapshot_id(self):
         result = snapshot()
@@ -248,7 +351,14 @@ class RunnerTests(unittest.TestCase):
     def test_queries_use_no_online_update_search_or_product_msi(self):
         scripts = ' '.join(q.expression for q in QUERIES.values())
         self.assertNotIn('Win32_Product', scripts)
-        self.assertNotIn('CreateUpdateSearcher', scripts)
+        # The only update search allowed is Windows' local cache (Online=$false): never a new online scan.
+        self.assertEqual(scripts.count('CreateUpdateSearcher'), 1)
+        self.assertEqual(scripts.count('.Search('), 1)
+        pending = QUERIES['updates_pending'].expression
+        self.assertLess(pending.index('$se.Online=$false'), pending.index('$se.Search('))
+        self.assertNotIn('Online=$true', scripts)
+        self.assertNotIn('Download', scripts)
+        self.assertNotIn('Install', scripts.replace('LastInstallationSuccessDate', '').replace('IsInstalled=0', ''))
         self.assertNotIn('HKCU', scripts)
         self.assertNotIn('Invoke-Expression', scripts)
 

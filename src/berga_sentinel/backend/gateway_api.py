@@ -100,6 +100,16 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
     def error(code, status):
         return JSONResponse({'schema_version': SCHEMA, 'error': {'code': code}}, status_code=status)
 
+    def login_failed(status):
+        # A person lands here after an expired, replayed or refused login: plain page, fresh start.
+        return HTMLResponse('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Login não concluído</title></head>'
+            '<body><h1>O login não foi concluído</h1>'
+            + ('<p>O servidor de login não respondeu. Tente de novo em instantes.</p>' if status == 503 else
+               '<p>O tempo para entrar expirou ou esta página foi aberta de novo. Por segurança, cada login '
+               'vale uma única vez e por poucos minutos.</p>')
+            + '<p><a href="/auth/login">Entrar de novo</a></p></body></html>', status_code=status)
+
     def clear(response, name):
         response.delete_cookie(name, path='/', secure=True, httponly=True, samesite='none' if name == FLOW_COOKIE else 'lax')
 
@@ -212,7 +222,7 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
         values = await form(request, allowed={'state', 'code', 'iss', 'error', 'error_description', 'session_state'})
         flow = await run_in_threadpool(state.consume, values.get('state'), cookie(request, FLOW_COOKIE))
         if flow is None or 'error' in values or 'code' not in values or ('iss' in values and values['iss'] != config.issuer):
-            response = error('authentication_required', 401)
+            response = login_failed(401)
         else:
             try:
                 identity = await oidc.exchange(values['code'], flow)
@@ -222,9 +232,9 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
                 # Browser-session cookie (no Max-Age): the server enforces idle and absolute limits.
                 response.set_cookie(SESSION_COOKIE, session_id, secure=True, httponly=True, samesite='lax', path='/')
             except (OIDCRejected, UnauthorizedOperator):
-                response = error('authentication_required', 401)
+                response = login_failed(401)
             except OIDCUnavailable:
-                response = error('identity_provider_unavailable', 503)
+                response = login_failed(503)
         clear(response, FLOW_COOKIE)
         return response
 
