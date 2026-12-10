@@ -5,6 +5,19 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Agente 0.3.0 (contrato de snapshot 1.2) cobre as lacunas que faltavam na aba
+  Segurança, tudo lido sem administrador: ação padrão de entrada de cada perfil
+  do Firewall (política efetiva, `ActiveStore`; "entrada liberada" vira
+  Atenção), quantas contas locais estão ativas e quantas são administradoras
+  (só contagens, sem nomes; mais de uma administradora vira Atenção) e os
+  antivírus registrados na Central de Segurança do Windows (`SecurityCenter2`,
+  com ligado e atualizado). Novo cartão Antivírus; com outro antivírus ativo e
+  atualizado, o Defender em modo passivo ou desligado deixa de ser Atenção. No
+  Windows Server, sem Central de Segurança, o antivírus fica "não disponível"
+  (nunca "sem antivírus"). Novos grupos `firewall_inbound`, `local_accounts`,
+  `antivirus`. O servidor continua aceitando snapshots 1.0 (agente 0.1.0) e 1.1
+  (agente 0.2.0) sem alterar o conteúdo canônico. A aba Segurança mostra 11
+  cartões. Textos legais 1.3.
 - Instalação simples para clientes. Servidor: `deploy/instalar-servidor.sh`
   instala tudo num Ubuntu 24.04 com um comando, perguntando só o domínio e o
   e-mail do administrador (o login do painel é o e-mail), em duas etapas por
@@ -31,7 +44,7 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 - Relatório de segurança em PDF por cliente: botão "Relatório PDF" no topo do
   painel (nome da empresa na capa é opcional). O servidor gera um PDF A4 com
   capa e indicadores, resumo executivo com os principais pontos de atenção e
-  recomendações, matriz dos 9 controles por computador, uma seção por
+  recomendações, matriz dos 11 controles por computador, uma seção por
   computador (Windows, hardware, discos, controles com detalhes e achados) e a
   última varredura da rede com online/offline. Rota
   `GET /dashboard/v1/clients/{id}/report` (exige `endpoints:read`,

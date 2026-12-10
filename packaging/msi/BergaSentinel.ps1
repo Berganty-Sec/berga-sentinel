@@ -46,7 +46,7 @@ $TaskName = 'Berga Sentinel'
 $Python = Join-Path $App 'runtime\python.exe'
 $Groups = @('identity','hostname','cpu','ram','disks','interfaces','firewall','active_profiles','defender','uac',
  'updates_service','updates_last','services','bitlocker','secure_boot','remote_desktop','reboot_pending',
- 'guest_account','smb1','updates_pending')
+ 'guest_account','smb1','updates_pending','firewall_inbound','local_accounts','antivirus')
 $UuidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 function Write-Log([string]$Text) {

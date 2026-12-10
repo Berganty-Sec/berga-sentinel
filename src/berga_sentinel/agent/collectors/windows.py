@@ -10,7 +10,7 @@ from .queries import QUERIES, MINIMIZED_IDENTITY_QUERY
 from ..config import AgentConfig
 from ..logging import collection_status
 from ..models import CollectedField, CollectionStatus as Status, MAX_ITEMS, TYPES, check_value, now, timestamp
-from ..models import BITLOCKER_STATES, SERVICE_START_TYPES, UAC_PROMPT_LEVELS, MAX_SERVICES, SERVICE_STATES, STARTUP_TYPES, UPDATE_STATES, strict_json
+from ..models import BITLOCKER_STATES, FIREWALL_ACTIONS, MAX_ANTIVIRUS, SERVICE_START_TYPES, UAC_PROMPT_LEVELS, MAX_SERVICES, SERVICE_STATES, STARTUP_TYPES, UPDATE_STATES, strict_json
 
 
 class CollectionError(Exception):
@@ -149,7 +149,7 @@ class WindowsCollector:
             observed_at = now()
             if query.list_type:
                 # PowerShell may unwrap singleton/empty arrays; require explicit array output.
-                limit = MAX_SERVICES if self.name == 'services' else MAX_ITEMS
+                limit = MAX_SERVICES if self.name == 'services' else MAX_ANTIVIRUS if self.name == 'antivirus' else MAX_ITEMS
                 if not isinstance(raw, list) or len(raw) > limit:
                     raise ValueError('Invalid list')
                 items = []
@@ -187,7 +187,7 @@ class WindowsCollector:
                         items.append(query.list_type(**values))
                 # Registry views and connection categories can repeat identical observations.
                 # Coalesce exact normalized rows locally; the untrusted import validator rejects duplicates.
-                if self.name in {'software', 'active_profiles'}:
+                if self.name in {'software', 'active_profiles', 'antivirus'}:
                     items = list(dict.fromkeys(items))
                 else:
                     if len(items) != len(set(items)):
@@ -212,7 +212,9 @@ class WindowsCollector:
                         if key in {'updates_last_install', 'defender_signature_updated', 'updates_last_search', 'updates_paused_until'} and result[key].status == Status.OK:
                             timestamp(result[key].value)
                         allowed = {'bitlocker_system_drive': BITLOCKER_STATES, 'uac_admin_prompt': UAC_PROMPT_LEVELS,
-                                   'updates_service_start': SERVICE_START_TYPES}.get(key)
+                                   'updates_service_start': SERVICE_START_TYPES,
+                                   'firewall_domain_inbound': FIREWALL_ACTIONS, 'firewall_private_inbound': FIREWALL_ACTIONS,
+                                   'firewall_public_inbound': FIREWALL_ACTIONS}.get(key)
                         if allowed is not None and result[key].status == Status.OK and result[key].value not in allowed:
                             raise ValueError('Unexpected enumerated value')
                         if key == 'updates_service_state' and result[key].status == Status.OK and result[key].value not in UPDATE_STATES:

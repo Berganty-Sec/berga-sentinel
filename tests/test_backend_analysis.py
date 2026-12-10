@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_backend_processing as processing_fixtures
-from berga_sentinel.agent.models import CollectedField, CollectionStatus, FirewallProfile, HARDENING_FIELDS, timestamp
+from berga_sentinel.agent.models import CollectedField, CollectionStatus, FirewallProfile, OPTIONAL_FIELDS, timestamp
 from berga_sentinel.agent_evidence import EndpointBinding, agent_snapshot_to_evidence
 from berga_sentinel.backend.analysis import CentralRiskAnalyzer, AnalysisPolicy
 from berga_sentinel.backend.analysis_models import AnalysisState, AnalysisIntegrityError
@@ -134,7 +134,7 @@ class AnalysisTests(unittest.TestCase):
             defender_enabled=unknown(self.item.security.defender_enabled),
             uac_enabled=unknown(self.item.security.uac_enabled),
             firewall_status=unknown(self.item.security.firewall_status), firewall_profiles=(),
-            **{name: None for name in HARDENING_FIELDS}))
+            **{name: None for name in OPTIONAL_FIELDS}))
         self.item = replace(self.item, schema_version='1.0', agent_version='0.1.0')
         self.seed()
         result = self.analyze().analysis

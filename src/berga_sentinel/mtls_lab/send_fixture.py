@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..agent.models import (AgentIdentity, AgentSnapshot, CollectedField, CollectionStatus,
-    EndpointInventory, SecurityPosture, SCHEMA_VERSION, AGENT_VERSION, HARDENING_FIELDS, now, iter_collected_fields)
+    EndpointInventory, SecurityPosture, SCHEMA_VERSION, AGENT_VERSION, OPTIONAL_FIELDS, now, iter_collected_fields)
 from ..agent.local_storage import publish_exclusive
 from ..agent.transport.https import WinHttpSnapshotTransport, DeliveryError
 
@@ -15,7 +15,8 @@ def fictitious_snapshot(agent_id):
     identity = AgentIdentity(CollectedField(agent_id, tick, 'Fictitious configured installation', CollectionStatus.OK),
                              *(missing for _ in range(6)))
     inventory = EndpointInventory(missing, missing, missing, (), missing, ())
-    security = SecurityPosture(missing, (), missing, (), *(missing for _ in range(6 + len(HARDENING_FIELDS))))
+    security = SecurityPosture(missing, (), missing, (), *(missing for _ in range(6)),
+                               **{name: () if name == 'antivirus_products' else missing for name in OPTIONAL_FIELDS})
     result = AgentSnapshot(SCHEMA_VERSION, AGENT_VERSION, str(uuid4()), tick, tick, identity,
                            inventory, security, missing, (), missing, ())
     result.to_json()

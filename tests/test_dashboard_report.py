@@ -176,7 +176,9 @@ class ReportRouteTests(unittest.IsolatedAsyncioTestCase):
         text = pdf_text(response.content)
         for expected in ('Padaria São João', 'RELATÓRIO DE SEGURANÇA', 'Resumo executivo', 'Controles por computador',
                          'Microsoft Defender', 'Antivírus desativado', 'Controle de Conta de Usuário (UAC)',
-                         'Desativado', 'Firewall do Windows', 'Ativado em todos os perfis', 'Achados das regras de análise',
+                         'Desativado', 'Firewall do Windows', 'Entrada liberada por padrão: Público',
+                         'Assinaturas desatualizadas: Fictional AV', '3 contas ativas, 1 administradora',
+                         'Achados das regras de análise',
                          'Dispositivos na rede', 'Metodologia e limitações', 'Página 1 de'):
             self.assertIn(expected, text)
         analysis = (await self.get('analyses/current')).json()['items'][0]

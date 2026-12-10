@@ -355,20 +355,35 @@ export function securityControls(analysis) {
   const known=profiles.filter(p=>typeof p.enabled==='boolean');
   const disabled=known.filter(p=>p.enabled===false);
   const networks=items('security.active_profiles').map(p=>networkCategoryNames[p.value]??p.value).filter(Boolean);
+  // Schema 1.2: what the profile does with inbound connections no rule allows (NotConfigured = Windows default, block).
+  const inbound=name=>ok(`security.firewall_${String(name).toLowerCase()}_inbound`);
+  const inboundText=name=>({Allow:' · entrada liberada',Block:' · entrada bloqueada',NotConfigured:' · entrada bloqueada'})[inbound(name)]??'';
+  const allowIn=['Domain','Private','Public'].filter(n=>inbound(n)==='Allow');
   const firewall={id:'firewall',title:'Firewall do Windows',
-    tone:byField.get('security.firewall_status')?.status!=='ok'||!known.length?'unknown':disabled.length?'alert':known.length===profiles.length?'ok':'unknown',
-    details:[...profiles.map(p=>`${firewallProfileNames[p.name]??p.name??'Perfil '+(p.index+1)}: ${yes(p.enabled,'ativado','desativado')}`),
-      networks.length?`Rede em uso: ${networks.join(', ')}`:null],rule:rule('windows.firewall.disabled_profiles')};
-  firewall.status=firewall.tone==='ok'?'Ativado em todos os perfis':disabled.length?`Desativado em ${disabled.length} ${disabled.length===1?'perfil':'perfis'}`:
+    tone:byField.get('security.firewall_status')?.status!=='ok'||!known.length?'unknown':disabled.length||allowIn.length?'alert':known.length===profiles.length?'ok':'unknown',
+    details:[...profiles.map(p=>`${firewallProfileNames[p.name]??p.name??'Perfil '+(p.index+1)}: ${yes(p.enabled,'ativado','desativado')}${p.enabled===true?inboundText(p.name):''}`),
+      networks.length?`Rede em uso: ${networks.join(', ')}`:null,
+      allowIn.length?'Conexões de entrada sem regra são aceitas; o padrão do Windows é bloquear':null],rule:rule('windows.firewall.disabled_profiles')};
+  firewall.status=disabled.length?`Desativado em ${disabled.length} ${disabled.length===1?'perfil':'perfis'}`:
+    firewall.tone==='alert'?`Entrada liberada por padrão: ${allowIn.map(n=>firewallProfileNames[n]).join(', ')}`:
+    firewall.tone==='ok'?'Ativado em todos os perfis':
     byField.get('security.firewall_status')?.status!=='ok'?gap('security.firewall_status'):'Estado dos perfis não informado';
+  // Schema 1.2: antivirus products registered in Windows Security Center (Defender included).
+  const avCount=byField.get('security.antivirus_status');
+  const products=items('security.antivirus_products');
+  const activeAv=products.filter(p=>p.enabled===true),outdatedAv=activeAv.filter(p=>p.up_to_date===false);
+  const thirdParty=activeAv.filter(p=>typeof p.name==='string'&&!/defender/i.test(p.name));
+  const covered=thirdParty.length>0&&thirdParty.every(p=>p.up_to_date===true);
   // Microsoft Defender: antivirus, realtime protection, signature age and tamper protection.
   const av=ok('security.defender_enabled'),realtime=ok('security.defender_realtime_enabled'),signatures=ok('security.defender_signature_version');
   const sigDays=daysBefore('security.defender_signature_updated'),tamper=ok('security.defender_tamper_protected');
   const mode=ok('security.defender_running_mode'),passive=mode!=null&&mode!=='Normal';
-  const defenderAlert=av===false||realtime===false||passive||(sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS)||tamper===false;
+  // Another up-to-date antivirus in control makes a passive or disabled Defender expected, not a gap.
+  const replaced=covered&&(av===false||passive);
+  const defenderAlert=!replaced&&(av===false||realtime===false||passive||(sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS)||tamper===false);
   const defender={id:'defender',title:'Microsoft Defender',
-    tone:defenderAlert?'alert':av===true&&realtime===true?'ok':'unknown',
-    status:av===true?(passive?(/passive/i.test(mode)?'Em modo passivo: outro antivírus está no controle':`Antivírus em modo ${mode}`):realtime===false?'Antivírus ativo, proteção em tempo real desligada':sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS?`Antivírus ativo, assinaturas de ${sigDays} dias atrás`:'Antivírus ativo'):av===false?'Antivírus desativado':gap('security.defender_enabled'),
+    tone:replaced?'ok':defenderAlert?'alert':av===true&&realtime===true?'ok':'unknown',
+    status:replaced?`${passive&&av===true?'Em modo passivo':'Desativado'}: ${thirdParty.map(p=>p.name).join(', ')} protege o computador`:av===true?(passive?(/passive/i.test(mode)?'Em modo passivo: outro antivírus está no controle':`Antivírus em modo ${mode}`):realtime===false?'Antivírus ativo, proteção em tempo real desligada':sigDays!=null&&sigDays>SIGNATURE_ATTENTION_DAYS?`Antivírus ativo, assinaturas de ${sigDays} dias atrás`:'Antivírus ativo'):av===false?'Antivírus desativado':gap('security.defender_enabled'),
     details:[`Proteção em tempo real: ${realtime!=null?yes(realtime,'ativada','desativada'):gap('security.defender_realtime_enabled').toLowerCase()}`,
       sigDays!=null?`Assinaturas de vírus atualizadas ${sigDays===0?'no dia da coleta':`há ${sigDays} ${sigDays===1?'dia':'dias'}`}`:null,
       signatures?`Versão das assinaturas: ${signatures}`:null,
@@ -428,6 +443,22 @@ export function securityControls(analysis) {
       guestOn===false&&adminOn===false?'Desativadas':gap(guestOn==null?'security.guest_account_enabled':'security.admin_account_enabled'),
     details:[`Convidado (sem senha): ${guestOn!=null?yes(guestOn,'ativada','desativada'):gap('security.guest_account_enabled').toLowerCase()}`,
       `Administrador interno (alvo comum de ataques): ${adminOn!=null?yes(adminOn,'ativado','desativado'):gap('security.admin_account_enabled').toLowerCase()}`],rule:rule('windows.accounts.builtin',indicative)};
-  const controls=[firewall,defender,update,bitlocker,uac,secureBoot,remote,smb1,guest].map(c=>({...c,details:c.details.filter(Boolean)}));
+  // Schema 1.2 coverage controls.
+  const antivirus={id:'antivirus',title:'Antivírus',
+    tone:avCount?.status!=='ok'?'unknown':!activeAv.length||outdatedAv.length?'alert':'ok',
+    status:avCount?.status==='not_available'?'Não disponível neste Windows (sem Central de Segurança)':avCount?.status!=='ok'?gap('security.antivirus_status'):
+      !activeAv.length?(products.length?'Nenhum antivírus ativo':'Nenhum antivírus registrado'):
+      outdatedAv.length?`Assinaturas desatualizadas: ${outdatedAv.map(p=>p.name??'antivírus sem nome').join(', ')}`:
+      activeAv.length===1?`${activeAv[0].name??'Antivírus'} ativo e atualizado`:`${activeAv.length} antivírus ativos e atualizados`,
+    details:[...products.map(p=>`${p.name??'Antivírus sem nome'}: ${p.enabled===true?'ativo':p.enabled===false?'desligado':'estado não informado'}${p.up_to_date===true?' · atualizado':p.up_to_date===false?' · desatualizado':''}`),
+      'Antivírus registrados na Central de Segurança do Windows'],rule:indicative};
+  const users=ok('security.local_users_enabled'),admins=ok('security.local_admins_enabled');
+  const accounts={id:'local_accounts',title:'Contas locais e administradores',tone:admins==null?'unknown':admins>1?'alert':'ok',
+    status:admins==null?gap('security.local_admins_enabled'):admins>1?`${admins} contas administradoras ativas`:
+      `${users??'?'} ${users===1?'conta ativa':'contas ativas'}, ${admins===0?'nenhuma administradora':'1 administradora'}`,
+    details:[users!=null?`Contas locais ativas: ${users}`:null,admins!=null?`Administradoras ativas: ${admins}`:null,
+      admins>1?'Deixe uma só conta administradora e use contas comuns no dia a dia':'Desative contas que ninguém usa mais',
+      'Contas de domínio ou do Microsoft Entra ID não entram na contagem'],rule:indicative};
+  const controls=[firewall,defender,update,bitlocker,uac,secureBoot,remote,smb1,guest,antivirus,accounts].map(c=>({...c,details:c.details.filter(Boolean)}));
   return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
 }

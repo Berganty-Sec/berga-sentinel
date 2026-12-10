@@ -45,7 +45,18 @@ const base=(over={})=>{
     'security.updates_service_start':o('security.updates_service_start','Manual'),
     'security.updates_paused_until':o('security.updates_paused_until',null,'not_available'),
   };
-  const all={...f,...(over.legacy?{}:hardening)};
+  const coverage={
+    'security.firewall_domain_inbound':o('security.firewall_domain_inbound','Block'),
+    'security.firewall_private_inbound':o('security.firewall_private_inbound','NotConfigured'),
+    'security.firewall_public_inbound':o('security.firewall_public_inbound','Block'),
+    'security.local_users_enabled':o('security.local_users_enabled',3),
+    'security.local_admins_enabled':o('security.local_admins_enabled',1),
+    'security.antivirus_status':o('security.antivirus_status',1),
+    'security.antivirus_products[0].name':o('security.antivirus_products[0].name','Windows Defender'),
+    'security.antivirus_products[0].enabled':o('security.antivirus_products[0].enabled',true),
+    'security.antivirus_products[0].up_to_date':o('security.antivirus_products[0].up_to_date',true),
+  };
+  const all={...f,...(over.legacy?{}:hardening),...(over.legacy||over.v11?{}:coverage)};
   for(const [k,v] of Object.entries(over.set??{})) all[k]=v===undefined?undefined:(v&&typeof v==='object'&&'status' in v?{field:k,source:SRC,observed_at:AT,error:null,...v}:o(k,v));
   for(const k of over.drop??[]) delete all[k];
   return {security_observations:Object.values(all).filter(Boolean).sort((a,b)=>a.field<b.field?-1:1),evaluations:over.evaluations??[]};
@@ -74,6 +85,19 @@ const cases=[
     {rule_id:'R1',state:'finding',evidence_kind:'windows.defender.antivirus_enabled',observations:[],evidence:[]},
     {rule_id:'R2',state:'no_finding',evidence_kind:'windows.firewall.disabled_profiles',observations:[],evidence:[]},
     {rule_id:'R3',state:'not_evaluated',evidence_kind:'windows.uac.enable_lua',observations:[o('security.uac_enabled',false)],evidence:[]}]})],
+  ['agente_0_2_0_sem_cobertura',base({v11:true})],
+  ['entrada_liberada_publico_e_privado',base({set:{'security.firewall_public_inbound':'Allow','security.firewall_private_inbound':'Allow'}})],
+  ['antivirus_terceiro_defender_passivo',base({set:{'security.defender_running_mode':'Passive Mode','security.antivirus_status':2,'security.antivirus_products[0].enabled':false,
+    'security.antivirus_products[1].name':'Fictional AV','security.antivirus_products[1].enabled':true,'security.antivirus_products[1].up_to_date':true}})],
+  ['antivirus_terceiro_defender_desligado',base({set:{'security.defender_enabled':false,'security.defender_realtime_enabled':false,'security.antivirus_status':2,'security.antivirus_products[0].enabled':false,
+    'security.antivirus_products[1].name':'Fictional AV','security.antivirus_products[1].enabled':true,'security.antivirus_products[1].up_to_date':true}})],
+  ['antivirus_terceiro_desatualizado',base({set:{'security.defender_running_mode':'Passive Mode','security.antivirus_status':2,'security.antivirus_products[0].enabled':false,
+    'security.antivirus_products[1].name':'Fictional AV','security.antivirus_products[1].enabled':true,'security.antivirus_products[1].up_to_date':false}})],
+  ['nenhum_antivirus_ativo',base({set:{'security.antivirus_products[0].enabled':false}})],
+  ['nenhum_antivirus_registrado',base({set:{'security.antivirus_status':0},drop:['security.antivirus_products[0].name','security.antivirus_products[0].enabled','security.antivirus_products[0].up_to_date']})],
+  ['windows_server_sem_central',base({set:{'security.antivirus_status':{value:null,status:'not_available'}},drop:['security.antivirus_products[0].name','security.antivirus_products[0].enabled','security.antivirus_products[0].up_to_date']})],
+  ['duas_administradoras',base({set:{'security.local_admins_enabled':2}})],
+  ['uma_conta_sem_administradora',base({set:{'security.local_users_enabled':1,'security.local_admins_enabled':0}})],
   ['analise_vazia',{}],
 ];
 const out={comment:'Gerado de securityControls() em frontend/core.js com TZ=UTC. core.test.mjs e tests/test_dashboard_report.py conferem este arquivo; ao mudar um lado, regenere e espelhe o outro.',cases:cases.map(([name,analysis])=>{

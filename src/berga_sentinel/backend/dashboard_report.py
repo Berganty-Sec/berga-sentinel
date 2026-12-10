@@ -274,9 +274,11 @@ BITLOCKER_STATES = {0: ('unknown', 'Disco não suporta criptografia', None), 1: 
 UPDATED_AGENT = 'Não verificado · requer o agente atualizado'
 CONTROL_SHORT_NAMES = {'firewall': 'Firewall', 'defender': 'Defender', 'updates': 'Windows Update',
                        'bitlocker': 'BitLocker', 'uac': 'UAC', 'secure_boot': 'Secure Boot',
-                       'remote_desktop': 'Acesso remoto', 'smb1': 'SMBv1', 'guest': 'Contas internas'}
+                       'remote_desktop': 'Acesso remoto', 'smb1': 'SMBv1', 'guest': 'Contas internas',
+                       'antivirus': 'Antivírus', 'local_accounts': 'Contas locais'}
 CONTROL_GUIDANCE = {
-    'firewall': 'Ativar o Firewall do Windows em todos os perfis de rede (Domínio, Privado e Público).',
+    'firewall': 'Ativar o Firewall do Windows em todos os perfis de rede (Domínio, Privado e Público) e '
+                'bloquear as conexões de entrada que nenhuma regra permite.',
     'defender': 'Manter o Microsoft Defender, ou outro antivírus gerenciado, ativo, com proteção em tempo real, '
                 'proteção contra adulteração e assinaturas atualizadas.',
     'updates': 'Instalar as atualizações pendentes, reiniciar os computadores com reinício pendente e não deixar '
@@ -288,7 +290,10 @@ CONTROL_GUIDANCE = {
     'remote_desktop': 'Desativar a Área de Trabalho Remota onde ela não for necessária; onde for, exigir NLA e '
                       'restringir o acesso pela rede.',
     'smb1': 'Desativar o protocolo SMBv1 (recurso opcional do Windows).',
-    'guest': 'Desativar as contas internas Convidado e Administrador; usar contas nominais com senha forte.'}
+    'guest': 'Desativar as contas internas Convidado e Administrador; usar contas nominais com senha forte.',
+    'antivirus': 'Manter um antivírus ativo e com assinaturas atualizadas em todos os computadores.',
+    'local_accounts': 'Deixar uma só conta administradora por computador, usar contas comuns no dia a dia e '
+                      'desativar contas que ninguém usa.'}
 
 
 def _is(value, expected):
@@ -349,7 +354,16 @@ def security_controls(analysis, tz):
                 for p in items('security.active_profiles')]
     networks = [js_text(n) for n in networks if n]
     firewall_missing = status_of('security.firewall_status') != 'ok'
-    tone = ('unknown' if firewall_missing or not known else 'alert' if disabled
+
+    # Schema 1.2: what the profile does with inbound connections no rule allows (NotConfigured = default, block).
+    def inbound(name):
+        return ok(f'security.firewall_{js_text(name).lower()}_inbound')
+
+    def inbound_text(name):
+        return {'Allow': ' · entrada liberada', 'Block': ' · entrada bloqueada',
+                'NotConfigured': ' · entrada bloqueada'}.get(inbound(name), '') if isinstance(inbound(name), str) else ''
+    allow_in = [n for n in ('Domain', 'Private', 'Public') if inbound(n) == 'Allow']
+    tone = ('unknown' if firewall_missing or not known else 'alert' if disabled or allow_in
             else 'ok' if len(known) == len(profiles) else 'unknown')
 
     def profile_name(p):
@@ -359,11 +373,22 @@ def security_controls(analysis, tz):
         return js_text(name) if name is not None else f'Perfil {p["index"] + 1}'
 
     firewall = {'id': 'firewall', 'title': 'Firewall do Windows', 'tone': tone,
-                'details': [f'{profile_name(p)}: {yes(p.get("enabled"), "ativado", "desativado")}' for p in profiles]
-                + [f'Rede em uso: {", ".join(networks)}' if networks else None]}
-    firewall['status'] = ('Ativado em todos os perfis' if tone == 'ok'
-                          else f'Desativado em {len(disabled)} {"perfil" if len(disabled) == 1 else "perfis"}' if disabled
+                'details': [f'{profile_name(p)}: {yes(p.get("enabled"), "ativado", "desativado")}'
+                            f'{inbound_text(p.get("name")) if p.get("enabled") is True else ""}' for p in profiles]
+                + [f'Rede em uso: {", ".join(networks)}' if networks else None,
+                   'Conexões de entrada sem regra são aceitas; o padrão do Windows é bloquear' if allow_in else None]}
+    firewall['status'] = (f'Desativado em {len(disabled)} {"perfil" if len(disabled) == 1 else "perfis"}' if disabled
+                          else 'Entrada liberada por padrão: ' + ', '.join(FIREWALL_PROFILE_NAMES[n] for n in allow_in)
+                          if tone == 'alert' else 'Ativado em todos os perfis' if tone == 'ok'
                           else gap('security.firewall_status') if firewall_missing else 'Estado dos perfis não informado')
+
+    # Schema 1.2: antivirus products registered in Windows Security Center (Defender included).
+    av_count = status_of('security.antivirus_status')
+    products = items('security.antivirus_products')
+    active_av = [p for p in products if p.get('enabled') is True]
+    outdated_av = [p for p in active_av if p.get('up_to_date') is False]
+    third_party = [p for p in active_av if isinstance(p.get('name'), str) and not re.search('defender', p['name'], re.I)]
+    covered = bool(third_party) and all(p.get('up_to_date') is True for p in third_party)
 
     # Microsoft Defender.
     av, realtime = ok('security.defender_enabled'), ok('security.defender_realtime_enabled')
@@ -372,8 +397,13 @@ def security_controls(analysis, tz):
     mode = ok('security.defender_running_mode')
     passive = mode is not None and mode != 'Normal'
     old_signatures = sig_days is not None and sig_days > SIGNATURE_ATTENTION_DAYS
-    defender_alert = _is(av, False) or _is(realtime, False) or passive or old_signatures or _is(tamper, False)
-    if _is(av, True):
+    # Another up-to-date antivirus in control makes a passive or disabled Defender expected, not a gap.
+    replaced = covered and (_is(av, False) or passive)
+    defender_alert = not replaced and (_is(av, False) or _is(realtime, False) or passive or old_signatures or _is(tamper, False))
+    if replaced:
+        status = (f'{"Em modo passivo" if passive and _is(av, True) else "Desativado"}: '
+                  f'{", ".join(js_text(p["name"]) for p in third_party)} protege o computador')
+    elif _is(av, True):
         if passive:
             status = ('Em modo passivo: outro antivírus está no controle' if re.search('passive', js_text(mode), re.I)
                       else f'Antivírus em modo {js_text(mode)}')
@@ -388,7 +418,7 @@ def security_controls(analysis, tz):
     realtime_text = (yes(realtime, 'ativada', 'desativada') if realtime is not None
                      else gap('security.defender_realtime_enabled').lower())
     defender = {'id': 'defender', 'title': 'Microsoft Defender',
-                'tone': 'alert' if defender_alert else 'ok' if _is(av, True) and _is(realtime, True) else 'unknown',
+                'tone': 'ok' if replaced else 'alert' if defender_alert else 'ok' if _is(av, True) and _is(realtime, True) else 'unknown',
                 'status': status,
                 'details': [f'Proteção em tempo real: {realtime_text}',
                             (('Assinaturas de vírus atualizadas no dia da coleta' if sig_days == 0 else
@@ -508,8 +538,47 @@ def security_controls(analysis, tz):
                          'Administrador interno (alvo comum de ataques): ' + (yes(admin_on, 'ativado', 'desativado')
                                                                              if admin_on is not None
                                                                              else gap('security.admin_account_enabled').lower())]}
+    # Schema 1.2 coverage controls.
+    def product_name(p, fallback):
+        return js_text(p['name']) if p.get('name') is not None else fallback
+    if av_count == 'not_available':
+        status = 'Não disponível neste Windows (sem Central de Segurança)'
+    elif av_count != 'ok':
+        status = gap('security.antivirus_status')
+    elif not active_av:
+        status = 'Nenhum antivírus ativo' if products else 'Nenhum antivírus registrado'
+    elif outdated_av:
+        status = 'Assinaturas desatualizadas: ' + ', '.join(product_name(p, 'antivírus sem nome') for p in outdated_av)
+    elif len(active_av) == 1:
+        status = f'{product_name(active_av[0], "Antivírus")} ativo e atualizado'
+    else:
+        status = f'{len(active_av)} antivírus ativos e atualizados'
+    antivirus = {'id': 'antivirus', 'title': 'Antivírus',
+                 'tone': 'unknown' if av_count != 'ok' else 'alert' if not active_av or outdated_av else 'ok',
+                 'status': status,
+                 'details': [f'{product_name(p, "Antivírus sem nome")}: '
+                             f'{"ativo" if p.get("enabled") is True else "desligado" if p.get("enabled") is False else "estado não informado"}'
+                             f'{" · atualizado" if p.get("up_to_date") is True else " · desatualizado" if p.get("up_to_date") is False else ""}'
+                             for p in products] + ['Antivírus registrados na Central de Segurança do Windows']}
+    users, admins = ok('security.local_users_enabled'), ok('security.local_admins_enabled')
+    many_admins = _number(admins) and not isinstance(admins, bool) and admins > 1
+    if admins is None:
+        status = gap('security.local_admins_enabled')
+    elif many_admins:
+        status = f'{js_text(admins)} contas administradoras ativas'
+    else:
+        status = (f'{"?" if users is None else js_text(users)} {"conta ativa" if _is(users, 1) else "contas ativas"}, '
+                  f'{"nenhuma administradora" if _is(admins, 0) else "1 administradora"}')
+    accounts = {'id': 'local_accounts', 'title': 'Contas locais e administradores',
+                'tone': 'unknown' if admins is None else 'alert' if many_admins else 'ok',
+                'status': status,
+                'details': [f'Contas locais ativas: {js_text(users)}' if users is not None else None,
+                            f'Administradoras ativas: {js_text(admins)}' if admins is not None else None,
+                            'Deixe uma só conta administradora e use contas comuns no dia a dia' if many_admins
+                            else 'Desative contas que ninguém usa mais',
+                            'Contas de domínio ou do Microsoft Entra ID não entram na contagem']}
     controls = [{**c, 'details': [d for d in c['details'] if d]}
-                for c in (firewall, defender, update, bitlocker, uac, secure_boot, remote, smb1, guest)]
+                for c in (firewall, defender, update, bitlocker, uac, secure_boot, remote, smb1, guest, antivirus, accounts)]
     return {'controls': controls, 'ok': sum(c['tone'] == 'ok' for c in controls),
             'alert': sum(c['tone'] == 'alert' for c in controls),
             'unknown': sum(c['tone'] == 'unknown' for c in controls)}
@@ -758,7 +827,7 @@ def render_report(data, *, company, tz, generated):
                               p(CONTROL_GUIDANCE[control_id], small)])
         story.append(table(attention, [32, 56, 90]))
     elif analysed:
-        story.append(p('Nenhum dos 9 controles verificados pede atenção nas análises atuais.'))
+        story.append(p(f'Nenhum dos {len(CONTROL_SHORT_NAMES)} controles verificados pede atenção nas análises atuais.'))
 
     # Control matrix.
     if rows:
@@ -778,10 +847,10 @@ def render_report(data, *, company, tz, generated):
                         textColor=tone_ink[control['tone']])))
                     styles.append(('BACKGROUND', (column, index), (column, index), tone_fill[control['tone']]))
             else:
-                row += [p('Sem análise atual', small_muted)] + [''] * 8
+                row += [p('Sem análise atual', small_muted)] + [''] * (len(CONTROL_SHORT_NAMES) - 1)
                 styles.append(('SPAN', (1, index), (-1, index)))
             matrix.append(row)
-        story.append(table(matrix, [34] + [16] * 9, styles=styles))
+        story.append(table(matrix, [34] + [13] * len(CONTROL_SHORT_NAMES), styles=styles))
         overview = [heads('Computador', 'Windows', 'Contato', 'Última coleta', 'OK', 'Atenção', 'Não verif.', 'Achados')]
         for r in rows:
             endpoint, meta, controls = r['computer']['endpoint'], r['computer']['inventory'], r['controls']

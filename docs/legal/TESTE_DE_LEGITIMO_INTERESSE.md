@@ -1,6 +1,6 @@
 # Teste de balanceamento do legítimo interesse — Berga Sentinel (modelo)
 
-> Versão 1.2 (dezembro de 2026; 1.1 inclui a varredura de rede no servidor; 1.2 inclui os controles de proteção do Windows), **sem revisão de advogado** (veja
+> Versão 1.3 (dezembro de 2026; 1.1 inclui a varredura de rede no servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui regra de entrada do firewall, contagem de contas locais e antivírus registrados), **sem revisão de advogado** (veja
 > [README.md](README.md)). Modelo para a empresa cliente preencher, assinar e
 > guardar antes de instalar o agente. Segue as três fases do Guia Orientativo
 > sobre Legítimo Interesse da ANPD (fevereiro de 2024): finalidade, necessidade,
@@ -18,7 +18,7 @@
 | Qual o interesse? | Proteger equipamentos, sistemas e informações da Empresa, encontrando computadores com antivírus, firewall, UAC ou atualizações desligados ou atrasados. |
 | É legítimo e lícito? | Sim. A LGPD obriga o controlador a adotar medidas de segurança (art. 46) e admite o legítimo interesse para apoiar as atividades do controlador (art. 10, I). |
 | É concreto e atual? | [Descrever: número de computadores, incidentes anteriores, exigências de clientes, seguradora ou auditoria.] |
-| Grupos de coleta ativados | [identity, cpu, ram, firewall, active_profiles, defender, uac, updates_service, updates_last, services, bitlocker, secure_boot, remote_desktop, reboot_pending, guest_account, smb1, updates_pending; hostname, disks, interfaces se ativados] |
+| Grupos de coleta ativados | [identity, cpu, ram, firewall, active_profiles, defender, uac, updates_service, updates_last, services, bitlocker, secure_boot, remote_desktop, reboot_pending, guest_account, smb1, updates_pending, firewall_inbound, local_accounts, antivirus; hostname, disks, interfaces se ativados] |
 
 ## 2. Necessidade
 
