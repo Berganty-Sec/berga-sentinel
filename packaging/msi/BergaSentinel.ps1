@@ -85,7 +85,7 @@ function Read-Organization {
 }
 
 function Test-Organization([string]$Server, [string]$Client, [string]$Sha, [string]$Until) {
- if ($Server -notmatch '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?$') { throw 'SERVIDOR invalido (exemplo: agentes.empresa.local)' }
+ if ($Server -notmatch '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$') { throw 'SERVIDOR invalido: so o nome, porta 443 (exemplo: agentes.empresa.local)' }
  if ($Client -notmatch $UuidPattern) { throw 'CLIENTE deve ser o UUID do cliente (minusculo)' }
  if ($Sha -notmatch '^[0-9a-f]{64}$') { throw 'CA_SHA256 deve ter 64 caracteres hexadecimais minusculos' }
  $day = [datetime]::MinValue

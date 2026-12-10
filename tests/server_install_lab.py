@@ -110,7 +110,7 @@ class _Forms(html.parser.HTMLParser):
         if tag == 'form':
             self.forms.append((a.get('action') or '', {}))
         elif tag == 'input' and self.forms and a.get('name'):
-            if a.get('type') in ('checkbox', 'radio') and 'checked' not in a:
+            if a.get('type') in ('submit', 'button', 'image') or a.get('type') in ('checkbox', 'radio') and 'checked' not in a:
                 return
             self.forms[-1][1][a['name']] = a.get('value') or ''
 

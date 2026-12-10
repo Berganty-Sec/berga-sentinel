@@ -38,7 +38,7 @@ ENV = {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
 PROGRAM = Path(os.environ.get('ProgramW6432', r'C:\Program Files')) / 'Berga Sentinel'
 DATA = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'BergaSentinel'
 HOST = 'agentes.lab.test'
-PORT = 8443
+PORT = 443  # the agent only talks to port 443
 PASSWORD = 'FICTITIOUS-MSI-LAB-ROOT-PASSPHRASE'
 checks = []
 
@@ -235,7 +235,7 @@ def main():
     share.mkdir()
     shutil.copyfile(ca_dir / 'ca.pem', share / 'ca.pem')
     client = str(uuid4())
-    common = ['SERVIDOR=%s:%d' % (HOST, PORT), 'CLIENTE=' + client, 'CA_SHA256=' + ca_sha, 'PASTA=' + str(share),
+    common = ['SERVIDOR=' + HOST, 'CLIENTE=' + client, 'CA_SHA256=' + ca_sha, 'PASTA=' + str(share),
               'RESPONSAVEL=Laboratorio CI', 'VALIDADE=' + time.strftime('%Y-%m-%d', time.gmtime(time.time() + 86400 * 30))]
 
     # 3. An invalid property aborts the installation and leaves nothing behind.
@@ -285,6 +285,11 @@ def main():
         if ('/v1/snapshots', 201) not in backend.responses:
             result = run_task()
         log = log_text()
+        if ('/v1/snapshots', 201) not in backend.responses:  # configuration diagnosis (as administrator)
+            probe = subprocess.run([str(PROGRAM / 'runtime/python.exe'), '-B', '-c',
+                'import sys;from berga_sentinel.agent.runner import load_settings,AgentRunner;AgentRunner(load_settings(sys.argv[1])).gate();print("config ok")',
+                str(DATA / 'agente/agent.json')], capture_output=True, text=True, timeout=120)
+            print(probe.stdout, probe.stderr[-3000:], flush=True)
         enrollment = json.loads((share / 'assinados/lote-1/enrollment.json').read_text())
         thumbprint = (DATA / 'agente/thumbprint.txt').read_text(encoding='utf-8-sig').strip()
         check('certificate_installed', thumbprint.lower() == enrollment[0]['thumbprint'], (thumbprint, log))

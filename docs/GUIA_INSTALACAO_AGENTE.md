@@ -52,7 +52,7 @@ Num prompt de administrador:
 
 | Propriedade | Obrigatória | O que é |
 |---|---|---|
-| `SERVIDOR` | sim | nome dos agentes no servidor (pode ter `:porta`) |
+| `SERVIDOR` | sim | nome dos agentes no servidor (sempre na porta 443) |
 | `CLIENTE` | sim | UUID do cliente, em minúsculas |
 | `CA_SHA256` | sim | SHA-256 da `ca.pem` do Sentinel |
 | `RESPONSAVEL` | sim | quem autorizou a coleta (vai em cada envio) |
