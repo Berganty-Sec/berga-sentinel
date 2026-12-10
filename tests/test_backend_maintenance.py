@@ -25,6 +25,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 import test_backend_dashboard as dashboard_fixtures
+import test_backend_analysis as analysis_fixtures
+from berga_sentinel.agent.models import timestamp
 from berga_sentinel.backend import admin
 from berga_sentinel.backend.dashboard_queries import ContactPolicy
 from berga_sentinel.backend.models import AgentPrincipal
@@ -431,10 +433,30 @@ class AlertTests(MaintenanceFixture):
         self.received(self.item.snapshot_id, 2)
         silent = [a for a in admin.collect_alerts(self.repository, self.config(), now=self.reference) if a['kind'] != 'finding']
         self.assertEqual([(a['kind'], a['endpoint_id']) for a in silent], [('endpoint_silent', self.principal.endpoint_id)])
-        allowed = {'key', 'kind', 'client_id', 'endpoint_id', 'rule_id', 'title', 'severity', 'snapshot_id',
-                   'analyzed_at', 'last_contact_at'}
+        allowed = {'key', 'kind', 'client_id', 'endpoint_id', 'rule_id', 'title', 'severity', 'recommendation',
+                   'snapshot_id', 'analyzed_at', 'last_contact_at'}
         for alert in alerts + silent:  # identifiers and rule metadata only, never inventory or evidence
             self.assertLessEqual(set(alert), allowed)
+
+    async def test_hardening_findings_alert_with_recommendation(self):
+        # BitLocker off and SMBv1 on are "Alta"; RDP with NLA is "Média" and only alerts when selected.
+        later = (timestamp(self.item.completed_at) + timedelta(milliseconds=500)).isoformat()
+        item = analysis_fixtures.secure_hardening(replace(self.item, snapshot_id=str(uuid4()), completed_at=later),
+            bitlocker_system_drive=2, smb1_enabled=True, remote_desktop_enabled=True)
+        self.seed(item)
+        self.analyzer.analyze(self.principal, item.snapshot_id, reference_time=self.reference)
+        self.received(item.snapshot_id, 0)
+        alerts = {a['rule_id']: a for a in admin.collect_alerts(self.repository, self.config(), now=self.reference)}
+        self.assertEqual(set(alerts), {'posture.windows_defender_antivirus_enabled', 'posture.windows_uac_enable_lua',
+                                       'posture.windows_bitlocker_system_drive', 'posture.windows_smb1_enabled'})
+        bitlocker = alerts['posture.windows_bitlocker_system_drive']
+        self.assertEqual((bitlocker['severity'], bitlocker['title']), ('Alta', 'BitLocker desligado no disco do sistema'))
+        self.assertIn('Ative o BitLocker', bitlocker['recommendation'])
+        body = admin._email_body(list(alerts.values()))
+        self.assertIn('Achado Alta: BitLocker desligado no disco do sistema', body)
+        self.assertIn('  O que fazer: Ative o BitLocker', body)
+        wider = admin.collect_alerts(self.repository, self.config(alert_severities=('Alta', 'Média')), now=self.reference)
+        self.assertIn('posture.windows_remote_desktop_exposure', {a['rule_id'] for a in wider})
 
     async def test_each_condition_is_sent_once_per_channel_and_failures_retry(self):
         sent = {'email': [], 'webhook': []}

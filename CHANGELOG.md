@@ -5,6 +5,15 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Achados e alertas dos controles do Windows: BitLocker, Secure Boot, Área de
+  Trabalho Remota (com e sem NLA), SMBv1, contas internas, nível do UAC, saúde
+  do Defender (tempo real, assinaturas, adulteração, modo passivo) e Windows
+  Update (serviço desativado, mais de 35 dias sem instalar, pausado, pendências)
+  viram achados com gravidade e recomendação em português, entram na lista de
+  prioridades do painel e nos alertas por e-mail e webhook (que agora levam a
+  recomendação). Cada cartão da aba Segurança mostra o resultado da regra e a
+  gravidade. Nova versão de regras: o worker reanalisa o snapshot mais recente;
+  análises antigas continuam legíveis com o escopo que tinham.
 - Login do painel: quem passa do tempo, recarrega a página de retorno ou é
   recusado vê uma página simples "O login não foi concluído" com o link
   "Entrar de novo", em vez do JSON `authentication_required`. O tempo para

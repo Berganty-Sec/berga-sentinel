@@ -316,7 +316,8 @@ def collect_alerts(repository,config,*,now=None):
                     if finding.severity in config['alert_severities']:
                         alerts.append({'key':f"finding:{client_id}:{agent['endpoint_id']}:{finding.rule_id}",'kind':'finding',
                             'client_id':client_id,'endpoint_id':agent['endpoint_id'],'rule_id':finding.rule_id,
-                            'title':finding.title,'severity':finding.severity,'snapshot_id':projection.snapshot_id,
+                            'title':finding.title,'severity':finding.severity,'recommendation':finding.recommendation,
+                            'snapshot_id':projection.snapshot_id,
                             'analyzed_at':row['analyzed_at']})
         db.rollback()
     return alerts
@@ -338,6 +339,8 @@ def _email_body(alerts):
     for a in alerts:
         if a['kind']=='finding':
             lines.append(f"- Achado {a['severity']}: {a['title']} ({a['rule_id']}) no endpoint {a['endpoint_id']} do cliente {a['client_id']}")
+            if a.get('recommendation'):
+                lines.append(f"  O que fazer: {a['recommendation']}")
         else:
             lines.append(f"- Endpoint {a['endpoint_id']} do cliente {a['client_id']} sem contato"
                          f" ({'último contato '+a['last_contact_at'] if a['last_contact_at'] else 'nunca enviou dados'})")
