@@ -241,6 +241,8 @@ def main():
     check('first_login_requires_new_password_and_totp', sorted(steps) == ['password', 'totp'], steps)  # no profile page: the installer fills the name
     check('keycloak_returns_to_panel', action == 'https://%s/auth/callback' % PANEL and 'code' in fields, (action, list(fields)))
     browser.history.clear()
+    # The page submits itself with form.submit(), which never sends its noscript "continue" button.
+    fields = {k: v for k, v in fields.items() if k in ('state', 'code', 'iss', 'session_state')}
     status, url, page = browser.open(action, fields)
     check('panel_session_opened', status == 200 and url == 'https://%s/' % PANEL,
           (status, url, page[:300], sorted(fields), browser.history, [(c.name, c.domain, c.path) for c in browser.cookies]))
