@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_backend_processing as processing_fixtures
-from berga_sentinel.agent.models import CollectedField, CollectionStatus, FirewallProfile, timestamp
+from berga_sentinel.agent.models import CollectedField, CollectionStatus, FirewallProfile, OPTIONAL_FIELDS, timestamp
 from berga_sentinel.agent_evidence import EndpointBinding, agent_snapshot_to_evidence
 from berga_sentinel.backend.analysis import CentralRiskAnalyzer, AnalysisPolicy
 from berga_sentinel.backend.analysis_models import AnalysisState, AnalysisIntegrityError
@@ -20,6 +20,22 @@ from berga_sentinel.config import RuleConfig, SentinelConfig
 from berga_sentinel.models import AuditResult
 from berga_sentinel.rules import evaluate_rules, WINDOWS_RULES
 from berga_sentinel.risk import classify_risks
+
+
+def secure_hardening(item, **values):
+    """Fixture endpoint with every hardening control in its safe state (overridable)."""
+    security = item.security
+    at = security.updates_last_install.observed_at
+    safe = dict(bitlocker_system_drive=1, remote_desktop_enabled=False, updates_pending_count=0,
+                updates_last_install=at, defender_realtime_enabled=True,
+                defender_signature_updated=security.defender_signature_updated.observed_at)
+    safe.update(values)
+    changes = {}
+    for name, value in safe.items():
+        field = getattr(security, name)
+        changes[name] = (replace(field, value=None, status=CollectionStatus.NOT_AVAILABLE) if value is None
+                         else replace(field, value=value, status=CollectionStatus.OK, error=None))
+    return replace(item, security=replace(security, **changes))
 
 
 class AnalysisTests(unittest.TestCase):
@@ -35,6 +51,7 @@ class AnalysisTests(unittest.TestCase):
             CollectedField(True, at, source, CollectionStatus.OK)) for name in ('Domain', 'Private', 'Public'))
         self.item = replace(self.item, security=replace(self.item.security, firewall_profiles=profiles,
             firewall_status=replace(self.item.security.firewall_status, value=3)))
+        self.item = secure_hardening(self.item)
         self.reference = timestamp(self.item.completed_at) + timedelta(seconds=1)
         initialize_analysis(self.repository)
         self.analyzer = CentralRiskAnalyzer(self.repository)
@@ -96,7 +113,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result.state, AnalysisState.COMPLETED)
         self.assertEqual(result.findings, ())
         self.assertEqual({e.state for e in result.evaluations}, {'no_finding'})
-        self.assertEqual(len(result.evaluations), 3)
+        self.assertEqual(len(result.evaluations), 11)
         self.assertTrue(any(o.field_path == 'inventory.cpu' for o in result.observations))
         self.assertTrue(all('cpu' not in e.rule_id and 'ram' not in e.rule_id for e in result.evaluations))
 
@@ -116,12 +133,127 @@ class AnalysisTests(unittest.TestCase):
         self.item = replace(self.item, security=replace(self.item.security,
             defender_enabled=unknown(self.item.security.defender_enabled),
             uac_enabled=unknown(self.item.security.uac_enabled),
-            firewall_status=unknown(self.item.security.firewall_status), firewall_profiles=()))
+            firewall_status=unknown(self.item.security.firewall_status), firewall_profiles=(),
+            **{name: None for name in OPTIONAL_FIELDS}))
+        self.item = replace(self.item, schema_version='1.0', agent_version='0.1.0')
         self.seed()
         result = self.analyze().analysis
         self.assertEqual(result.state, AnalysisState.NOT_ANALYZABLE)
         self.assertEqual({e.state for e in result.evaluations}, {'missing'})
         self.assertEqual(result.findings, ())
+
+    def hardening_findings(self, item):
+        """Core rules on the agent evidence, exactly what the central analyzer reuses."""
+        evidence = agent_snapshot_to_evidence(item.to_json(), EndpointBinding(self.principal.agent_id,
+            self.principal.endpoint_id), verified_local_source=True, reference_time=self.reference)
+        core = AuditResult(scope='fixture', evidence=evidence)
+        evaluate_rules(core)
+        classify_risks(core)
+        return {f.rule_id: f for f in core.findings}
+
+    def test_hardening_conditions_become_findings_with_severity_and_recommendation(self):
+        observed = timestamp(self.item.security.updates_last_install.observed_at)
+        days = lambda n: (observed - timedelta(days=n)).isoformat()
+        signature_seen = timestamp(self.item.security.defender_signature_updated.observed_at)
+        cases = [
+            (dict(bitlocker_system_drive=2), 'bitlocker_system_drive', 'BitLocker desligado no disco do sistema', 'Alta'),
+            (dict(bitlocker_system_drive=5), 'bitlocker_system_drive', 'BitLocker suspenso no disco do sistema', 'Alta'),
+            (dict(bitlocker_system_drive=4), 'bitlocker_system_drive', 'BitLocker sendo removido do disco do sistema', 'Alta'),
+            (dict(bitlocker_system_drive=0), None, None, None),
+            (dict(bitlocker_system_drive=3), None, None, None),
+            (dict(bitlocker_system_drive=6), None, None, None),
+            (dict(secure_boot_enabled=False), 'secure_boot_enabled', 'Inicialização segura (Secure Boot) desativada', 'Média'),
+            (dict(remote_desktop_enabled=True, remote_desktop_nla=True), 'remote_desktop_exposure', 'Área de Trabalho Remota ligada', 'Média'),
+            (dict(remote_desktop_enabled=True, remote_desktop_nla=None), 'remote_desktop_exposure', 'Área de Trabalho Remota ligada', 'Média'),
+            (dict(remote_desktop_enabled=True, remote_desktop_nla=False), 'remote_desktop_exposure',
+             'Área de Trabalho Remota ligada sem autenticação prévia (NLA)', 'Alta'),
+            (dict(remote_desktop_enabled=False, remote_desktop_nla=False), None, None, None),
+            (dict(smb1_enabled=True), 'smb1_enabled', 'Compartilhamento antigo (SMBv1) ativado', 'Alta'),
+            (dict(guest_account_enabled=True), 'accounts_builtin', 'Conta Convidado ativada', 'Alta'),
+            (dict(admin_account_enabled=True), 'accounts_builtin', 'Administrador interno ativado', 'Média'),
+            (dict(guest_account_enabled=True, admin_account_enabled=True), 'accounts_builtin',
+             'Contas internas Convidado e Administrador ativadas', 'Alta'),
+            (dict(uac_admin_prompt=0), 'uac_admin_prompt', 'UAC eleva permissões de administrador sem perguntar', 'Média'),
+            (dict(defender_realtime_enabled=False), 'defender_protection', 'Proteção em tempo real do Defender desligada', 'Alta'),
+            (dict(defender_signature_updated=(signature_seen - timedelta(days=8)).isoformat()), 'defender_protection',
+             'Assinaturas do Defender desatualizadas', 'Média'),
+            (dict(defender_signature_updated=(signature_seen - timedelta(days=7)).isoformat()), None, None, None),
+            (dict(defender_tamper_protected=False), 'defender_protection', 'Proteção contra adulteração do Defender desligada', 'Média'),
+            (dict(defender_running_mode='Passive Mode', defender_realtime_enabled=False), 'defender_protection',
+             'Defender em modo passivo (outro antivírus no controle)', 'Informativa'),
+            (dict(updates_service_start='Disabled'), 'updates_status', 'Serviço Windows Update desativado', 'Alta'),
+            (dict(updates_last_install=days(36)), 'updates_status', 'Atualizações do Windows paradas há mais de 35 dias', 'Alta'),
+            (dict(updates_last_install=days(35)), None, None, None),
+            (dict(updates_last_install=None), None, None, None),
+            (dict(updates_paused_until=(observed + timedelta(days=3)).isoformat()), 'updates_status',
+             'Atualizações do Windows pausadas', 'Média'),
+            (dict(updates_pending_count=4), 'updates_status', 'Atualizações do Windows aguardando instalação ou reinício', 'Baixa'),
+            (dict(reboot_pending=True), 'updates_status', 'Atualizações do Windows aguardando instalação ou reinício', 'Baixa'),
+            (dict(updates_service_start='Disabled', updates_pending_count=4, updates_last_install=days(90)),
+             'updates_status', 'Serviço Windows Update desativado', 'Alta'),
+        ]
+        self.assertEqual(self.hardening_findings(self.item), {})
+        for overrides, control, title, severity in cases:
+            with self.subTest(**{k: str(v) for k, v in overrides.items()}):
+                findings = self.hardening_findings(secure_hardening(self.item, **overrides))
+                if control is None:
+                    self.assertEqual(findings, {})
+                    continue
+                expected = 'posture.windows_' + ({'bitlocker_system_drive': 'bitlocker_system_drive',
+                    'secure_boot_enabled': 'secure_boot_enabled', 'smb1_enabled': 'smb1_enabled'}.get(control, control))
+                self.assertEqual(list(findings), [expected])
+                finding = findings[expected]
+                self.assertEqual((finding.title, finding.severity), (title, severity))
+                self.assertEqual(finding.category, 'Postura Windows')
+                self.assertTrue(finding.recommendation and finding.justification and finding.risk_justification)
+
+    def test_owner_like_endpoint_is_analyzed_and_alertable(self):
+        # BitLocker off, a restart pending and 4 updates waiting (the lab PC on 2026-12-10).
+        self.item = secure_hardening(self.item, bitlocker_system_drive=2, reboot_pending=True, updates_pending_count=4)
+        self.seed()
+        result = self.analyze().analysis
+        self.assertEqual(result.state, AnalysisState.COMPLETED)
+        self.assertEqual({f.rule_id: f.severity for f in result.findings}, {
+            'posture.windows_bitlocker_system_drive': 'Alta', 'posture.windows_updates_status': 'Baixa'})
+        states = {e.evidence_kind: e.state for e in result.evaluations}
+        self.assertEqual(len(states), 11)
+        self.assertEqual(sum(s == 'finding' for s in states.values()), 2)
+        self.assertEqual(self.query().analysis, result)  # stored result passes the integrity checks
+
+    def test_failed_hardening_field_is_missing_not_safe(self):
+        failed = replace(self.item.security.smb1_enabled, value=None, status=CollectionStatus.COLLECTION_FAILED, error='timeout')
+        self.item = secure_hardening(replace(self.item, security=replace(self.item.security, smb1_enabled=failed)),
+                                     bitlocker_system_drive=2)
+        self.seed()
+        result = self.analyze().analysis
+        self.assertEqual(result.state, AnalysisState.PARTIAL)
+        self.assertEqual(next(e.state for e in result.evaluations if e.evidence_kind == 'windows.smb1.enabled'), 'missing')
+        self.assertEqual([f.rule_id for f in result.findings], ['posture.windows_bitlocker_system_drive'])
+        self.assertEqual(self.query().analysis, result)
+
+    def test_results_stored_before_hardening_rules_still_decode(self):
+        from berga_sentinel.backend import analysis as module
+        self.seed()
+        legacy = {kind: module.CONTROL_PATHS[kind] for kind in module.LEGACY_SCOPE}
+        with patch.dict(module.CONTROL_PATHS, legacy, clear=True):
+            old_analyzer = CentralRiskAnalyzer(self.repository)
+            old = old_analyzer.analyze(self.principal, self.item.snapshot_id, reference_time=self.reference).analysis
+        self.assertEqual(len(old.evaluations), 3)
+        self.assertNotEqual(old.analysis_id, self.analyzer.analysis_id)
+        view = self.analyzer.get_analysis(self.principal, snapshot_id=self.item.snapshot_id,
+                                          analysis_id=old.analysis_id, reference_time=self.reference)
+        self.assertEqual(view.analysis, old)
+        # A forged scope (dropping a control of the original contract) is still refused.
+        with self.repository._connection() as db:
+            row = db.execute('SELECT * FROM risk_analyses WHERE analysis_id=?', (old.analysis_id,)).fetchone()
+            projection = self.analyzer._projection(db, self.principal, self.item.snapshot_id)
+        raw = json.loads(row['result'])
+        raw['configuration']['scope'] = raw['configuration']['scope'][1:]
+        raw['evaluations'] = raw['evaluations'][1:]
+        payload = json.dumps(raw, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+        forged = {**dict(row), 'result': payload, 'result_digest': hashlib.sha256(payload).hexdigest()}
+        with self.assertRaises(AnalysisIntegrityError):
+            CentralRiskAnalyzer._decode(forged, projection)
 
     def test_firewall_requires_all_three_complete_profiles(self):
         self.item = replace(self.item, security=replace(self.item.security,
@@ -261,7 +393,7 @@ class AnalysisTests(unittest.TestCase):
             enabled_rule_ids=('posture.windows_uac_enable_lua',)))
         result = analyzer.analyze(self.principal, self.item.snapshot_id, reference_time=self.reference).analysis
         self.assertEqual(result.state, AnalysisState.PARTIAL)
-        self.assertEqual(sum(e.state == 'disabled' for e in result.evaluations), 2)
+        self.assertEqual(sum(e.state == 'disabled' for e in result.evaluations), len(result.evaluations) - 1)
 
     def test_engine_failure_discards_partial_findings_and_requires_explicit_recovery(self):
         self.unsafe()

@@ -303,11 +303,39 @@ seguem o mesmo prazo: apague os mais velhos que o prazo acordado com o cliente.
 - achado na análise mais recente com severidade em `alert_severities`
   (padrão Crítica e Alta).
 
+Achados de postura do Windows (agente 0.2.0) e a gravidade padrão de cada um
+(a gravidade sai da pontuação e dos limites `severity_thresholds`, 80/60/40/20):
+
+| Controle | Condição | Gravidade |
+|---|---|---|
+| Firewall | algum perfil desligado | Média |
+| Defender | antivírus desligado | Alta |
+| Defender | proteção em tempo real desligada | Alta |
+| Defender | assinaturas com mais de 7 dias / proteção contra adulteração desligada | Média |
+| Defender | modo passivo (outro antivírus no controle) | Informativa |
+| UAC | desligado | Alta |
+| UAC | administradores elevam sem confirmação | Média |
+| Windows Update | serviço desativado / mais de 35 dias sem instalar | Alta |
+| Windows Update | atualizações pausadas | Média |
+| Windows Update | atualizações sem instalar ou reinício pendente | Baixa |
+| BitLocker | disco do sistema sem criptografia, suspenso ou descriptografando | Alta |
+| Secure Boot | desligado | Média |
+| Área de Trabalho Remota | ligada sem NLA | Alta |
+| Área de Trabalho Remota | ligada (com NLA) | Média |
+| SMBv1 | ligado | Alta |
+| Contas internas | Convidado ligada (sozinha ou com o Administrador) | Alta |
+| Contas internas | Administrador interno ligado | Média |
+
+Um controle que o agente não conseguiu ler fica "não avaliado", nunca seguro; um
+agente 0.1.0 não coleta os controles novos e a análise fica parcial. Para receber
+também os de gravidade Média, use `"alert_severities": ["Crítica", "Alta", "Média"]`.
+
 Cada condição é enviada uma vez por canal. Se ela some (o achado foi corrigido ou
 o endpoint voltou) e reaparece, um novo alerta sai. Se um canal falha, os alertas
 dele ficam para a próxima execução, sem afetar o outro canal. O estado fica em
 `state_file`, com permissão 0600. Os alertas levam só identificadores, regra,
-título, severidade e datas, nunca o inventário.
+título, severidade, a recomendação da regra ("O que fazer") e datas, nunca o
+inventário.
 
 O e-mail exige TLS (`starttls` na porta 587 ou `tls` na 465) e nunca cai para
 texto claro. A senha fica num arquivo 0600 (`password_file`), não na
@@ -316,7 +344,8 @@ JSON por POST:
 
     {"schema_version": "sentinel-alerts.v1", "sent_at": "...",
      "alerts": [{"kind": "finding", "client_id": "...", "endpoint_id": "...",
-                 "rule_id": "...", "title": "...", "severity": "Alta", ...}]}
+                 "rule_id": "...", "title": "...", "severity": "Alta",
+                 "recommendation": "...", ...}]}
 
 Com `secret_file`, o cabeçalho `X-Sentinel-Signature: sha256=<HMAC-SHA256 do
 corpo>` permite ao receptor conferir a origem. `ca_file` serve para um servidor

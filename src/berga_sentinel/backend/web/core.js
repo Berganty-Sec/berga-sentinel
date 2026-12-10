@@ -312,8 +312,8 @@ export function newestCollection(records) {
 }
 // Windows security controls of one analysed snapshot, each with its own state, so
 // the security view shows Firewall/Defender/UAC/Windows Update instead of only
-// findings. Rule-backed controls also carry the Core rule outcome; Windows Update
-// has no finding rule and its age is only an indication, never a finding.
+// findings. Each card also carries the outcome of the Core rules behind it (and the
+// worst severity when a rule produced a finding).
 const firewallProfileNames=Object.freeze({Domain:'Domínio',Private:'Privado',Public:'Público'});
 const networkCategoryNames=Object.freeze({Public:'Pública',Private:'Privada',DomainAuthenticated:'Domínio'});
 const updateServiceNames=Object.freeze({Running:'em execução',Stopped:'parado no momento (o Windows o inicia quando precisa)',Paused:'pausado',StartPending:'iniciando',StopPending:'parando',ContinuePending:'retomando',PausePending:'pausando'});
@@ -340,7 +340,14 @@ export function securityControls(analysis) {
   const daysBefore=path=>{const o=byField.get(path),at=Date.parse(o?.status==='ok'?o.value:null),seen=Date.parse(o?.observed_at);
     return Number.isFinite(at)&&Number.isFinite(seen)?calendarDays(at,seen):null;};
   const evaluation=kind=>(analysis?.evaluations??[]).find(e=>e.evidence_kind===kind);
-  const rule=kind=>{const e=evaluation(kind);return e?ruleOutcome[e.state]??`Regra não avaliada · ${label(e.state)}`:null;};
+  // A card can rest on several rules (Defender: antivirus + protection health). An
+  // analysis made before a rule existed has no evaluation for it: fallback text.
+  const rule=(kinds,fallback=null)=>{const list=[].concat(kinds).map(evaluation).filter(Boolean);if(!list.length)return fallback;
+    if(list.some(e=>e.state==='finding')){const ids=new Set(list.map(e=>e.rule_id).filter(Boolean));
+      const worst=severityOrder.find(s=>(analysis?.findings??[]).some(f=>ids.has(f.rule_id)&&f.severity===s));
+      return ruleOutcome.finding+(worst?` (gravidade ${worst})`:'');}
+    const pending=list.find(e=>e.state!=='no_finding');
+    return !pending?ruleOutcome.no_finding:`Regra não avaliada${list.length>1&&list.some(e=>e.state==='no_finding')?' por completo':''} · ${label(pending.state)}`;};
   const items=(prefix)=>{const list=new Map();for(const [path,o] of byField){const m=new RegExp('^'+prefix.replace(/[.[\]]/g,'\\$&')+'\\[(\\d+)\\](?:\\.(\\w+))?$').exec(path);if(!m)continue;const entry=list.get(Number(m[1]))??{index:Number(m[1])};if(o.status==='ok')entry[m[2]??'value']=o.value;list.set(entry.index,entry);}return [...list.values()].sort((a,b)=>a.index-b.index);};
   const yes=(value,on,off)=>value===true?on:value===false?off:'não informado';
   // Firewall: every profile must be enabled.
@@ -381,7 +388,7 @@ export function securityControls(analysis) {
       sigDays!=null?`Assinaturas de vírus atualizadas ${sigDays===0?'no dia da coleta':`há ${sigDays} ${sigDays===1?'dia':'dias'}`}`:null,
       signatures?`Versão das assinaturas: ${signatures}`:null,
       tamper!=null?`Proteção contra adulteração: ${yes(tamper,'ativada','desativada')}`:null,
-      mode!=null?`Modo do Defender: ${defenderModes[mode]??mode}`:null],rule:rule('windows.defender.antivirus_enabled')};
+      mode!=null?`Modo do Defender: ${defenderModes[mode]??mode}`:null],rule:rule(['windows.defender.antivirus_enabled','windows.defender.protection'])};
   // UAC.
   const lua=ok('security.uac_enabled'),prompt=ok('security.uac_admin_prompt'),secureDesktop=ok('security.uac_secure_desktop');
   const silent=lua===true&&prompt===0;
@@ -389,7 +396,7 @@ export function securityControls(analysis) {
     status:silent?'Ativado, mas administradores não recebem confirmação':lua===true?'Ativado':lua===false?'Desativado':gap('security.uac_enabled'),
     details:['Pede confirmação antes de mudanças com permissão de administrador',
       prompt!=null?`Nível para administradores: ${uacLevels[prompt]??prompt}`:null,
-      secureDesktop!=null?`Tela protegida na confirmação: ${yes(secureDesktop,'sim','não')}`:null],rule:rule('windows.uac.enable_lua')};
+      secureDesktop!=null?`Tela protegida na confirmação: ${yes(secureDesktop,'sim','não')}`:null],rule:rule(['windows.uac.enable_lua','windows.uac.admin_prompt'])};
   // Windows Update: last installation, measured against the collection time, and pending restart.
   const lastObs=byField.get('security.updates_last_install'),last=ok('security.updates_last_install'),service=ok('security.updates_service_state');
   const lastAt=Date.parse(last),days=daysBefore('security.updates_last_install'),reboot=ok('security.reboot_pending');
@@ -410,32 +417,32 @@ export function securityControls(analysis) {
       `Serviço Windows Update: ${service?updateServiceNames[service]??service:gap('security.updates_service_state').toLowerCase()}`,
       startType?`Início do serviço: ${startTypes[startType]??startType}`:null,
       paused?`Pausadas até: ${pausedText}`:null],
-    rule:`Indicativo · sem regra de achado (atenção: pendências ou mais de ${UPDATE_ATTENTION_DAYS} dias sem instalar)`};
+    rule:rule('windows.updates.status',`Indicativo · sem regra de achado (atenção: pendências ou mais de ${UPDATE_ATTENTION_DAYS} dias sem instalar)`)};
   // Schema 1.1 hardening controls; an older agent does not collect them.
-  const indicative='Indicativo · sem regra de achado';
+  const indicative='Indicativo · análise anterior sem regra de achado';
   const drive=ok('security.bitlocker_system_drive'),driveState=bitlockerStates[drive];
   const bitlocker={id:'bitlocker',title:'Criptografia do disco (BitLocker)',tone:driveState?.tone??'unknown',
     status:driveState?.status??gap('security.bitlocker_system_drive'),
-    details:['Disco do sistema (onde o Windows está instalado)',driveState?.detail],rule:indicative};
+    details:['Disco do sistema (onde o Windows está instalado)',driveState?.detail],rule:rule('windows.bitlocker.system_drive',indicative)};
   const boot=ok('security.secure_boot_enabled'),bootObs=byField.get('security.secure_boot_enabled');
   const secureBoot={id:'secure_boot',title:'Inicialização segura (Secure Boot)',tone:boot===true?'ok':boot===false?'alert':'unknown',
     status:boot===true?'Ativada':boot===false?'Desativada':bootObs?.status==='not_available'?'Não disponível neste computador (BIOS legado)':gap('security.secure_boot_enabled'),
-    details:['Impede que programas maliciosos carreguem antes do Windows'],rule:indicative};
+    details:['Impede que programas maliciosos carreguem antes do Windows'],rule:rule('windows.secure_boot.enabled',indicative)};
   const rdp=ok('security.remote_desktop_enabled'),nla=ok('security.remote_desktop_nla');
   const remote={id:'remote_desktop',title:'Área de Trabalho Remota',tone:rdp===false?'ok':rdp===true?'alert':'unknown',
     status:rdp===false?'Desativada':rdp===true?(nla===false?'Ativada sem autenticação prévia':'Ativada'):gap('security.remote_desktop_enabled'),
     details:[rdp===true?'Deixe ativada só se alguém precisa acessar este computador remotamente':'Acesso remoto ao computador pela rede',
-      rdp===true&&nla!=null?`Autenticação no nível da rede (NLA): ${yes(nla,'exigida','não exigida')}`:null],rule:indicative};
+      rdp===true&&nla!=null?`Autenticação no nível da rede (NLA): ${yes(nla,'exigida','não exigida')}`:null],rule:rule('windows.remote_desktop.exposure',indicative)};
   const smb=ok('security.smb1_enabled');
   const smb1={id:'smb1',title:'Compartilhamento antigo (SMBv1)',tone:smb===false?'ok':smb===true?'alert':'unknown',
     status:smb===false?'Desativado':smb===true?'Ativado':gap('security.smb1_enabled'),
-    details:['Protocolo antigo de compartilhamento de arquivos, explorado por ransomware'],rule:indicative};
+    details:['Protocolo antigo de compartilhamento de arquivos, explorado por ransomware'],rule:rule('windows.smb1.enabled',indicative)};
   const guestOn=ok('security.guest_account_enabled'),adminOn=ok('security.admin_account_enabled');
   const guest={id:'guest',title:'Contas internas (Convidado e Administrador)',tone:guestOn===true||adminOn===true?'alert':guestOn===false&&adminOn===false?'ok':'unknown',
     status:guestOn===true&&adminOn===true?'Convidado e Administrador ativados':guestOn===true?'Conta Convidado ativada':adminOn===true?'Administrador interno ativado':
       guestOn===false&&adminOn===false?'Desativadas':gap(guestOn==null?'security.guest_account_enabled':'security.admin_account_enabled'),
     details:[`Convidado (sem senha): ${guestOn!=null?yes(guestOn,'ativada','desativada'):gap('security.guest_account_enabled').toLowerCase()}`,
-      `Administrador interno (alvo comum de ataques): ${adminOn!=null?yes(adminOn,'ativado','desativado'):gap('security.admin_account_enabled').toLowerCase()}`],rule:indicative};
+      `Administrador interno (alvo comum de ataques): ${adminOn!=null?yes(adminOn,'ativado','desativado'):gap('security.admin_account_enabled').toLowerCase()}`],rule:rule('windows.accounts.builtin',indicative)};
   // Schema 1.2 coverage controls.
   const antivirus={id:'antivirus',title:'Antivírus',
     tone:avCount?.status!=='ok'?'unknown':!activeAv.length||outdatedAv.length?'alert':'ok',

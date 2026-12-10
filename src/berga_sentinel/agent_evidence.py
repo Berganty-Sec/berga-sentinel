@@ -1,9 +1,10 @@
 """Explicit local Core import: validation → association → evidence; no collectors/rules here."""
 from dataclasses import dataclass
+from datetime import timezone
 import json
 from uuid import uuid4
 
-from .agent.models import CollectionStatus as Status, canonical_uuid, iter_collected_fields
+from .agent.models import CollectionStatus as Status, canonical_uuid, iter_collected_fields, timestamp
 from .agent.validation import validate_for_import
 from .models import AuditResult, Device, Evidence
 
@@ -81,7 +82,84 @@ def agent_snapshot_to_evidence(content: bytes, binding: EndpointBinding, *,
             {'field': f'security.firewall_profiles[{i}].enabled', 'observed_at': p.enabled.observed_at,
              'collector': p.enabled.source, 'status': p.enabled.status.value} for i, p in enumerate(profiles)])
         evidence.append(item)
+    if verified_local_source:
+        evidence.extend(make(kind, value, 'security.' + names[0], getattr(snapshot.security, names[0]))
+                        for kind, names, value in _hardening_conditions(snapshot.security))
     return evidence
+
+
+# Required fields per derived control (the first one dates the evidence); the
+# backend analyzer lists the same paths. Optional fields only refine the condition.
+HARDENING_SOURCES = {
+    'windows.bitlocker.system_drive': ('bitlocker_system_drive',),
+    'windows.secure_boot.enabled': ('secure_boot_enabled',),
+    'windows.remote_desktop.exposure': ('remote_desktop_enabled',),
+    'windows.smb1.enabled': ('smb1_enabled',),
+    'windows.accounts.builtin': ('guest_account_enabled', 'admin_account_enabled'),
+    'windows.uac.admin_prompt': ('uac_admin_prompt', 'uac_enabled'),
+    'windows.defender.protection': ('defender_running_mode', 'defender_enabled'),
+    'windows.updates.status': ('updates_service_start', 'updates_pending_count', 'reboot_pending'),
+}
+UPDATE_STALE_DAYS = 35
+SIGNATURE_STALE_DAYS = 7
+_BITLOCKER = {0: 'not_supported', 1: 'protected', 2: 'off', 3: 'encrypting', 4: 'decrypting',
+              5: 'suspended', 6: 'protected'}
+_PASSIVE_MODES = {'Passive Mode', 'SxS Passive Mode', 'EDR Block Mode', 'Not running'}
+
+
+def _days_before(item, observed):
+    """Whole UTC calendar days from a collected timestamp to the collection itself."""
+    utc = lambda value: timestamp(value).astimezone(timezone.utc).date()
+    return (utc(observed.observed_at) - utc(item.value)).days
+
+
+def _hardening_conditions(security):
+    """One condition keyword per hardening control whose required fields are all ok.
+
+    Absent (schema 1.0) or failed required fields produce nothing: the analyzer
+    then reports the control as missing/incomplete instead of presuming safety.
+    """
+    ok = lambda item: item is not None and item.status == Status.OK
+    for kind, names in HARDENING_SOURCES.items():
+        items = [getattr(security, name) for name in names]
+        if not all(ok(item) for item in items):
+            continue
+        v = [item.value for item in items]
+        value = None
+        if kind == 'windows.bitlocker.system_drive':
+            value = _BITLOCKER.get(v[0])
+        elif kind == 'windows.secure_boot.enabled':
+            value = 'enabled' if v[0] else 'disabled'
+        elif kind == 'windows.remote_desktop.exposure':
+            nla = security.remote_desktop_nla
+            value = ('disabled' if not v[0] else 'enabled_without_nla' if ok(nla) and nla.value is False
+                     else 'enabled')
+        elif kind == 'windows.smb1.enabled':
+            value = 'enabled' if v[0] else 'disabled'
+        elif kind == 'windows.accounts.builtin':
+            value = {(True, True): 'guest_and_admin', (True, False): 'guest',
+                     (False, True): 'admin', (False, False): 'disabled'}[(v[0], v[1])]
+        elif kind == 'windows.uac.admin_prompt':
+            value = 'uac_disabled' if not v[1] else 'silent' if v[0] == 0 else 'prompts'
+        elif kind == 'windows.defender.protection':
+            realtime, signatures = security.defender_realtime_enabled, security.defender_signature_updated
+            tamper = security.defender_tamper_protected
+            if not v[1]:
+                value = 'antivirus_disabled'  # the existing antivirus rule reports it
+            elif v[0] in _PASSIVE_MODES:
+                value = 'passive'
+            elif v[0] == 'Normal' and ok(realtime):
+                value = ('realtime_off' if realtime.value is False else
+                         'signatures_stale' if ok(signatures) and _days_before(signatures, signatures) > SIGNATURE_STALE_DAYS else
+                         'tamper_off' if ok(tamper) and tamper.value is False else 'healthy')
+        elif kind == 'windows.updates.status':
+            last, paused = security.updates_last_install, security.updates_paused_until
+            value = ('service_disabled' if v[0] == 'Disabled' else
+                     'stale' if ok(last) and _days_before(last, last) > UPDATE_STALE_DAYS else
+                     'paused' if ok(paused) and timestamp(paused.value) > timestamp(paused.observed_at) else
+                     'pending' if v[1] > 0 or v[2] else 'current')
+        if value is not None:
+            yield kind, names, value
 
 
 def import_agent_snapshot(result: AuditResult, device: Device, content: bytes,
