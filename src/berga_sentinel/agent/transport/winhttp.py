@@ -14,7 +14,7 @@ def expectation_headers(method, client_id=None, endpoint_id=None):
     if client_id is None and endpoint_id is None:
         return ''
     if method != 'POST' or client_id is None or endpoint_id is None:
-        raise ValueError('Paired expectations allowed only for snapshot POST')
+        raise ValueError('Paired expectations allowed only for POST')
     return ('X-Berga-Expected-Client: ' + canonical_uuid(client_id) + '\r\n'
             'X-Berga-Expected-Endpoint: ' + canonical_uuid(endpoint_id) + '\r\n')
 
@@ -29,10 +29,16 @@ class ProbeError(Exception):
     pass
 
 
-def validate_target(url, thumbprint, method="GET"):
-    expected = {'GET': '/lab/mtls-probe', 'POST': '/v1/snapshots'}.get(method)
-    if expected is None:
+ROUTES = {'GET': ('/lab/mtls-probe',), 'POST': ('/v1/snapshots', '/v1/network-scans')}
+
+
+def validate_target(url, thumbprint, method="GET", route=None):
+    allowed = ROUTES.get(method)
+    if allowed is None:
         raise ValueError('Unsupported method')
+    expected = allowed[0] if route is None else route
+    if expected not in allowed:
+        raise ValueError('Unsupported route')
     parsed = urlsplit(url)
     if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
             or parsed.path != expected or parsed.query or parsed.fragment
@@ -61,8 +67,8 @@ def _bind(library, name, args, result):
 
 
 def request(url: str, thumbprint: str, *, method='GET', body=b'', _binder=None,
-            expected_client_id=None, expected_endpoint_id=None):
-    host, fingerprint = validate_target(url, thumbprint, method)
+            expected_client_id=None, expected_endpoint_id=None, route=None):
+    host, fingerprint = validate_target(url, thumbprint, method, route)
     expectation = expectation_headers(method, expected_client_id, expected_endpoint_id)
     if not isinstance(body, bytes) or len(body) > 4*1024*1024 or (method == 'GET' and body):
         raise ValueError('Invalid request body')

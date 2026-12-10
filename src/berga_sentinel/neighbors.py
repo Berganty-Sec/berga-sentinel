@@ -83,8 +83,17 @@ def read_neighbor_table(scope: str) -> dict[str, tuple[str, str]]:
     return entries
 
 def probe_arp_network(scope: str, source_ipv4: str, interface_name: str = "",
-                      max_workers: int = 64) -> dict[str, tuple[str, str]]:
-    """Consulta cada endereço do enlace local usando recursos ARP nativos disponíveis."""
+                      max_workers: int = 64, rounds: int = 1, pause_seconds: float = 1.0,
+                      targets: list[str] | None = None) -> dict[str, tuple[str, str]]:
+    """Consulta cada endereço do enlace local usando recursos ARP nativos disponíveis.
+
+    Com rounds > 1, só os endereços que ainda não responderam são consultados de
+    novo, após uma pausa curta: celulares com Wi-Fi em economia de energia (Android
+    com a tela apagada) costumam perder ou atrasar a primeira pergunta ARP.
+    """
+    import time
+    if type(rounds) is not int or not 1 <= rounds <= 5 or not 0 <= pause_seconds <= 5:
+        raise ValueError("Rodadas ARP: 1 a 5, pausa de até 5 segundos.")
     network = ipaddress.ip_network(scope, strict=True)
     source = ipaddress.ip_address(source_ipv4)
     if not isinstance(source, ipaddress.IPv4Address) or source not in network:
@@ -141,22 +150,36 @@ def probe_arp_network(scope: str, source_ipv4: str, interface_name: str = "",
     else:
         raise OSError(f"Sonda ARP ativa não disponível em {platform.system()}.")
 
-    targets = [str(address) for address in network.hosts() if address != source]
+    if targets is None:
+        targets = [str(address) for address in network.hosts() if address != source]
+    else:
+        targets = [str(address) for address in targets
+                   if _in_scope(str(address), network) and str(address) != str(source)]
     LOG.info("Sonda ARP ativa iniciada: método=%s interface=%s IPv4=%s escopo=%s alvos=%d concorrência=%d",
              state, interface_name or "não informada", source, network,
              len(targets), min(max_workers, len(targets) or 1))
     found: dict[str, tuple[str, str]] = {}
-    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(targets) or 1))) as pool:
-        futures = {pool.submit(probe, address): address for address in targets}
-        for future in as_completed(futures):
-            address = futures[future]
-            try:
-                result = future.result()
-            except Exception:
-                LOG.exception("Falha na sonda ARP para %s", address)
-                continue
-            if result:
-                found[address] = result
+    remaining = list(targets)
+    for attempt in range(1, rounds + 1):
+        if not remaining:
+            break
+        if attempt > 1:
+            time.sleep(pause_seconds)
+        with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(remaining)))) as pool:
+            futures = {pool.submit(probe, address): address for address in remaining}
+            for future in as_completed(futures):
+                address = futures[future]
+                try:
+                    result = future.result()
+                except Exception:
+                    LOG.exception("Falha na sonda ARP para %s", address)
+                    continue
+                if result:
+                    found[address] = result
+        before = len(remaining)
+        remaining = [address for address in remaining if address not in found]
+        LOG.info("Sonda ARP rodada %d/%d: consultados=%d novas respostas=%d", attempt, rounds,
+                 before, before - len(remaining))
     LOG.info("Sonda ARP ativa concluída: alvos=%d respostas=%d", len(targets), len(found))
     return found
 

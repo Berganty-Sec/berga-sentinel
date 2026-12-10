@@ -32,3 +32,24 @@ class IngestionService:
                 raise UnauthorizedAgent('Incomplete authenticated binding')
             return self.repository.save_authenticated(snapshot, principal)
         return self.repository.save(snapshot)
+
+
+def prepare_network_scan(content: bytes):
+    """Parse and canonicalize an untrusted network_scan.v1 body."""
+    from ..agent.models import MAX_NETWORK_SCAN_BYTES, canonical_network_scan, strict_json
+    if not isinstance(content, bytes) or len(content) > MAX_NETWORK_SCAN_BYTES:
+        raise InvalidSnapshot('Invalid network scan')
+    try:
+        return canonical_network_scan(strict_json(content.decode('utf-8')))
+    except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+        raise InvalidSnapshot('Invalid network scan') from None
+
+
+def ingest_network_scan(repository, content: bytes, principal: AgentPrincipal):
+    from .authenticated_storage import save_network_scan
+    scan, canonical = prepare_network_scan(content)
+    if principal is None or principal.client_id is None or principal.endpoint_id is None:
+        raise UnauthorizedAgent('Incomplete authenticated binding')
+    if principal.agent_id != scan['agent_id']:
+        raise IdentityMismatch('Agent mismatch')
+    return save_network_scan(repository, scan, canonical, principal)

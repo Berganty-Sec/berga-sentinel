@@ -116,6 +116,10 @@ def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: st
     async def analyses(request: Request, client_id: str, endpoint_id: str):
         return await read(request, reader.analyses, client_id, endpoint_id)
 
+    @app.get('/dashboard/v1/clients/{client_id}/network')
+    async def network(request: Request, client_id: str):
+        return await read(request, reader.network, client_id)
+
     @app.get('/dashboard/v1/clients/{client_id}/worker')
     async def worker(request: Request, client_id: str):
         return await read(request, reader.worker, client_id, paginated=False)

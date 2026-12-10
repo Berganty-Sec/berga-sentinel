@@ -74,13 +74,15 @@ from berga_sentinel.backend.gateway_storage import initialize_gateway
 r=SQLiteSnapshotRepository(Path(DB))
 r.initialize();migrate(r);initialize_processing(r);initialize_analysis(r)
 initialize_worker(r);initialize_runner(r);initialize_operators(r);initialize_gateway(r)
+from berga_sentinel.backend.authenticated_storage import initialize_network
+initialize_network(r)
 """
     db=root/'state/backend.sqlite3'
     if not db.exists():
         subprocess.run([str(python),'-B','-c',code.replace('DB',repr(str(db)))],check=True)
         private_file(db)
     else:
-        validate="from pathlib import Path;from berga_sentinel.backend.storage import SQLiteSnapshotRepository;from berga_sentinel.backend.migrations import require_migrated;from berga_sentinel.backend.processing_storage import require_processing_schema;from berga_sentinel.backend.analysis_storage import require_analysis_schema;from berga_sentinel.backend.worker_storage import require_worker_schema;from berga_sentinel.backend.runner_storage import require_runner_schema;from berga_sentinel.backend.gateway_storage import require_gateway_schema;r=SQLiteSnapshotRepository(Path(DB));require_migrated(r);db=r._connection();c=db.__enter__();require_processing_schema(c);require_analysis_schema(c);require_worker_schema(c);require_runner_schema(c);require_gateway_schema(c);db.__exit__(None,None,None)"
+        validate="from pathlib import Path;from berga_sentinel.backend.storage import SQLiteSnapshotRepository;from berga_sentinel.backend.migrations import require_migrated;from berga_sentinel.backend.processing_storage import require_processing_schema;from berga_sentinel.backend.analysis_storage import require_analysis_schema;from berga_sentinel.backend.worker_storage import require_worker_schema;from berga_sentinel.backend.runner_storage import require_runner_schema;from berga_sentinel.backend.gateway_storage import require_gateway_schema;r=SQLiteSnapshotRepository(Path(DB));require_migrated(r);db=r._connection();c=db.__enter__();require_processing_schema(c);require_analysis_schema(c);require_worker_schema(c);require_runner_schema(c);require_gateway_schema(c);db.__exit__(None,None,None);from berga_sentinel.backend.authenticated_storage import initialize_network;initialize_network(r)"
         subprocess.run([str(python),'-B','-c',validate.replace('DB',repr(str(db)))],check=True)
 def prepare_server_units(root,release):
     import pwd

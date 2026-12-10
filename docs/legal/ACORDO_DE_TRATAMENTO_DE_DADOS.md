@@ -1,6 +1,6 @@
 # Acordo de Tratamento de Dados Pessoais (Anexo à Licença) — Berga Sentinel
 
-> Versão 1.0 (dezembro de 2026). Texto revisado com base na legislação
+> Versão 1.1 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor). Texto revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). Aplica-se somente quando o Licenciante hospeda ou
 > opera o servidor do Sentinel, ou acessa os dados do Cliente para suporte
@@ -60,12 +60,21 @@ sigilo e em ambiente controlado, por 6 meses, como pede o art. 15 da Lei nº
 2.4. **Não são coletados:** documentos, arquivos pessoais, conteúdo de e-mails
 ou mensagens, histórico de navegação, cookies, senhas, capturas de tela,
 teclas digitadas, localização, número de série de discos, endereços IP e MAC
-dos Endpoints, contas de usuário do Windows nem lista de programas instalados.
+dos Endpoints pelo agente, contas de usuário do Windows nem lista de programas
+instalados.
 Dados pessoais sensíveis (art. 5º, II, da LGPD) não são tratados.
 
 2.5. O auditor de rede, quando usado, registra IP, MAC, fabricante, nome e
-portas abertas dos dispositivos da rede auditada. Esses dados ficam no
-computador do auditor e nos relatórios entregues ao Cliente, não no servidor.
+portas abertas dos dispositivos da rede auditada, inclusive celulares e
+dispositivos de visitantes. O nome vem do DNS reverso ou do nome que o próprio
+dispositivo anuncia na rede local (NetBIOS ou mDNS), só em redes privadas e sem
+login. Esses dados ficam no computador do auditor e nos
+relatórios entregues ao Cliente. Se o Cliente ligar o envio ao servidor, cada
+varredura concluída também é enviada ao servidor pela identidade mTLS do agente
+instalado no computador do auditor e mostrada na aba "Rede" do painel. O
+servidor só aceita redes privadas (RFC 1918) e não guarda conteúdo, credenciais
+nem respostas dos serviços. O Cliente garante que tem autorização para varrer a
+rede (art. 154-A do Código Penal) e que informou os usuários e visitantes.
 
 ## 3. Finalidade
 
@@ -97,7 +106,9 @@ i) registro das operações de tratamento que realiza em nome do Controlador
 O snapshot mais recente de cada Endpoint é mantido enquanto o Endpoint estiver
 ativo, para o painel mostrar o estado atual. Quando um Endpoint é desativado ou
 o Cliente pede a eliminação, o Operador elimina todos os dados desse Endpoint,
-inclusive o último snapshot, em até [30] dias.
+inclusive o último snapshot, em até [30] dias. As varreduras de rede seguem o
+mesmo prazo, guardando a mais recente de cada Cliente e no máximo 100 por
+Cliente; elas são eliminadas junto com o Endpoint que as enviou.
 
 5.2. Backups seguem o mesmo prazo, mais no máximo [30] dias de rotação.
 

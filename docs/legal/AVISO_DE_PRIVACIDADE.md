@@ -1,6 +1,6 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> Versão 1.0 (dezembro de 2026). Modelo revisado com base na legislação
+> Versão 1.1 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor). Modelo revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
 > usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
@@ -57,15 +57,25 @@ informação pode identificar você.
 [Se a Empresa usa o auditor de rede do Sentinel: periodicamente a equipe de TI
 faz uma varredura autorizada da rede da Empresa, que registra endereço IP,
 endereço MAC, fabricante da placa de rede, nome e portas abertas dos
-dispositivos conectados, inclusive celulares ligados ao Wi-Fi da Empresa. Esses
-dados ficam no computador da equipe de TI e nos relatórios internos.]
+dispositivos conectados, inclusive celulares ligados ao Wi-Fi da Empresa. O
+nome de um celular pode conter o nome do dono (por exemplo, "iPhone de Ana").
+O nome vem do DNS da rede ou do nome que o próprio aparelho anuncia na rede
+local (NetBIOS ou mDNS), perguntado diretamente a ele.
+A varredura não acessa o conteúdo dos dispositivos, não tenta senhas e não
+altera nada neles. Esses dados ficam no computador da equipe de TI, nos
+relatórios internos e[, com o envio ao servidor ligado,] no servidor do
+Sentinel da Empresa, visíveis só à equipe de TI autorizada no painel e
+apagados pelo mesmo prazo de retenção abaixo (a varredura mais recente fica
+até ser substituída). Se a Empresa oferece Wi-Fi a visitantes, este aviso
+também é mostrado a eles.]
 
 ## O que NÃO é coletado
 
 Documentos e arquivos, e-mails, mensagens, sites visitados, cookies, senhas,
 teclas digitadas, capturas de tela, câmera, microfone, localização, conta de
 usuário do Windows, lista de programas instalados e endereços IP e MAC do
-computador (pelo agente).
+computador (pelo agente; a varredura de rede acima, se usada, registra IP e MAC
+dos dispositivos da rede).
 
 ## Base legal
 

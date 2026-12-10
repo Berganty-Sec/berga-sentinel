@@ -296,7 +296,7 @@ class ProcessingTests(unittest.TestCase):
         self.persist()
         self.processor.process(self.principal, self.item.snapshot_id)
         app = create_authenticated_app(self.database, 'c' * 64, {self.principal.subject: 'client-a'})
-        self.assertEqual({route.path for route in app.routes}, {'/v1/snapshots', '/lab/mtls-probe'})
+        self.assertEqual({route.path for route in app.routes}, {'/v1/snapshots', '/v1/network-scans', '/lab/mtls-probe'})
 
     def test_groups_left_out_by_the_agent_policy_do_not_make_collection_partial(self):
         omitted = CollectedField(None, self.item.inventory.ram_total_bytes.observed_at,

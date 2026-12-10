@@ -161,13 +161,35 @@ class AgentRunner:
         return count
 
 
+def send_network_scan_file(config_path,audit_path,*,requester=None):
+    """Send one completed network auditor scan (auditoria-completa.json) with this agent's mTLS identity."""
+    from .delivery import send_network_scan
+    settings=load_settings(config_path)
+    path=_local_path(audit_path)
+    if not path.is_file() or path.stat().st_size>64*1024*1024:raise ValueError('Audit result file required')
+    return send_network_scan(settings.delivery,strict_json(path.read_bytes().decode('utf-8-sig')),requester=requester)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',type=Path,required=True)
     parser.add_argument('--check-config',action='store_true')
     parser.add_argument('--cycles',type=int)
     parser.add_argument('--stop-file',type=Path)
+    parser.add_argument('--send-network-scan',type=Path,metavar='AUDITORIA_COMPLETA_JSON',
+        help='Send one completed network auditor scan over this agent identity, then exit (no collection)')
     args=parser.parse_args(argv)
+    if args.send_network_scan is not None:
+        from .transport.https import DeliveryError
+        if args.check_config or args.cycles is not None or args.stop_file is not None:
+            parser.error('--send-network-scan cannot be combined with collection options')
+        try:
+            receipt=send_network_scan_file(args.config,args.send_network_scan)
+        except DeliveryError as error:
+            print(json.dumps({'event':'network_scan_not_sent','error':str(error),'retryable':error.retryable}));return 1
+        except Exception:
+            print(json.dumps({'event':'network_scan_not_sent','error':'invalid_configuration_or_audit'}));return 1
+        print(json.dumps({'event':'network_scan_sent',**receipt}));return 0
     try:
         runner=AgentRunner(load_settings(args.config));runner.gate()
         if args.check_config:

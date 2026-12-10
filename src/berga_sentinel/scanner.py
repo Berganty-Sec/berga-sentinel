@@ -17,6 +17,7 @@ from .service_catalog import COMMON_PORTS
 
 LOG = logging.getLogger(__name__)
 MAX_ADDRESSES = 256
+ARP_ROUNDS = 3  # rodadas iniciais de ARP ativo; só reconsulta quem não respondeu
 MAX_CONCURRENT_TCP = 192
 MAX_CONCURRENT_PER_HOST = 6
 MAX_CONCURRENT_PINGS = 32
@@ -105,6 +106,161 @@ async def _resolve_hostname(ip: str, timeout: float = DNS_TIMEOUT) -> str:
     except (OSError, socket.herror, asyncio.TimeoutError):
         return "Não identificado"
 
+
+# Nomes anunciados na rede local: só perguntas unicast ao próprio aparelho, sem
+# login, sem varredura de portas extra e só dentro de redes privadas RFC 1918.
+LOCAL_NAME_NETWORKS = tuple(ipaddress.ip_network(net) for net in
+                            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+NETBIOS_PORT = 137
+MDNS_PORT = 5353
+_NAME_TEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._'()-]{0,62}$")
+
+
+def _local_name_allowed(ip: str) -> bool:
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return address.version == 4 and any(address in net for net in LOCAL_NAME_NETWORKS)
+
+
+def _clean_local_name(name: str) -> str | None:
+    name = name.strip().strip(".")
+    if name.lower().endswith(".local"):
+        name = name[:-6]
+    return name if _NAME_TEXT.match(name) else None
+
+
+def netbios_status_query(transaction_id: int) -> bytes:
+    """Pergunta NBSTAT (RFC 1002 4.2.17) pelo nome curinga '*'."""
+    encoded = b"".join(bytes((0x41 + (c >> 4), 0x41 + (c & 0x0F))) for c in b"*" + b"\0" * 15)
+    return (transaction_id.to_bytes(2, "big") + b"\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+            + b"\x20" + encoded + b"\x00" + b"\x00\x21\x00\x01")
+
+
+def parse_netbios_status(data: bytes, transaction_id: int) -> str | None:
+    """Devolve o nome de estação (sufixo 0x00, não grupo) de uma resposta NBSTAT."""
+    try:
+        if len(data) < 57 or int.from_bytes(data[:2], "big") != transaction_id or not data[2] & 0x80:
+            return None
+        offset = 12 + 34  # cabeçalho + nome codificado (32 bytes + tamanho + zero)
+        if int.from_bytes(data[offset:offset + 2], "big") != 0x21:
+            return None
+        offset += 10  # tipo, classe, TTL e RDLENGTH
+        count = data[offset]
+        offset += 1
+        for _ in range(count):
+            entry = data[offset:offset + 18]
+            if len(entry) < 18:
+                return None
+            offset += 18
+            suffix, flags = entry[15], int.from_bytes(entry[16:18], "big")
+            if suffix == 0x00 and not flags & 0x8000:
+                return _clean_local_name(entry[:15].decode("ascii", "replace"))
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
+def _dns_name(labels: str) -> bytes:
+    return b"".join(len(part).to_bytes(1, "big") + part.encode("ascii")
+                    for part in labels.split(".") if part) + b"\x00"
+
+
+def mdns_reverse_query(ip: str, transaction_id: int) -> bytes:
+    """Pergunta PTR reversa unicast (RFC 6762 6.7) com o bit QU."""
+    reverse = ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
+    return (transaction_id.to_bytes(2, "big") + b"\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+            + _dns_name(reverse) + b"\x00\x0c\x80\x01")
+
+
+def _read_dns_name(data: bytes, offset: int, depth: int = 0) -> tuple[str, int]:
+    labels = []
+    while True:
+        if depth > 10 or offset >= len(data):
+            raise ValueError("nome DNS inválido")
+        length = data[offset]
+        if length & 0xC0 == 0xC0:
+            pointer = int.from_bytes(data[offset:offset + 2], "big") & 0x3FFF
+            name, _ = _read_dns_name(data, pointer, depth + 1)
+            labels.append(name)
+            return ".".join(label for label in labels if label), offset + 2
+        offset += 1
+        if length == 0:
+            return ".".join(labels), offset
+        labels.append(data[offset:offset + length].decode("ascii", "replace"))
+        offset += length
+
+
+def parse_mdns_reverse(data: bytes, ip: str) -> str | None:
+    """Lê o primeiro PTR da resposta que aponta para o endereço perguntado."""
+    try:
+        if len(data) < 12 or not data[2] & 0x80:
+            return None
+        questions, answers = int.from_bytes(data[4:6], "big"), int.from_bytes(data[6:8], "big")
+        offset = 12
+        for _ in range(questions):
+            _, offset = _read_dns_name(data, offset)
+            offset += 4
+        expected = ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
+        for _ in range(answers):
+            owner, offset = _read_dns_name(data, offset)
+            record_type = int.from_bytes(data[offset:offset + 2], "big")
+            length = int.from_bytes(data[offset + 8:offset + 10], "big")
+            offset += 10
+            if record_type == 0x0C and owner.lower() == expected:
+                target, _ = _read_dns_name(data, offset)
+                return _clean_local_name(target)
+            offset += length
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
+def _udp_question(ip: str, port: int, packet: bytes, timeout: float) -> bytes:
+    """Envia uma pergunta UDP unicast e aceita só a resposta vinda do próprio aparelho."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.sendto(packet, (ip, port))
+        deadline = timeout
+        while deadline > 0:
+            data, source = sock.recvfrom(2048)
+            if source[0] == ip:
+                return data
+            deadline -= 0.1
+    return b""
+
+
+async def _ask(ip: str, port: int, packet: bytes, timeout: float) -> bytes:
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_udp_question, ip, port, packet, timeout),
+                                      timeout=timeout + 0.5)
+    except (OSError, asyncio.TimeoutError):
+        return b""
+
+
+async def _resolve_local_name(ip: str, timeout: float = DNS_TIMEOUT) -> tuple[str, str]:
+    """NetBIOS e depois mDNS; devolve (nome, método) ou ('Não identificado', '')."""
+    if not _local_name_allowed(ip):
+        return "Não identificado", ""
+    transaction_id = int.from_bytes(socket.inet_aton(ip)[2:], "big") or 1
+    name = parse_netbios_status(await _ask(ip, NETBIOS_PORT, netbios_status_query(transaction_id), timeout),
+                                transaction_id)
+    if name:
+        return name, "NetBIOS"
+    name = parse_mdns_reverse(await _ask(ip, MDNS_PORT, mdns_reverse_query(ip, transaction_id), timeout), ip)
+    if name:
+        return name, "mDNS"
+    return "Não identificado", ""
+
+
+async def _resolve_name(ip: str, timeout: float = DNS_TIMEOUT) -> tuple[str, str]:
+    """DNS reverso primeiro; se não houver nome, pergunta o nome anunciado na rede local."""
+    hostname = await _resolve_hostname(ip, timeout)
+    if hostname != "Não identificado":
+        return hostname, "DNS reverso"
+    return await _resolve_local_name(ip, timeout)
+
 async def _probe_host(ip: str, global_limit: asyncio.Semaphore, ping_limit: asyncio.Semaphore,
                       host_limit: asyncio.Semaphore,
                       config: SentinelConfig = DEFAULT_CONFIG) -> ScanObservation:
@@ -127,14 +283,16 @@ async def _probe_host(ip: str, global_limit: asyncio.Semaphore, ping_limit: asyn
         if isinstance(outcome, Exception):
             LOG.warning("Falha de sonda em %s:%d: %s", ip, port, outcome)
     active, os_hint, ttl, icmp_timeout = await ping_task
-    hostname = await _resolve_hostname(ip, config.scan.dns_timeout_seconds) if active or opened else "Não identificado"
+    hostname, hostname_source = (await _resolve_name(ip, config.scan.dns_timeout_seconds)
+                                 if active or opened else ("Não identificado", ""))
     if active or opened:
-        LOG.info("Resolução reversa de %s: %s", ip, hostname)
+        LOG.info("Resolução de nome de %s: %s (%s)", ip, hostname, hostname_source or "sem nome")
     methods = (["ICMP"] if active else [])
     if tcp_responsive:
         methods.append("TCP")
     return ScanObservation(ip=ip, icmp_reachable=active, operating_system_hint=os_hint,
-                           ttl=ttl, hostname=hostname, open_ports=opened,
+                           ttl=ttl, hostname=hostname, hostname_source=hostname_source,
+                           open_ports=opened,
                            tcp_ports_attempted=sorted(ports), discovery_methods=methods,
                            icmp_timeout=icmp_timeout, tcp_timeouts=tcp_timeouts)
 
@@ -186,7 +344,7 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
         try:
             active_neighbors = await asyncio.to_thread(
                 probe_arp_network, str(network), network_profile.ipv4, network_profile.name,
-                scan_config.arp_workers)
+                scan_config.arp_workers, ARP_ROUNDS)
             initial_neighbors.update(active_neighbors)
         except (OSError, ValueError, RuntimeError) as exc:
             snapshot.discovery_errors.append(f"ARP ativo: {type(exc).__name__}: {exc}")
@@ -261,6 +419,39 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
         snapshot.notes.append("Auditoria cancelada pelo operador; resultados parciais não representam cobertura completa do escopo.")
 
     snapshot.observations.sort(key=lambda item: ipaddress.ip_address(item.ip))
+    # Segunda chance ARP no fim: o ping e as conexões TCP podem ter acordado o
+    # Wi-Fi de um celular que não respondeu às rodadas iniciais.
+    silent = [item.ip for item in snapshot.observations
+              if item.ip not in active_neighbors and not item.discovery_methods and not item.icmp_reachable]
+    if (silent and not cancelled and network_profile and network_profile.network == network
+            and platform.system().lower() in {"windows", "linux"}):
+        try:
+            late = await asyncio.to_thread(probe_arp_network, str(network), network_profile.ipv4,
+                                           network_profile.name, scan_config.arp_workers, 2, 1.0, silent)
+            active_neighbors.update(late)
+            initial_neighbors.update(late)
+            if late:
+                LOG.info("Sonda ARP final encontrou %d host(s) que não tinham respondido", len(late))
+        except (OSError, ValueError, RuntimeError) as exc:
+            snapshot.discovery_errors.append(f"ARP final: {type(exc).__name__}: {exc}")
+    # Quem só está no cache ARP ganha mais duas chances de ICMP com prazo maior:
+    # Wi-Fi em economia de energia responde ao primeiro ping com atraso.
+    cached = [item for item in snapshot.observations
+              if item.ip in initial_neighbors and item.ip not in active_neighbors and not item.icmp_reachable]
+    if cached and not cancelled:
+        retry_timeout = max(1.5, scan_config.icmp_timeout_seconds)
+
+        async def ping_again(item: ScanObservation):
+            for _ in range(2):
+                active, os_hint, ttl, _timeout = await _ping(item.ip, ping_limit, retry_timeout)
+                if active:
+                    item.icmp_reachable, item.operating_system_hint, item.ttl = True, os_hint, ttl
+                    if "ICMP" not in item.discovery_methods:
+                        item.discovery_methods.append("ICMP")
+                    return
+        await asyncio.gather(*(ping_again(item) for item in cached))
+        LOG.info("Nova tentativa ICMP para %d entrada(s) só no cache: %d responderam", len(cached),
+                 sum(item.icmp_reachable for item in cached))
     LOG.info("Enriquecendo inventário com tabela local de vizinhos após ICMP/TCP")
     neighbor_map = dict(initial_neighbors)
     if not cancelled:
@@ -290,7 +481,8 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
     dns_limit = asyncio.Semaphore(scan_config.dns_workers)
     async def resolve_arp_hostname(observation: ScanObservation, ip: str):
         async with dns_limit:
-            observation.hostname = await _resolve_hostname(ip, scan_config.dns_timeout_seconds)
+            observation.hostname, observation.hostname_source = await _resolve_name(
+                ip, scan_config.dns_timeout_seconds)
     if hostname_lookups and not cancelled:
         await asyncio.gather(*(resolve_arp_hostname(observation, ip)
                                for observation, ip in hostname_lookups))
