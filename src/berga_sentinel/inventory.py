@@ -4,12 +4,15 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from .models import AuditResult, Device, ScanObservation, ScanSnapshot
+from .fingerprints import is_private_mac
 from .oui import lookup_vendor
 
 def build_inventory(snapshot: ScanSnapshot, audit_id: str | None = None) -> AuditResult:
     """Consolida evidências ARP/ICMP/TCP por IP e envia cada host uma vez ao pipeline."""
     def to_device(item: ScanObservation) -> Device:
         vendor = lookup_vendor(item.mac_address) if item.mac_address != "Não identificado" else "Não identificado"
+        if item.mac_address != "Não identificado" and is_private_mac(item.mac_address):
+            vendor = "MAC privado (aleatório)"
         mac_method = ("ARP ativo" if "ARP" in item.discovery_methods else
                       f"Tabela local de vizinhos ({item.mac_state})" if item.mac_address != "Não identificado" else "")
         provenance = {
@@ -17,8 +20,9 @@ def build_inventory(snapshot: ScanSnapshot, audit_id: str | None = None) -> Audi
                    "confidence": 1.0},
         }
         if item.hostname != "Não identificado":
-            provenance["hostname"] = {"method": "DNS reverso", "observed_at": item.observed_at,
-                                      "confidence": 0.65}
+            provenance["hostname"] = {"method": item.hostname_source or "DNS reverso",
+                                      "observed_at": item.observed_at,
+                                      "confidence": 0.65 if item.hostname_source in ("", "DNS reverso") else 0.8}
         if item.mac_address != "Não identificado":
             provenance["mac_address"] = {"method": mac_method, "observed_at": item.observed_at,
                                          "confidence": 0.99 if "ARP" in item.discovery_methods else 0.65}

@@ -1,6 +1,7 @@
 # Documentos legais do Berga Sentinel
 
-> **Situação: versão 1.0, revisada sem advogado.** Em dezembro de 2026 o dono do
+> **Situação: versão 1.1, revisada sem advogado.** A 1.1 (09/12/2026) cobre o
+> envio opcional da varredura do auditor de rede ao servidor. Em dezembro de 2026 o dono do
 > projeto decidiu não contratar advogado. Os textos foram revisados pelo Claude
 > (assistente de IA) contra a legislação e as normas da ANPD vigentes em
 > 09/12/2026, listadas abaixo, e contra o que o código faz na versão 0.2.0rc1.
@@ -67,7 +68,15 @@
     § 1º, do CPC, Lei 14.879/2024).
 11. **Auditor de rede:** varredura só de rede autorizada (art. 154-A do Código
     Penal); o aviso de privacidade tem um trecho opcional porque o auditor
-    registra IP e MAC de dispositivos, inclusive celulares no Wi-Fi.
+    registra IP, MAC e nome de dispositivos, inclusive celulares no Wi-Fi (o
+    nome vem do DNS reverso ou do que o aparelho anuncia por NetBIOS ou mDNS,
+    perguntado só a ele e só em rede privada). Desde a
+    1.1 o cliente pode ligar o envio da varredura ao servidor (`[server]` no
+    `berga-sentinel.toml`): IP e MAC passam a ficar no servidor, com a mesma
+    retenção e a mesma permissão de inventário no painel. MAC e nome de
+    dispositivo de pessoa identificável são dados pessoais (art. 5º, I, da
+    LGPD); a base continua o legítimo interesse em segurança de rede, com aviso
+    a usuários e visitantes do Wi-Fi e o teste de balanceamento preenchido.
 
 ## Riscos residuais
 

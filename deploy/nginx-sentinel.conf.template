@@ -1,6 +1,6 @@
 # Production NGINX for Berga Sentinel. Install in /etc/nginx/conf.d/ (http context).
 # Three names on one address, chosen by SNI:
-#   __AGENT_NAME__  agents only, mTLS required, POST /v1/snapshots to the ingestion UDS
+#   __AGENT_NAME__  agents only, mTLS required, POST /v1/snapshots and /v1/network-scans to the ingestion UDS
 #   __PANEL_NAME__  operators' dashboard, proxied to the gateway on loopback (HTTPS)
 #   __IDP_NAME__    the OIDC provider (Keycloak) on loopback
 # The agent block is default_server: a client without the right SNI gets mTLS and 404.
@@ -30,6 +30,31 @@ server {
         if ($host != __AGENT_NAME__) { return 403; }
         limit_except POST { deny all; }
         client_max_body_size 4m;
+        limit_req zone=berga_agents burst=5 nodelay;
+        proxy_pass http://unix:/run/berga-ingest/ingestion.sock:;
+        proxy_pass_request_headers off;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
+        include /etc/berga-sentinel/proxy-identity.conf;
+        proxy_set_header Host __AGENT_NAME__;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Content-Encoding $http_content_encoding;
+        # Untrusted client expectations, NOT the authenticated identity.
+        proxy_set_header X-Berga-Expected-Client $http_x_berga_expected_client;
+        proxy_set_header X-Berga-Expected-Endpoint $http_x_berga_expected_endpoint;
+        proxy_set_header X-Berga-Lab-Verify $ssl_client_verify;
+        proxy_set_header X-Berga-Lab-Cert $ssl_client_escaped_cert;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        proxy_next_upstream off;
+    }
+
+    # Network auditor scans (network_scan.v1): same mTLS identity and ingestion socket.
+    location = /v1/network-scans {
+        if ($host != __AGENT_NAME__) { return 403; }
+        limit_except POST { deny all; }
+        client_max_body_size 1m;
         limit_req zone=berga_agents burst=5 nodelay;
         proxy_pass http://unix:/run/berga-ingest/ingestion.sock:;
         proxy_pass_request_headers off;

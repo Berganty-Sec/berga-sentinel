@@ -1,6 +1,6 @@
 # Teste de balanceamento do legítimo interesse — Berga Sentinel (modelo)
 
-> Versão 1.0 (dezembro de 2026), **sem revisão de advogado** (veja
+> Versão 1.1 (dezembro de 2026; 1.1 inclui a varredura de rede no servidor), **sem revisão de advogado** (veja
 > [README.md](README.md)). Modelo para a empresa cliente preencher, assinar e
 > guardar antes de instalar o agente. Segue as três fases do Guia Orientativo
 > sobre Legítimo Interesse da ANPD (fevereiro de 2024): finalidade, necessidade,
@@ -36,4 +36,5 @@
 | Há dados sensíveis, de crianças ou adolescentes? | Não. (Se houver, o legítimo interesse não pode ser usado.) |
 | Riscos ao titular | Baixos: o nome do computador pode identificar o usuário; os dados não são usados para avaliar desempenho. |
 | Salvaguardas | Aviso de privacidade prévio; agente somente leitura; mTLS; fila cifrada; acesso só da TI com login individual; retenção automática; canal para o titular se opor. |
+| Varredura de rede (se usada) | [Sim/Não; envio ao servidor sim/não.] Registra IP, MAC, fabricante, nome e portas abertas dos dispositivos da rede, inclusive celulares e visitantes no Wi-Fi. Necessária para achar dispositivos desconhecidos ou expostos. Não acessa conteúdo nem tenta senhas; só rede privada autorizada; mesma retenção; aviso também a visitantes. Risco: o nome do celular pode conter o nome do dono. |
 | Conclusão | [O interesse prevalece / não prevalece], assinado por [NOME]. |

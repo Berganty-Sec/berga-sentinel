@@ -90,6 +90,7 @@ class ScanObservation:
     operating_system_hint: str = "Não identificado"
     ttl: int | None = None
     hostname: str = "Não identificado"
+    hostname_source: str = ""
     mac_address: str = "Não identificado"
     mac_state: str = ""
     open_ports: list[int] = field(default_factory=list)

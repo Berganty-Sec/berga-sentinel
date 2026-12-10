@@ -99,6 +99,26 @@ class ReportConfig:
 
 
 @dataclass(frozen=True)
+class ServerConfig:
+    """Optional upload of completed scans to the Sentinel server (network_scan.v1).
+
+    Uses the agent installed on this computer: its runner configuration (agent.json)
+    supplies the server address, the mTLS certificate and the authorization dates.
+    """
+
+    agent_config: str = ""
+    send_after_scan: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.agent_config, str) or len(self.agent_config) > 1024:
+            raise ValueError("agent_config deve ser o caminho do agent.json.")
+        if not isinstance(self.send_after_scan, bool):
+            raise ValueError("send_after_scan deve ser true ou false.")
+        if self.send_after_scan and not Path(self.agent_config).is_absolute():
+            raise ValueError("send_after_scan exige agent_config com caminho absoluto do agent.json.")
+
+
+@dataclass(frozen=True)
 class SentinelConfig:
     """Application configuration loaded from trusted local TOML or defaults."""
 
@@ -106,6 +126,7 @@ class SentinelConfig:
     rules: RuleConfig = field(default_factory=RuleConfig)
     reports: ReportConfig = field(default_factory=ReportConfig)
     log_level: str = "INFO"
+    server: ServerConfig = field(default_factory=ServerConfig)
 
     def __post_init__(self) -> None:
         if not isinstance(self.log_level, str) or self.log_level.upper() not in {
@@ -125,8 +146,8 @@ def load_config(path: Path | None = None) -> SentinelConfig:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"Não foi possível ler a configuração {path}: {exc}") from exc
-    if not isinstance(raw, dict) or set(raw) - {"scan", "rules", "reports", "logging"}:
-        raise ValueError("Seções TOML aceitas: scan, rules, reports e logging.")
+    if not isinstance(raw, dict) or set(raw) - {"scan", "rules", "reports", "logging", "server"}:
+        raise ValueError("Seções TOML aceitas: scan, rules, reports, logging e server.")
     scan_values = _section(raw, "scan", {
         "connect_timeout_seconds", "icmp_timeout_seconds", "dns_timeout_seconds",
         "fingerprint_timeout_seconds", "max_hosts", "host_workers",
@@ -136,6 +157,7 @@ def load_config(path: Path | None = None) -> SentinelConfig:
     rule_values = _section(raw, "rules", {"severity_thresholds", "enabled_rule_ids"})
     report_values = _section(raw, "reports", {"formats", "profiles"})
     logging_values = _section(raw, "logging", {"level"})
+    server_values = _section(raw, "server", {"agent_config", "send_after_scan"})
     for values, keys in ((scan_values, ("ports",)),
                          (rule_values, ("severity_thresholds", "enabled_rule_ids")),
                          (report_values, ("formats", "profiles"))):
@@ -151,6 +173,7 @@ def load_config(path: Path | None = None) -> SentinelConfig:
             rules=RuleConfig(**rule_values),
             reports=ReportConfig(**report_values),
             log_level=str(logging_values.get("level", "INFO")).upper(),
+            server=ServerConfig(**server_values),
         )
     except (TypeError, AttributeError) as exc:
         raise ValueError(f"Configuração TOML com tipo inválido: {exc}") from exc

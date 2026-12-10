@@ -100,6 +100,7 @@ Third-party licences shipped with the packages are listed in
 - Findings with evidence, remediation recommendations, and heuristic prioritization based on confidence and context.
 - Technical, operational, and client-friendly HTML/PDF reports, plus CSV inventories and complete JSON data.
 - Technical logs and a readable audit summary.
+- Optional upload of each completed scan to the Sentinel server over the local agent's mTLS identity, shown in the dashboard's "Rede" tab (`[server]` in `berga-sentinel.toml`; see `docs/INSTALLATION_OPERATIONS.md`).
 - Bounded host/TCP/ICMP/DNS/ARP/fingerprint concurrency, configurable timeouts, and cooperative cancellation.
 - Collection timestamps and per-field provenance in the inventory, plus a local audit history and comparison report.
 

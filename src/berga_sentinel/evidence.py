@@ -27,8 +27,14 @@ def collect_network_evidence(result: AuditResult, snapshot: ScanSnapshot,
             ))
         if observation.hostname != "Não identificado":
             device.evidence.append(Evidence(
-                kind="dns.reverse_name", value=observation.hostname,
-                source="Resolução DNS reversa", confidence=0.65, host_ip=observation.ip,
+                kind={"NetBIOS": "netbios.name", "mDNS": "mdns.name"}.get(
+                    observation.hostname_source, "dns.reverse_name"),
+                value=observation.hostname,
+                source={"NetBIOS": "Nome NetBIOS anunciado pelo aparelho",
+                        "mDNS": "Nome mDNS anunciado pelo aparelho"}.get(
+                    observation.hostname_source, "Resolução DNS reversa"),
+                confidence=0.65 if observation.hostname_source in ("", "DNS reverso") else 0.8,
+                host_ip=observation.ip,
             ))
         if observation.mac_address != "Não identificado":
             device.evidence.append(Evidence(
