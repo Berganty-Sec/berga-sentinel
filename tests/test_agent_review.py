@@ -16,7 +16,7 @@ from berga_sentinel.agent.collectors.windows import build_command, WindowsCollec
 from berga_sentinel.agent.config import AgentConfig
 from berga_sentinel.agent.doctor import doctor, privileges
 from berga_sentinel.agent.local_storage import load_or_create_identity, publish_exclusive
-from berga_sentinel.agent.models import AgentSnapshot, CollectionStatus as Status, MAX_SERVICES
+from berga_sentinel.agent.models import AgentSnapshot, CollectionStatus as Status, HARDENING_FIELDS, MAX_SERVICES
 from berga_sentinel.agent.runtime import collect_snapshot
 from berga_sentinel.agent.validation import SnapshotValidationPolicy, validate_for_import
 from berga_sentinel.agent_evidence import EndpointBinding, associate_endpoint, agent_snapshot_to_evidence, import_agent_snapshot
@@ -273,8 +273,12 @@ class CoreAdapterTests(unittest.TestCase):
         self.assertEqual(original.observed_at, self.snapshot.security.defender_enabled.observed_at)
         evaluate_rules(self.result)
         classify_risks(self.result)
-        self.assertEqual(len(self.device.findings), 1)  # Only observed disabled Public firewall.
-        self.assertGreater(self.device.findings[0].risk_score, 0)
+        # Observed disabled Public firewall plus the fixture's unsafe hardening controls.
+        self.assertEqual({f.rule_id for f in self.device.findings}, {
+            'posture.windows_firewall_disabled_profiles', 'posture.windows_bitlocker_system_drive',
+            'posture.windows_remote_desktop_exposure', 'posture.windows_updates_status',
+            'posture.windows_defender_protection'})
+        self.assertTrue(all(f.risk_score > 0 and f.recommendation for f in self.device.findings))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             write_html(self.result, path / 'report.html', 'developer')
@@ -293,6 +297,9 @@ class CoreAdapterTests(unittest.TestCase):
                     error='timeout' if status == Status.COLLECTION_FAILED else None)
             for profile in data['security']['firewall_profiles']:
                 profile['enabled'].update(value=None, status=status.value,
+                    error='timeout' if status == Status.COLLECTION_FAILED else None)
+            for field in HARDENING_FIELDS:
+                data['security'][field].update(value=None, status=status.value,
                     error='timeout' if status == Status.COLLECTION_FAILED else None)
             result = AuditResult('198.51.100.0/24', devices=[Device('198.51.100.25')])
             evidence = import_agent_snapshot(result, result.devices[0], json.dumps(data).encode(), self.binding, verified_local_source=True)

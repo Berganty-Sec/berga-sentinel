@@ -19,6 +19,26 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   Guias `docs/GUIA_INSTALACAO_SERVIDOR.md` (instalação rápida) e
   `docs/GUIA_INSTALACAO_AGENTE.md`; laboratórios no CI
   `tests/server_install_lab.py` e `tests/agent_msi_windows_lab.py`.
+- Achados e alertas dos controles do Windows: BitLocker, Secure Boot, Área de
+  Trabalho Remota (com e sem NLA), SMBv1, contas internas, nível do UAC, saúde
+  do Defender (tempo real, assinaturas, adulteração, modo passivo) e Windows
+  Update (serviço desativado, mais de 35 dias sem instalar, pausado, pendências)
+  viram achados com gravidade e recomendação em português, entram na lista de
+  prioridades do painel e nos alertas por e-mail e webhook (que agora levam a
+  recomendação). Cada cartão da aba Segurança mostra o resultado da regra e a
+  gravidade. Nova versão de regras: o worker reanalisa o snapshot mais recente;
+  análises antigas continuam legíveis com o escopo que tinham.
+- Relatório de segurança em PDF por cliente: botão "Relatório PDF" no topo do
+  painel (nome da empresa na capa é opcional). O servidor gera um PDF A4 com
+  capa e indicadores, resumo executivo com os principais pontos de atenção e
+  recomendações, matriz dos 9 controles por computador, uma seção por
+  computador (Windows, hardware, discos, controles com detalhes e achados) e a
+  última varredura da rede com online/offline. Rota
+  `GET /dashboard/v1/clients/{id}/report` (exige `endpoints:read`,
+  `inventory:read` e `analyses:read`), lida pelas mesmas consultas autorizadas
+  do painel; datas no fuso de quem baixa. A leitura dos cartões é a mesma do
+  painel, conferida por `tests/fixtures/security_controls_parity.json` nos
+  testes Python e JavaScript.
 - Login do painel: quem passa do tempo, recarrega a página de retorno ou é
   recusado vê uma página simples "O login não foi concluído" com o link
   "Entrar de novo", em vez do JSON `authentication_required`. O tempo para

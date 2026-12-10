@@ -132,6 +132,7 @@ SPRINT5_FILES = HISTORICAL_FILES + (
     'src/berga_sentinel/backend/operator_storage.py',
     'src/berga_sentinel/backend/dashboard_api.py',
     'src/berga_sentinel/backend/dashboard_queries.py',
+    'src/berga_sentinel/backend/dashboard_report.py',
     'src/berga_sentinel/backend/dashboard_storage.py',
     'src/berga_sentinel/backend/runner.py',
     'src/berga_sentinel/backend/runner_storage.py',

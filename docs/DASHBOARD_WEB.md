@@ -69,3 +69,28 @@ daquele endpoint; não é ping e não prova que a máquina está ligada.
 `agent_interval_seconds` (60..86400, padrão 900) fica em `gateway.json` e deve ser
 igual ao `interval_seconds` configurado no runner dos agentes daquele ambiente.
 Endpoints desativados aparecem como "Registro desativado" e ficam fora do resumo.
+
+## Relatório em PDF por cliente
+
+O botão **Relatório PDF** (topo de todas as telas) abre um pequeno formulário com o
+nome da empresa para a capa (opcional, até 80 caracteres, guardado só na memória da
+aba) e baixa o arquivo `relatorio-seguranca-<empresa>-<AAAAMMDD>.pdf`.
+
+- Rota interna e do gateway: `GET /dashboard/v1/clients/{client_id}/report`, com os
+  parâmetros opcionais `company` e `utc_offset` (minutos a leste de UTC, -840..840;
+  o painel envia o fuso do navegador). Nenhum outro parâmetro é aceito.
+- Exige `endpoints:read`, `inventory:read` e `analyses:read` do cliente; sem uma
+  delas a resposta é `404 not_available`, igual às outras rotas. Os dados vêm das
+  mesmas consultas do painel (`DashboardReader`), nunca de snapshots brutos.
+- Conteúdo: capa com indicadores, resumo executivo e recomendações por controle,
+  matriz dos 9 controles por computador, seção por computador (Windows, hardware,
+  discos, controles com detalhes, achados das regras, lacunas de coleta), a última
+  varredura de rede com presença e as limitações do método.
+- Limites: até 300 computadores, 1000 observações por computador e 2048 dispositivos
+  de rede; PDF de até 16 MiB. O gateway aceita `application/pdf` só nesta rota, com
+  nome de arquivo conferido, corpo começando por `%PDF-` e prazo de 25 s.
+- A interpretação dos controles está em `backend/dashboard_report.py` e espelha
+  `securityControls()` de `frontend/core.js`. Ao mudar os cartões, regenere
+  `TZ=UTC node tests/fixtures/security_controls_parity.mjs` e ajuste o Python: os
+  testes dos dois lados leem o mesmo arquivo.
+

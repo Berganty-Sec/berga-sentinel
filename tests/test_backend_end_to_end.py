@@ -138,8 +138,10 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         result = analysis.json()['items'][0]
         self.assertEqual(result['state'], 'completed')
         self.assertEqual(result['currentness'], 'current')
-        self.assertEqual(len(result['findings']), 1)
-        self.assertEqual(result['findings'][0]['rule_id'], 'posture.windows_defender_antivirus_enabled')
+        # Shared agent fixture: Defender off, BitLocker off, RDP on and updates last installed in 2001.
+        self.assertEqual({f['rule_id']: f['severity'] for f in result['findings']}, {
+            'posture.windows_defender_antivirus_enabled': 'Alta', 'posture.windows_bitlocker_system_drive': 'Alta',
+            'posture.windows_remote_desktop_exposure': 'Média', 'posture.windows_updates_status': 'Alta'})
         self.assertTrue(result['rules_version'])
         self.assertIn('projected_at', result)
         self.assertIn('analyzed_at', result)

@@ -13,7 +13,7 @@ from .. import rules
 from ..agent.models import (CollectedField, CollectionStatus, canonical_uuid,
                             strict_json, timestamp)
 from ..agent.validation import SnapshotValidationPolicy
-from ..agent_evidence import EndpointBinding, agent_snapshot_to_evidence
+from ..agent_evidence import HARDENING_SOURCES, EndpointBinding, agent_snapshot_to_evidence
 from ..config import RuleConfig, SentinelConfig
 from ..models import AuditResult, Evidence, Finding
 from ..risk import classify_risks
@@ -34,7 +34,11 @@ CONTROL_PATHS = {
     'windows.defender.antivirus_enabled': ('security.defender_enabled',),
     'windows.uac.enable_lua': ('security.uac_enabled',),
     'windows.firewall.disabled_profiles': ('security.firewall_status',),
+    # Hardening controls (agent schema 1.1); an older agent leaves them 'missing'.
+    **{kind: tuple('security.' + name for name in names) for kind, names in HARDENING_SOURCES.items()},
 }
+# Results stored before the hardening rules keep their recorded, smaller scope.
+LEGACY_SCOPE = ('windows.defender.antivirus_enabled', 'windows.firewall.disabled_profiles', 'windows.uac.enable_lua')
 EVALUATION_STATES = {'finding', 'no_finding', 'missing', 'incomplete', 'stale',
                      'future', 'disabled', 'incompatible', 'processing_failed'}
 
@@ -92,11 +96,13 @@ class CentralRiskAnalyzer:
         self.registry = RuleRegistry()
         for kind in CONTROL_PATHS:
             # Reuse Core's evaluator factory; never mutate the global registry.
-            self.registry.register(_rule_id(kind), kind, rules._windows_state(kind))
+            self.registry.register(_rule_id(kind), kind, rules._hardening_state(kind)
+                                   if kind in rules.HARDENING_RULES else rules._windows_state(kind))
         root = Path(__file__).resolve().parents[1]
         rule_sources = {name: _digest((root / name).read_bytes()) for name in
                         ('rules.py', 'risk.py', 'rule_engine.py', 'agent_evidence.py')}
-        self.rules_version = _digest(_json({'sources': rule_sources, 'definitions': rules.WINDOWS_RULES}))
+        self.rules_version = _digest(_json({'sources': rule_sources, 'definitions': rules.WINDOWS_RULES,
+            'hardening': {'conditions': rules.HARDENING_RULES, 'safe': rules.HARDENING_SAFE_VALUES}}))
         self.engine_version = ENGINE_VERSION + ':' + _digest(_json({
             name: _digest(Path(__file__).with_name(name).read_bytes())
             for name in ('analysis.py', 'analysis_models.py')}))
@@ -191,11 +197,13 @@ class CentralRiskAnalyzer:
             if kind == 'windows.firewall.disabled_profiles':
                 paths += tuple(o.field_path for o in projection.observations
                                if o.field_path.startswith('security.firewall_profiles['))
-            fields = [observations[path] for path in paths]
+            # A schema 1.0 snapshot has no hardening fields: record only paths it has.
+            present = tuple(path for path in paths if path in observations)
+            fields = [observations[path] for path in present]
             selected = not self.rule_config.enabled_rule_ids or _rule_id(kind) in self.rule_config.enabled_rule_ids
             state = ('disabled' if not selected else 'incompatible' if not compatible else
                      global_freshness if global_freshness != 'fresh' else
-                     'missing' if any(f.status != CollectionStatus.OK for f in fields) else
+                     'missing' if present != paths or any(f.status != CollectionStatus.OK for f in fields) else
                      'incomplete' if kind not in by_kind else 'no_finding')
             evidence = ()
             if state == 'no_finding':
@@ -216,7 +224,7 @@ class CentralRiskAnalyzer:
                     if audit.findings:
                         state = 'finding'
                     findings.extend(audit.findings)
-            evaluations.append(PostureEvaluation(_rule_id(kind), kind, state, paths, evidence))
+            evaluations.append(PostureEvaluation(_rule_id(kind), kind, state, present, evidence))
         return tuple(evaluations), tuple(findings)
 
     def get_analysis(self, principal, *, snapshot_id=None, analysis_id=None, endpoint_id=None, reference_time=None):
@@ -289,7 +297,11 @@ class CentralRiskAnalyzer:
             evaluations = tuple(PostureEvaluation(e['rule_id'], e['evidence_kind'], e['state'],
                 tuple(e['observation_paths']), tuple(Evidence(**v) for v in e['evidence'])) for e in raw['evaluations'])
             findings = tuple(Finding(**v) for v in raw['findings'])
-            if ({e.evidence_kind for e in evaluations} != set(CONTROL_PATHS) or len(evaluations) != len(CONTROL_PATHS)
+            scope = raw['configuration']['scope']
+            if (not isinstance(scope, list) or scope != sorted(set(scope)) or not set(LEGACY_SCOPE) <= set(scope)
+                    or not set(scope) <= set(CONTROL_PATHS)):
+                raise ValueError('Invalid analysis scope')
+            if ({e.evidence_kind for e in evaluations} != set(scope) or len(evaluations) != len(scope)
                     or any(e.state not in EVALUATION_STATES or e.rule_id != _rule_id(e.evidence_kind) for e in evaluations)):
                 raise ValueError('Invalid evaluations')
             assessed = sum(e.state in {'finding', 'no_finding'} for e in evaluations)
@@ -310,8 +322,7 @@ class CentralRiskAnalyzer:
                 raise ValueError('Invalid recorded rule configuration')
             config = RuleConfig(severity_thresholds=tuple(recorded_rules['severity_thresholds']),
                                 enabled_rule_ids=tuple(recorded_rules['enabled_rule_ids']))
-            if (set(config.enabled_rule_ids) - {_rule_id(kind) for kind in CONTROL_PATHS}
-                    or raw['configuration']['scope'] != sorted(CONTROL_PATHS)):
+            if set(config.enabled_rule_ids) - {_rule_id(kind) for kind in scope}:
                 raise ValueError('Invalid rule configuration')
             field_map = {o.field_path: o.field for o in observations}
             for evaluation in evaluations:
@@ -319,6 +330,8 @@ class CentralRiskAnalyzer:
                 if evaluation.evidence_kind == 'windows.firewall.disabled_profiles':
                     expected_paths += tuple(o.field_path for o in observations
                                             if o.field_path.startswith('security.firewall_profiles['))
+                complete = all(path in field_map for path in expected_paths)
+                expected_paths = tuple(path for path in expected_paths if path in field_map)
                 if state == AnalysisState.FAILED:
                     if evaluation.observation_paths or evaluation.evidence:
                         raise ValueError('Invalid failed evidence')
@@ -326,6 +339,8 @@ class CentralRiskAnalyzer:
                 if evaluation.observation_paths != expected_paths:
                     raise ValueError('Invalid evaluation provenance')
                 assessed_control = evaluation.state in {'finding', 'no_finding'}
+                if assessed_control and not complete:
+                    raise ValueError('Evaluated control without its observations')
                 if len(evaluation.evidence) != int(assessed_control):
                     raise ValueError('Invalid evaluated evidence')
                 if assessed_control and (any(field_map[path].status != CollectionStatus.OK or
