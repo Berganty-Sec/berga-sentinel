@@ -5,6 +5,20 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Instalação simples para clientes. Servidor: `deploy/instalar-servidor.sh`
+  instala tudo num Ubuntu 24.04 com um comando, perguntando só o domínio e o
+  e-mail do administrador (o login do painel é o e-mail), em duas etapas por
+  causa do certificado assinado na CA offline, e pode ser rodado de novo.
+  Agente: `BergaSentinel-Agent-<versão>-x64.msi` (WiX 5, gerado por
+  `packaging/build-agent-msi.py`, assinado com a CA de assinatura própria) com
+  Python isolado, agente, auditor de rede e a tarefa "Berga Sentinel" como
+  SYSTEM; instala em silêncio por Intune, GPO ou `msiexec`, cria a chave CNG e o
+  pedido de certificado sozinho numa pasta de cadastro e se configura quando o
+  certificado assinado aparece. Cadastro da frota em lote com
+  `production_ca sign-agents --requests-dir` e `registry register-signed`.
+  Guias `docs/GUIA_INSTALACAO_SERVIDOR.md` (instalação rápida) e
+  `docs/GUIA_INSTALACAO_AGENTE.md`; laboratórios no CI
+  `tests/server_install_lab.py` e `tests/agent_msi_windows_lab.py`.
 - Login do painel: quem passa do tempo, recarrega a página de retorno ou é
   recusado vê uma página simples "O login não foi concluído" com o link
   "Entrar de novo", em vez do JSON `authentication_required`. O tempo para

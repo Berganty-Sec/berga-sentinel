@@ -126,8 +126,8 @@ were fixed. It is not a substitute for an independent penetration test.
 | Step | Guide |
 | --- | --- |
 | 1. Create the offline CA | [docs/MTLS_PRODUCTION_CA.md](docs/MTLS_PRODUCTION_CA.md) |
-| 2. Install the server (Keycloak, NGINX, services, first operator) | [docs/GUIA_INSTALACAO_SERVIDOR.md](docs/GUIA_INSTALACAO_SERVIDOR.md) |
-| 3. Enroll and install the agents | [docs/INSTALLATION_OPERATIONS.md](docs/INSTALLATION_OPERATIONS.md) |
+| 2. Install the server with one command (Keycloak, NGINX, services, first operator) | [docs/GUIA_INSTALACAO_SERVIDOR.md](docs/GUIA_INSTALACAO_SERVIDOR.md) |
+| 3. Install the agents (signed .msi, Intune/GPO) | [docs/GUIA_INSTALACAO_AGENTE.md](docs/GUIA_INSTALACAO_AGENTE.md) |
 | 4. Trust the code-signing root on client machines | [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) |
 | 5. Schedule network scans | [docs/INSTALLATION_OPERATIONS.md](docs/INSTALLATION_OPERATIONS.md) |
 

@@ -328,12 +328,13 @@ echo "Seis serviços rodando."
 say "8/9 Administrador do painel e cliente"
 [ -s $ETC/cliente-id.txt ] || python3 -c 'import uuid;print(uuid.uuid4())' > $ETC/cliente-id.txt
 CLIENTE=$(cat $ETC/cliente-id.txt)
+SUBJECT=$(cat $ETC/operador-subject.txt)
+[ -n "$SUBJECT" ] || fail "o usuário $EMAIL não foi encontrado no Keycloak."
 if [ ! -s $ETC/operador-id.txt ]; then
   OP=$(python3 -c 'import uuid;print(uuid.uuid4())')
-  printf 'APPLY OPERATOR\n' | sudo -u berga /usr/bin/python3 $ROOT/launch.py admin register-operator \
-    --operator-id "$OP" --issuer "https://$IDP/realms/sentinel" --subject "$(cat $ETC/operador-subject.txt)" --apply >/dev/null
-  sudo -u berga /usr/bin/python3 $ROOT/launch.py admin grant-read --operator-id "$OP" --client-id "$CLIENTE" \
-    --permissions analyses:read endpoints:read inventory:read --apply >/dev/null
+  admin() { local r; r=$(cd /tmp && sudo -u berga /usr/bin/python3 $ROOT/launch.py admin "$@" 2>&1) || fail "admin $1: $r"; }
+  admin register-operator --operator-id "$OP" --issuer "https://$IDP/realms/sentinel" --subject "$SUBJECT" --apply
+  admin grant-read --operator-id "$OP" --client-id "$CLIENTE" --permissions analyses:read endpoints:read inventory:read --apply
   printf '%s\n' "$OP" > $ETC/operador-id.txt
   echo "Operador do painel ligado a $EMAIL, com leitura do cliente $CLIENTE."
 fi
