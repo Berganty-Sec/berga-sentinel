@@ -33,6 +33,21 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   (NetBIOS e mDNS, pergunta unicast só ao próprio aparelho, só em rede privada)
   quando o DNS reverso não tem nome; nomes como "Galaxy-S23" e "iPhone" ajudam
   a dizer o tipo provável.
+- Servidor: `admin erase-endpoint` apaga todos os dados de um endpoint
+  desativado (ou de todos os de um cliente), inclusive o último snapshot, com
+  confirmação e registro em `admin-audit.jsonl`. Guia de instalação do
+  servidor passo a passo em `docs/GUIA_INSTALACAO_SERVIDOR.md` e modelos de
+  timer de backup em `deploy/backup.*.example`.
+- Textos legais em `docs/legal/`: licença de uso (EULA), acordo de tratamento
+  de dados, aviso de privacidade e teste de legítimo interesse, revisados pela
+  legislação brasileira vigente sem advogado (v1.0; v1.1 cobre o envio da
+  varredura de rede).
+- CA de produção do mTLS dos agentes
+  (`python -m berga_sentinel.backend.production_ca new-root | sign-server |
+  sign-agents`), separada da CA de assinatura e guardada offline. Guia em
+  `docs/MTLS_PRODUCTION_CA.md`. Socket da ingestão com grupo configurável
+  (`socket_group`) para o NGINX, modelo `deploy/nginx-sentinel.conf.template`
+  e lock de dependências também para Linux ARM64.
 - Agente: grupos opcionais `hostname` (nome do computador e tempo ligado),
   `disks` e `interfaces`, todos somente leitura. O modelo
   `deploy/agent.json.example` agora liga todos os grupos, para o dashboard não
@@ -96,6 +111,8 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ### Testado
 - No Windows real: corte de energia em HDD e SSD sem perda de dados, kills
   forçados repetidos e reenvio depois de 90 s de backend fora do ar.
+- Servidor Ubuntu real com Keycloak, NGINX mTLS e CA de produção: envio real
+  do agente com mTLS, login no painel e varreduras de rede no painel.
 - CI no Windows (Python 3.11 a 3.14) e no Ubuntu (Python 3.12, com UDS real).
 
 ## 0.1.0 — Fase 2C.3 (12/10/2026)
