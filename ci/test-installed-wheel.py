@@ -48,9 +48,16 @@ print(json.dumps({'import_root':str(root),'analysis_id':a.analysis_id,'assets':T
     result = subprocess.run([sys.executable, '-B', '-c', proof], cwd=harness, env=env, check=True, capture_output=True, text=True)
     (output / 'import-proof.json').write_text(result.stdout, encoding='utf-8')
     for pattern in ('test_backend*.py', 'test_historical_identifiers.py', 'test_agent_runner.py', 'test_gateway_recovery.py', 'test_distribution_manager.py'):
-        with (output / (pattern.replace('*','all') + '.log')).open('w', encoding='utf-8') as log:
-            subprocess.run([sys.executable, '-B', 'tests/run_offline.py', '--pattern', pattern],
-                           cwd=harness, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        path = output / (pattern.replace('*','all') + '.log')
+        with path.open('w', encoding='utf-8') as log:
+            status = subprocess.run([sys.executable, '-B', 'tests/run_offline.py', '--pattern', pattern],
+                                    cwd=harness, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
+        if status:
+            # Show the failing tests in the CI log; the log file is not uploaded.
+            lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+            start = next((i for i, line in enumerate(lines) if line.startswith(('FAIL:', 'ERROR:'))), max(0, len(lines) - 80))
+            print('\n'.join(lines[start:start + 400]))
+            raise SystemExit(f'Installed-wheel gate failed: {pattern}')
     print('Installed-wheel gates passed with no source tree')
 
 
