@@ -52,15 +52,27 @@ def check(name, condition, detail=''):
 
 def powershell(command, expect=0):
     result = subprocess.run([PS, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                            capture_output=True, text=True, env=ENV)
-    if result.returncode != expect:
+                            capture_output=True, text=True, env=ENV, timeout=300)
+    if expect is not None and result.returncode != expect:
         raise AssertionError('PowerShell returned %s\n%s\n%s\n%s' % (result.returncode, command, result.stdout, result.stderr))
     return result.stdout.strip()
 
 
 def msiexec(*args):
     print(time.strftime('%H:%M:%S'), 'msiexec', args[0], flush=True)
-    return subprocess.run([str(SYSTEMROOT / 'System32/msiexec.exe'), *args], env=ENV, timeout=900).returncode
+    log = Path(args[args.index('/l*v') + 1])
+    try:
+        code = subprocess.run([str(SYSTEMROOT / 'System32/msiexec.exe'), *args], env=ENV, timeout=600).returncode
+    except subprocess.TimeoutExpired:
+        code = 'timeout'
+    if code not in (0,):
+        text = log.read_bytes().decode('utf-16', 'replace') if log.exists() else 'no log'
+        interesting = [l for l in text.splitlines() if any(k in l for k in ('CustomAction', 'Return value 3', 'Error', 'ConfigurarAgente', 'RemoverTarefa', 'Berga Sentinel:'))]
+        print('\n'.join(interesting[-40:]) or text[-4000:], flush=True)
+        print(powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'powershell.exe','msiexec.exe' } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.CommandLine }", expect=None) if code == 'timeout' else '', flush=True)
+    if code == 'timeout':
+        raise AssertionError('msiexec did not finish in 10 minutes')
+    return code
 
 
 def run_task():
