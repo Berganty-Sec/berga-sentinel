@@ -9,6 +9,12 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   as abas e abrir de novo pede usuário, senha e segundo fator. Limites no
   servidor: 10 min sem nenhuma aba consultando (`idle_seconds`) e 12 h no total
   (`session_seconds`, até 24 h). Antes a sessão caía em poucos minutos.
+- Painel com visual novo: o inventário de cada computador vira um perfil com
+  cartões de Windows, Hardware, Armazenamento e Rede, um item por disco (uso,
+  livre, total e aviso de pouco espaço) e um item por adaptador (tipo e estado),
+  em vez de uma linha por propriedade; a tabela técnica fica em "Evidência
+  técnica". Cabeçalho único nas abas, tabela de dispositivos mais enxuta e
+  achados divididos em "o que foi encontrado / por que importa / recomendação".
 - Rede no painel: o auditor de rede pode enviar cada varredura concluída ao
   servidor (`[server]` no `berga-sentinel.toml`, ou
   `agent.runner --send-network-scan`), usando o certificado mTLS do agente do

@@ -26,7 +26,7 @@ try {
   try { await page.locator('#client option').first().waitFor({state:'attached'}); }
   catch(error) { console.error(JSON.stringify({laboratory_failure:true,url:new URL(page.url()).origin,body:(await page.locator('body').innerText()).slice(0,1800),page_errors:errors}));throw error; }
   await page.getByRole('button',{name:'Atualizar',exact:true}).waitFor();
-  await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+  await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  }
  async function selectClient(value) {
   if(await page.locator('#scope-toggle').count()&&await page.locator('#client').isHidden())await page.locator('#scope-toggle').click();
@@ -34,7 +34,7 @@ try {
  }
  await page.goto(gateway);await authenticate();checks++;
  await selectClient(primary);
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.getByText('Registrados para o cliente selecionado',{exact:true}).count()===1);
  check(await page.locator('.metric-value').first().innerText()==='10');
  check(await page.getByText('11 acessíveis ao operador em todos os clientes',{exact:true}).count()===1);
@@ -59,29 +59,29 @@ try {
   return route.continue();
  });
  await page.getByRole('button',{name:'Próxima página',exact:true}).click();
- await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(expiryReplies===1&&await page.locator('tbody tr').count()===8);
  check(await page.getByRole('alert').count()===0);
  await page.unroute('**/dashboard/v1/clients/*/endpoints?*');
  await page.getByRole('button',{name:'Próxima página',exact:true}).click();
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.locator('tbody tr').count()===2);
  states+=await page.locator('main').innerText();
  check(states.includes('Parcial'));check(states.includes('Antigo'));check(states.includes('Não verificado'));
  await page.getByRole('button',{name:'Anterior',exact:true}).click();
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.locator('tbody tr').count()===8);
  // Polling must preserve focused text, selection, and anonymous controls.
  await page.locator('#search').fill('TEST');
  await page.locator('#search').evaluate(n=>{n.focus();n.setSelectionRange(1,3);});
- await page.evaluate(()=>document.querySelector('.status-line button').click());
- await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ await page.evaluate(()=>document.querySelector('#refresh').click());
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.locator('#search').evaluate(n=>n===document.activeElement&&n.value==='TEST'&&n.selectionStart===1&&n.selectionEnd===3));
  await page.locator('#search').fill('');
  const firstDevice=page.locator('tbody tr button').first();await firstDevice.focus();
  const focusKey=await firstDevice.getAttribute('data-interaction-key');
- await page.evaluate(()=>document.querySelector('.status-line button').click());
- await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ await page.evaluate(()=>document.querySelector('#refresh').click());
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.evaluate(key=>document.activeElement.dataset.interactionKey===key,focusKey));
  await page.locator('#search').fill('no-such-synthetic-endpoint');
  check(await page.getByText('Nenhum endpoint disponível nesta página ou filtro.').count()===1);
@@ -90,15 +90,15 @@ try {
  check(await page.locator('tbody tr').count()>0);
  await page.locator('#status').selectOption('');
  if(!await page.locator('tbody').getByText(endpoint,{exact:true}).count()){
-  await page.getByRole('button',{name:'Próxima página',exact:true}).click();await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+  await page.getByRole('button',{name:'Próxima página',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  }
  const row=page.locator('tbody tr').filter({has:page.getByText(endpoint,{exact:true})});
  await row.getByRole('button').click();
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.getByText('Inventário do endpoint',{exact:true}).count()===1);
  check(await page.getByText('inventory.cpu',{exact:true}).count()===1);
  await page.getByRole('button',{name:'Ver segurança',exact:true}).click();
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.getByText('Postura Windows',{exact:true}).count()===1);
  check(await page.locator('.finding').count()===2);
  const currentSelection=await page.evaluate(async ({primary,endpoint})=>{
@@ -108,8 +108,8 @@ try {
   return history.items.length===50&&!!history.page.next_cursor&&current.items.length===1&&!history.items.some(a=>a.snapshot_id===current.items[0].snapshot_id);
  },{primary,endpoint});check(currentSelection);
  const detail=page.locator('main details').first();await detail.locator('summary').click();await detail.locator('pre').evaluate(n=>{n.scrollTop=50;});
- await page.evaluate(()=>document.querySelector('.status-line button').click());
- await page.waitForFunction(()=>!document.querySelector('.status-line button').disabled);
+ await page.evaluate(()=>document.querySelector('#refresh').click());
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.locator('main details').first().evaluate(n=>n.open));
  check(await page.locator('main details pre').first().evaluate(n=>n.scrollTop===50));
  check((await page.locator('main').innerText()).includes('mecanismo:'));
@@ -123,12 +123,12 @@ try {
  check(await page.getByRole('heading',{name:/^Análise persistida/}).count()===5);
  if(output)await page.screenshot({path:output+'/history-desktop.png',fullPage:true});
  await selectClient(secondary);
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(!(await page.locator('main').innerText()).includes(endpoint));
  await page.locator('nav').getByRole('button',{name:'Dispositivos'}).click();
  check(await page.locator('tbody tr').count()===1);
  await selectClient(primary);
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  let requestCount=0;page.on('request',r=>{if(r.url().endsWith('/ui/session'))requestCount++;});
  await page.waitForTimeout(11000);check(requestCount>=1);
  // Inject a browser connection loss only after proving all paths against real components.
@@ -137,14 +137,14 @@ try {
  await page.getByRole('alert').waitFor();check(await page.locator('tbody tr').count()>0);
  await page.unroute('**/dashboard/v1/clients/*/endpoints?*');
  await page.getByRole('button',{name:'Atualizar',exact:true}).click();
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled&&!document.querySelector('[role=alert]'));
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled&&!document.querySelector('[role=alert]'));
  checks++;
  await page.locator('nav').getByRole('button',{name:'Visão geral'}).click();
  await page.locator('#worker-details').focus();await page.keyboard.press('Enter');
  check(await page.locator('.worker-disclosure').getAttribute('open')!==null);
  check(await page.getByText('Reservas ativas',{exact:true}).isVisible());
  await page.getByRole('button',{name:'Atualizar',exact:true}).click();
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.locator('.worker-disclosure').getAttribute('open')!==null);
  await page.locator('#worker-details').focus();await page.keyboard.press('Enter');
  check(await page.locator('.worker-disclosure').getAttribute('open')===null);
@@ -191,7 +191,7 @@ try {
  await page.getByRole('button',{name:'Clientes e sessão',exact:true}).click();
  check(await page.locator('#poll').count()===1);
  await page.locator('#poll').selectOption('30');
- await page.waitForFunction(()=>!(document.querySelector('#refresh')??document.querySelector('.status-line button')).disabled);
+ await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  await page.locator('main').getByRole('button',{name:'Encerrar sessão',exact:true}).click();
  await page.waitForURL('https://localhost:9454/**');checks++;
  const response=await context.request.get(gateway+'/ui/session');check(response.status()===401);
