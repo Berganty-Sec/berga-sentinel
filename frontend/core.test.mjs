@@ -212,16 +212,21 @@ const healthy=()=>[sec('security.active_profiles[0]','Private'),sec('security.ac
   sec('security.secure_boot_enabled',true),sec('security.remote_desktop_enabled',false),sec('security.remote_desktop_nla',true),sec('security.reboot_pending',false),
   sec('security.guest_account_enabled',false),sec('security.admin_account_enabled',false),sec('security.smb1_enabled',false),
   sec('security.updates_pending_count',0),sec('security.updates_last_search','2026-12-10T11:00:00+00:00'),sec('security.defender_running_mode','Normal'),
-  sec('security.uac_admin_prompt',5),sec('security.uac_secure_desktop',true),sec('security.updates_service_start','Manual')];
+  sec('security.uac_admin_prompt',5),sec('security.uac_secure_desktop',true),sec('security.updates_service_start','Manual'),
+  sec('security.firewall_domain_inbound','Block'),sec('security.firewall_private_inbound','NotConfigured'),sec('security.firewall_public_inbound','Block'),
+  sec('security.antivirus_status',1),sec('security.antivirus_products[0].name','Windows Defender'),sec('security.antivirus_products[0].enabled',true),
+  sec('security.antivirus_products[0].up_to_date',true),sec('security.local_users_enabled',3),sec('security.local_admins_enabled',1)];
 const evaluations=state=>['windows.defender.antivirus_enabled','windows.uac.enable_lua','windows.firewall.disabled_profiles'].map(k=>({evidence_kind:k,state,observations:[]}));
 test('security controls show each Windows control state, not only findings',()=>{
   const r=securityControls({security_observations:healthy(),evaluations:evaluations('no_finding')});
-  assert.deepEqual(r.controls.map(c=>c.id),['firewall','defender','updates','bitlocker','uac','secure_boot','remote_desktop','smb1','guest']);
+  assert.deepEqual(r.controls.map(c=>c.id),['firewall','defender','updates','bitlocker','uac','secure_boot','remote_desktop','smb1','guest','antivirus','local_accounts']);
   assert.ok(r.controls.every(c=>c.tone==='ok'),JSON.stringify(r.controls.filter(c=>c.tone!=='ok')));
-  assert.deepEqual([r.ok,r.alert,r.unknown],[9,0,0]);
-  const [fw,def,upd,bl,uac,sb,rdp,smb,guest]=r.controls;
+  assert.deepEqual([r.ok,r.alert,r.unknown],[11,0,0]);
+  const [fw,def,upd,bl,uac,sb,rdp,smb,guest,av,acc]=r.controls;
   assert.equal(fw.status,'Ativado em todos os perfis');
-  assert.deepEqual(fw.details,['Domínio: ativado','Privado: ativado','Público: ativado','Rede em uso: Privada']);
+  assert.deepEqual(fw.details,['Domínio: ativado · entrada bloqueada','Privado: ativado · entrada bloqueada','Público: ativado · entrada bloqueada','Rede em uso: Privada']);
+  assert.deepEqual([av.status,av.details[0]],['Windows Defender ativo e atualizado','Windows Defender: ativo · atualizado']);
+  assert.deepEqual([acc.status,acc.details.slice(0,2)],['3 contas ativas, 1 administradora',['Contas locais ativas: 3','Administradoras ativas: 1']]);
   assert.equal(fw.rule,'Regra avaliada · sem achado');
   assert.equal(def.status,'Antivírus ativo');
   assert.ok(def.details.includes('Versão das assinaturas: 1.421.5.0'));
@@ -291,4 +296,40 @@ test('older analyses without security observations fall back to rule evidence',(
   assert.ok(r.controls.filter(c=>c.id!=='defender').every(c=>c.tone==='unknown'));
   assert.equal(r.controls.find(c=>c.id==='bitlocker').status,'Não verificado · requer o agente atualizado');
   assert.ok(securityControls(null).controls.every(c=>c.tone==='unknown'));
+});
+test('schema 1.2 controls: inbound firewall default, antivirus from Security Center and local administrators',()=>{
+  const tweak=(changes,drop=[])=>securityControls({security_observations:[...healthy().filter(o=>!(o.field in changes)&&!drop.includes(o.field)),
+    ...Object.entries(changes).map(([f,v])=>Array.isArray(v)?sec(f,...v):sec(f,v))]}).controls;
+  const byId=(list,id)=>list.find(c=>c.id===id);
+  const fw=byId(tweak({'security.firewall_public_inbound':'Allow'}),'firewall');
+  assert.deepEqual([fw.tone,fw.status],['alert','Entrada liberada por padrão: Público']);
+  assert.ok(fw.details.includes('Público: ativado · entrada liberada'));
+  // An older agent (schema 1.1) has no inbound fields: the card stays as before.
+  const old=byId(tweak({},['security.firewall_domain_inbound','security.firewall_private_inbound','security.firewall_public_inbound']),'firewall');
+  assert.deepEqual([old.tone,old.details[0]],['ok','Domínio: ativado']);
+  // No active antivirus, outdated signatures, none registered, Windows Server.
+  assert.deepEqual((({tone,status})=>[tone,status])(byId(tweak({'security.antivirus_products[0].enabled':false}),'antivirus')),['alert','Nenhum antivírus ativo']);
+  assert.deepEqual((({tone,status})=>[tone,status])(byId(tweak({'security.antivirus_products[0].up_to_date':false}),'antivirus')),['alert','Assinaturas desatualizadas: Windows Defender']);
+  const none=byId(tweak({'security.antivirus_status':0},['security.antivirus_products[0].name','security.antivirus_products[0].enabled','security.antivirus_products[0].up_to_date']),'antivirus');
+  assert.deepEqual([none.tone,none.status],['alert','Nenhum antivírus registrado']);
+  const server=byId(tweak({'security.antivirus_status':[null,'not_available']},['security.antivirus_products[0].name','security.antivirus_products[0].enabled','security.antivirus_products[0].up_to_date']),'antivirus');
+  assert.deepEqual([server.tone,server.status],['unknown','Não disponível neste Windows (sem Central de Segurança)']);
+  // A third-party antivirus in control: Defender passive or off is expected, not attention.
+  const third={'security.antivirus_status':2,'security.antivirus_products[0].enabled':false,'security.antivirus_products[1].name':'Fictional AV',
+    'security.antivirus_products[1].enabled':true,'security.antivirus_products[1].up_to_date':true,'security.defender_running_mode':'Passive Mode'};
+  const list=tweak(third);
+  assert.deepEqual((({tone,status})=>[tone,status])(byId(list,'defender')),['ok','Em modo passivo: Fictional AV protege o computador']);
+  assert.deepEqual((({tone,status})=>[tone,status])(byId(list,'antivirus')),['ok','Fictional AV ativo e atualizado']);
+  assert.ok(byId(list,'antivirus').details.includes('Windows Defender: desligado · atualizado'));
+  const off=byId(tweak({...third,'security.defender_enabled':false}),'defender');
+  assert.deepEqual([off.tone,off.status],['ok','Desativado: Fictional AV protege o computador']);
+  // ...but not when that antivirus is itself out of date.
+  assert.equal(byId(tweak({...third,'security.antivirus_products[1].up_to_date':false}),'defender').tone,'alert');
+  // Local administrators.
+  const acc=byId(tweak({'security.local_admins_enabled':2}),'local_accounts');
+  assert.deepEqual([acc.tone,acc.status],['alert','2 contas administradoras ativas']);
+  assert.ok(acc.details.includes('Deixe uma só conta administradora e use contas comuns no dia a dia'));
+  assert.equal(byId(tweak({'security.local_users_enabled':1,'security.local_admins_enabled':0}),'local_accounts').status,'1 conta ativa, nenhuma administradora');
+  const legacy=byId(tweak({},['security.local_users_enabled','security.local_admins_enabled']),'local_accounts');
+  assert.deepEqual([legacy.tone,legacy.status],['unknown','Não verificado · requer o agente atualizado']);
 });

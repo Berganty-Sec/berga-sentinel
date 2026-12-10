@@ -265,7 +265,7 @@ class CoreAdapterTests(unittest.TestCase):
         for item in evidence:
             self.assertEqual(item.technical_details['agent_id'], self.binding.agent_id)
             self.assertEqual(item.technical_details['endpoint'], self.binding.endpoint_id)
-            self.assertEqual(item.technical_details['schema_version'], '1.1')
+            self.assertEqual(item.technical_details['schema_version'], '1.2')
             self.assertTrue(item.technical_details['original_field'])
             self.assertTrue(item.technical_details['collector'])
             self.assertEqual(item.host_ip, self.device.ip)

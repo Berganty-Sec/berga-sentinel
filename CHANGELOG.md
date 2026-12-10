@@ -5,6 +5,19 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Agente 0.3.0 (contrato de snapshot 1.2) cobre as lacunas que faltavam na aba
+  Segurança, tudo lido sem administrador: ação padrão de entrada de cada perfil
+  do Firewall (política efetiva, `ActiveStore`; "entrada liberada" vira
+  Atenção), quantas contas locais estão ativas e quantas são administradoras
+  (só contagens, sem nomes; mais de uma administradora vira Atenção) e os
+  antivírus registrados na Central de Segurança do Windows (`SecurityCenter2`,
+  com ligado e atualizado). Novo cartão Antivírus; com outro antivírus ativo e
+  atualizado, o Defender em modo passivo ou desligado deixa de ser Atenção. No
+  Windows Server, sem Central de Segurança, o antivírus fica "não disponível"
+  (nunca "sem antivírus"). Novos grupos `firewall_inbound`, `local_accounts`,
+  `antivirus`. O servidor continua aceitando snapshots 1.0 (agente 0.1.0) e 1.1
+  (agente 0.2.0) sem alterar o conteúdo canônico. A aba Segurança mostra 11
+  cartões. Textos legais 1.3.
 - Login do painel: quem passa do tempo, recarrega a página de retorno ou é
   recusado vê uma página simples "O login não foi concluído" com o link
   "Entrar de novo", em vez do JSON `authentication_required`. O tempo para

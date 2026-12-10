@@ -3,7 +3,7 @@
   "endpoint_id": "REPLACE_WITH_AUTHORIZED_ENDPOINT_UUID",
   "url": "https://REPLACE_WITH_APPROVED_HOST/v1/snapshots",
   "thumbprint": "REPLACE_WITH_PUBLIC_CNG_CERTIFICATE_THUMBPRINT",
-  "groups": ["identity", "hostname", "cpu", "ram", "disks", "interfaces", "firewall", "active_profiles", "defender", "uac", "updates_service", "updates_last", "services", "bitlocker", "secure_boot", "remote_desktop", "reboot_pending", "guest_account", "smb1", "updates_pending"],
+  "groups": ["identity", "hostname", "cpu", "ram", "disks", "interfaces", "firewall", "active_profiles", "defender", "uac", "updates_service", "updates_last", "services", "bitlocker", "secure_boot", "remote_desktop", "reboot_pending", "guest_account", "smb1", "updates_pending", "firewall_inbound", "local_accounts", "antivirus"],
   "authorization_reference": "REPLACE_WITH_APPROVED_LOCAL_AUTHORIZATION_REFERENCE",
   "authorization_responsible": "REPLACE_WITH_RESPONSIBLE_OPERATOR",
   "purpose": "REPLACE_WITH_APPROVED_PURPOSE",

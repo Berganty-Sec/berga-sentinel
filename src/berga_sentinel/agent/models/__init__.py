@@ -7,11 +7,11 @@ from enum import Enum
 import json
 from uuid import UUID
 
-SCHEMA_VERSION = '1.1'
-AGENT_VERSION = '0.2.0'
-# Snapshots of the previous contract stay valid (agent queues, stored history):
-# they simply lack the hardening fields added in schema 1.1.
-LEGACY_VERSIONS = (('1.0', '0.1.0'),)
+SCHEMA_VERSION = '1.2'
+AGENT_VERSION = '0.3.0'
+# Snapshots of previous contracts stay valid (agent queues, stored history): they
+# simply lack the fields added later (hardening in 1.1, coverage in 1.2).
+LEGACY_VERSIONS = (('1.0', '0.1.0'), ('1.1', '0.2.0'))
 MAX_ITEMS = 4096
 MAX_SOFTWARE = 4096
 MAX_SERVICES = 128
@@ -32,6 +32,9 @@ UAC_PROMPT_LEVELS = frozenset(range(6))
 SERVICE_START_TYPES = frozenset({'Automatic', 'AutomaticDelayedStart', 'Manual', 'Disabled', 'Boot', 'System'})
 UPDATE_STATES = frozenset({'Running', 'Stopped', 'Paused', 'StartPending', 'StopPending',
                           'ContinuePending', 'PausePending'})
+# Get-NetFirewallProfile DefaultInboundAction; NotConfigured falls back to Windows' default (Block).
+FIREWALL_ACTIONS = frozenset({'Block', 'Allow', 'NotConfigured'})
+MAX_ANTIVIRUS = 32
 
 
 def now() -> str:
@@ -141,6 +144,14 @@ class FirewallProfile:
 
 
 @dataclass(frozen=True)
+class AntivirusProduct:
+    """An antivirus registered in Windows Security Center (Defender included)."""
+    name: CollectedField
+    enabled: CollectedField
+    up_to_date: CollectedField
+
+
+@dataclass(frozen=True)
 class SecurityPosture:
     firewall_status: CollectedField
     firewall_profiles: tuple[FirewallProfile, ...]
@@ -170,6 +181,14 @@ class SecurityPosture:
     updates_service_start: CollectedField | None = None
     updates_paused_until: CollectedField | None = None
     admin_account_enabled: CollectedField | None = None
+    # Schema 1.2. None only when decoding a 1.0/1.1 snapshot; never encoded then.
+    firewall_domain_inbound: CollectedField | None = None
+    firewall_private_inbound: CollectedField | None = None
+    firewall_public_inbound: CollectedField | None = None
+    local_users_enabled: CollectedField | None = None
+    local_admins_enabled: CollectedField | None = None
+    antivirus_status: CollectedField | None = None
+    antivirus_products: tuple[AntivirusProduct, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +271,8 @@ TYPES = {
     'updates_pending_count': int, 'updates_last_search': str,
     'defender_running_mode': str, 'uac_admin_prompt': int, 'uac_secure_desktop': bool,
     'updates_service_start': str, 'updates_paused_until': str, 'admin_account_enabled': bool,
+    'firewall_domain_inbound': str, 'firewall_private_inbound': str, 'firewall_public_inbound': str,
+    'local_users_enabled': int, 'local_admins_enabled': int, 'antivirus_status': int, 'up_to_date': bool,
     'version': str, 'state': str, 'startup_type': str, 'software_status': int,
     'services_status': int,
 }
@@ -262,7 +283,8 @@ GROUPS = {
 LISTS = {
     AgentSnapshot: {'software': InstalledSoftware, 'services': ServiceState},
     EndpointInventory: {'disks': DiskState, 'interfaces': NetworkInterface},
-    SecurityPosture: {'firewall_profiles': FirewallProfile, 'active_profiles': CollectedField},
+    SecurityPosture: {'firewall_profiles': FirewallProfile, 'active_profiles': CollectedField,
+                      'antivirus_products': AntivirusProduct},
 }
 
 
@@ -272,13 +294,19 @@ HARDENING_FIELDS = ('defender_signature_updated', 'defender_tamper_protected', '
                     'updates_pending_count', 'updates_last_search', 'defender_running_mode',
                     'uac_admin_prompt', 'uac_secure_desktop', 'updates_service_start', 'updates_paused_until',
                     'admin_account_enabled')
+COVERAGE_FIELDS = ('firewall_domain_inbound', 'firewall_private_inbound', 'firewall_public_inbound',
+                   'local_users_enabled', 'local_admins_enabled', 'antivirus_status', 'antivirus_products')
+OPTIONAL_FIELDS = HARDENING_FIELDS + COVERAGE_FIELDS
+# Fields each accepted (schema, agent) version carries beyond the 1.0 core.
+VERSION_FIELDS = {(SCHEMA_VERSION, AGENT_VERSION): OPTIONAL_FIELDS, ('1.1', '0.2.0'): HARDENING_FIELDS,
+                  ('1.0', '0.1.0'): ()}
 
 
 def encode(value):
     if is_dataclass(value):
-        # A schema 1.0 snapshot re-encodes byte-for-byte: absent 1.1 fields stay absent.
+        # An older snapshot re-encodes byte-for-byte: fields of later schemas stay absent.
         return {f.name: encode(getattr(value, f.name)) for f in fields(value)
-                if not (isinstance(value, SecurityPosture) and f.name in HARDENING_FIELDS
+                if not (isinstance(value, SecurityPosture) and f.name in OPTIONAL_FIELDS
                         and getattr(value, f.name) is None)}
     if isinstance(value, tuple):
         return [encode(item) for item in value]
@@ -305,7 +333,7 @@ def iter_collected_fields(value, path=''):
 def decode(cls, raw):
     names = {f.name for f in fields(cls)}
     if not isinstance(raw, dict) or (set(raw) != names and not (
-            cls is SecurityPosture and set(raw) == names - set(HARDENING_FIELDS))):
+            cls is SecurityPosture and set(raw) in (names - set(COVERAGE_FIELDS), names - set(OPTIONAL_FIELDS)))):
         raise ValueError('Unknown/missing fields')
     if cls is CollectedField:
         return cls(**{**raw, 'status': CollectionStatus(raw['status'])})
@@ -314,7 +342,8 @@ def decode(cls, raw):
         if key in GROUPS.get(cls, {}):
             value = decode(GROUPS[cls][key], value)
         elif key in LISTS.get(cls, {}):
-            limit = MAX_SERVICES if key == 'services' else MAX_SOFTWARE if key == 'software' else MAX_ITEMS
+            limit = (MAX_SERVICES if key == 'services' else MAX_SOFTWARE if key == 'software'
+                     else MAX_ANTIVIRUS if key == 'antivirus_products' else MAX_ITEMS)
             if not isinstance(value, list) or len(value) > limit:
                 raise ValueError('Invalid collection size')
             value = tuple(decode(LISTS[cls][key], item) for item in value)
@@ -339,9 +368,9 @@ def check_value(item, expected):
 def validate_snapshot(raw):
     result = decode(AgentSnapshot, raw)
     version = (result.schema_version, result.agent_version)
-    hardening = [getattr(result.security, name) for name in HARDENING_FIELDS]
-    if not ((version == (SCHEMA_VERSION, AGENT_VERSION) and all(f is not None for f in hardening))
-            or (version in LEGACY_VERSIONS and all(f is None for f in hardening))):
+    present = VERSION_FIELDS.get(version)
+    if present is None or any((getattr(result.security, name) is None) == (name in present)
+                              for name in OPTIONAL_FIELDS):
         raise ValueError('Unsupported schema/agent version')
     canonical_uuid(result.snapshot_id)
     start = timestamp(result.started_at)
@@ -360,12 +389,22 @@ def validate_snapshot(raw):
                           (result.security.updates_service_start, SERVICE_START_TYPES)):
         if item is not None and item.status == CollectionStatus.OK and item.value not in allowed:
             raise ValueError('Unexpected enumerated security value')
+    for item in (result.security.firewall_domain_inbound, result.security.firewall_private_inbound,
+                 result.security.firewall_public_inbound):
+        if item is not None and item.status == CollectionStatus.OK and item.value not in FIREWALL_ACTIONS:
+            raise ValueError('Unexpected firewall default action')
+    users, admins = result.security.local_users_enabled, result.security.local_admins_enabled
+    if (users is not None and users.status == admins.status == CollectionStatus.OK
+            and admins.value > users.value):
+        raise ValueError('More enabled local administrators than enabled local accounts')
     for count, items in ((result.software_status, result.software),
                          (result.services_status, result.services),
                          (result.inventory.disks_status, result.inventory.disks),
                          (result.inventory.interfaces_status, result.inventory.interfaces),
                          (result.security.firewall_status, result.security.firewall_profiles),
-                         (result.security.active_profiles_status, result.security.active_profiles)):
+                         (result.security.active_profiles_status, result.security.active_profiles),
+                         *(((result.security.antivirus_status, result.security.antivirus_products),)
+                           if result.security.antivirus_status is not None else ())):
         if (count.status == CollectionStatus.OK and count.value != len(items)) or (
                 count.status != CollectionStatus.OK and items):
             raise ValueError('Collection count/status mismatch')
@@ -401,6 +440,8 @@ def validate_snapshot(raw):
     unique(result.inventory.disks, ('name',))
     unique(result.inventory.interfaces, ('name', 'description'))
     unique(result.security.firewall_profiles, ('name',))
+    # Security Center can list one product twice in different states (stale registration).
+    unique(result.security.antivirus_products or (), ('name', 'enabled', 'up_to_date'))
     active = [v.value for v in result.security.active_profiles if v.status == CollectionStatus.OK]
     if len(active) != len(set(active)):
         raise ValueError('Duplicate active profile')

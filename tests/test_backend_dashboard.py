@@ -264,19 +264,23 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(path.startswith('security.') for path in inventory))
 
     async def test_hardening_controls_reach_dashboard_and_legacy_snapshots_still_work(self):
-        from berga_sentinel.agent.models import HARDENING_FIELDS
+        from berga_sentinel.agent.models import COVERAGE_FIELDS, HARDENING_FIELDS, OPTIONAL_FIELDS
         current = (await self.get('analyses')).json()['items'][0]
         paths = {o['field'] for o in current['security_observations']}
         self.assertTrue({f'security.{name}' for name in HARDENING_FIELDS} <= paths)
+        # Schema 1.2 coverage controls, list rows included, reach the Security tab too.
+        self.assertTrue({f'security.{name}' for name in COVERAGE_FIELDS if name != 'antivirus_products'} <= paths)
+        self.assertTrue({'security.antivirus_products[0].name', 'security.antivirus_products[0].enabled',
+                         'security.antivirus_products[0].up_to_date'} <= paths)
         legacy = replace(self.item, snapshot_id=str(uuid4()), schema_version='1.0', agent_version='0.1.0',
-                         security=replace(self.item.security, **{name: None for name in HARDENING_FIELDS}))
+                         security=replace(self.item.security, **{name: None for name in OPTIONAL_FIELDS}))
         self.seed(legacy)
         self.analyzer.analyze(self.principal, legacy.snapshot_id, reference_time=self.reference)
         result = next(r for r in (await self.get('analyses')).json()['items'] if r['snapshot_id'] == legacy.snapshot_id)
         self.assertEqual(result['state'], 'completed')
         legacy_paths = {o['field'] for o in result['security_observations']}
         self.assertIn('security.uac_enabled', legacy_paths)
-        self.assertFalse(any(name in path for path in legacy_paths for name in HARDENING_FIELDS))
+        self.assertFalse(any(name in path for path in legacy_paths for name in OPTIONAL_FIELDS))
 
     async def test_worker_metrics_are_aggregate_and_isolated(self):
         worker = SnapshotWorker(self.repository, clock=lambda: self.reference.timestamp())

@@ -1,6 +1,6 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> Versão 1.2 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows). Modelo revisado com base na legislação
+> Versão 1.3 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
 > usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
@@ -49,6 +49,7 @@ concordou por escrito].
 | Antivírus Defender e UAC | ligado ou desligado, versão e data das assinaturas, proteção contra adulteração |
 | Windows Update | serviço ativo, data da última atualização instalada, quantas atualizações faltam instalar, pausa e reinício pendente |
 | Proteções do Windows | criptografia do disco do sistema (BitLocker), inicialização segura, Área de Trabalho Remota, contas internas Convidado e Administrador e SMBv1: só ligado ou desligado |
+| Firewall, contas e antivírus | se o firewall bloqueia conexões de entrada; quantas contas locais estão ativas e quantas são administradoras (só o número, sem os nomes); nome e estado dos antivírus instalados (ex.: "Windows Defender: ligado, atualizado") |
 | Serviços de segurança do Windows | se estão em execução |
 
 Cada computador recebe um código aleatório; ele não é ligado ao seu CPF, e-mail

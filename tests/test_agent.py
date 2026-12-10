@@ -37,6 +37,11 @@ FIXTURES = {
     'remote_desktop': dict(remote_desktop_enabled=True, remote_desktop_nla=True),
     'reboot_pending': dict(reboot_pending=False), 'guest_account': dict(guest_account_enabled=False, admin_account_enabled=False),
     'smb1': dict(smb1_enabled=False),
+    'firewall_inbound': dict(firewall_domain_inbound='Block', firewall_private_inbound='NotConfigured',
+                             firewall_public_inbound='Allow'),
+    'local_accounts': dict(local_users_enabled=3, local_admins_enabled=1),
+    'antivirus': [dict(name='Fictional AV', enabled=True, up_to_date=False),
+                  dict(name='Windows Defender', enabled=False, up_to_date=True)],
     'updates_pending': dict(updates_pending_count=2, updates_last_search='2001-01-02T00:00:00+00:00',
                             updates_paused_until='2001-01-03T00:00:00+00:00'),
     'uac': dict(uac_enabled=True, uac_admin_prompt=5, uac_secure_desktop=True),
@@ -154,16 +159,16 @@ class CollectorTests(unittest.TestCase):
 class HardeningContractTests(unittest.TestCase):
     """Schema 1.1 adds hardening controls; schema 1.0 snapshots stay valid unchanged."""
     def legacy_raw(self):
-        from berga_sentinel.agent.models import HARDENING_FIELDS
+        from berga_sentinel.agent.models import OPTIONAL_FIELDS
         raw = json.loads(snapshot().to_json())
-        for name in HARDENING_FIELDS:
+        for name in OPTIONAL_FIELDS:
             del raw['security'][name]
         raw.update(schema_version='1.0', agent_version='0.1.0')
         return raw
 
     def test_new_snapshot_carries_every_hardening_control(self):
         result = snapshot()
-        self.assertEqual((result.schema_version, result.agent_version), ('1.1', '0.2.0'))
+        self.assertEqual((result.schema_version, result.agent_version), ('1.2', '0.3.0'))
         security = result.security
         self.assertEqual(security.bitlocker_system_drive.value, 2)
         self.assertIs(security.secure_boot_enabled.value, True)
@@ -203,7 +208,8 @@ class HardeningContractTests(unittest.TestCase):
         cases = {
             'legacy version with 1.1 fields': {**current, 'schema_version': '1.0', 'agent_version': '0.1.0'},
             '1.1 version without new fields': {**legacy, 'schema_version': '1.1', 'agent_version': '0.2.0'},
-            'unknown version': {**current, 'schema_version': '1.2'},
+            '1.1 version with 1.2 fields': {**current, 'schema_version': '1.1', 'agent_version': '0.2.0'},
+            'unknown version': {**current, 'schema_version': '1.3'},
             'mismatched agent': {**legacy, 'agent_version': '0.2.0'},
         }
         partial = copy.deepcopy(current)
@@ -213,6 +219,22 @@ class HardeningContractTests(unittest.TestCase):
             with self.subTest(name):
                 with self.assertRaises(ValueError):
                     AgentSnapshot.from_json(json.dumps(raw).encode())
+
+    def test_schema_1_1_snapshot_is_accepted_without_coverage_fields(self):
+        from berga_sentinel.agent.models import COVERAGE_FIELDS, encode
+        raw = json.loads(snapshot().to_json())
+        for name in COVERAGE_FIELDS:
+            del raw['security'][name]
+        raw.update(schema_version='1.1', agent_version='0.2.0')
+        result = AgentSnapshot.from_json(json.dumps(raw).encode())
+        self.assertTrue(all(getattr(result.security, name) is None for name in COVERAGE_FIELDS))
+        self.assertIsNotNone(result.security.admin_account_enabled)
+        self.assertEqual(encode(result), raw)
+        for name in COVERAGE_FIELDS:
+            partial = copy.deepcopy(raw)
+            partial['security'][name] = json.loads(snapshot().to_json())['security'][name]
+            with self.subTest(name), self.assertRaises(ValueError):
+                AgentSnapshot.from_json(json.dumps(partial).encode())
 
     def test_invalid_hardening_values_are_failed_not_guessed(self):
         made = collectors(lambda n, c: {'bitlocker_system_drive': 9})['bitlocker'].collect(AgentConfig())
@@ -404,3 +426,90 @@ class LocalTransportAndCliTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CoverageControlTests(unittest.TestCase):
+    """Schema 1.2: default inbound firewall action, local account counts, Security Center antivirus."""
+    def test_new_snapshot_carries_coverage_controls(self):
+        security = snapshot().security
+        self.assertEqual((security.firewall_domain_inbound.value, security.firewall_private_inbound.value,
+                          security.firewall_public_inbound.value), ('Block', 'NotConfigured', 'Allow'))
+        self.assertEqual((security.local_users_enabled.value, security.local_admins_enabled.value), (3, 1))
+        self.assertEqual(security.antivirus_status.value, 2)
+        self.assertEqual([(p.name.value, p.enabled.value, p.up_to_date.value) for p in security.antivirus_products],
+                         [('Fictional AV', True, False), ('Windows Defender', False, True)])
+
+    def test_unexpected_firewall_action_fails_only_that_profile(self):
+        made = collectors(lambda n, c: {'firewall_domain_inbound': 'Block', 'firewall_private_inbound': 'Maybe',
+                                        'firewall_public_inbound': 1})['firewall_inbound'].collect(AgentConfig())
+        self.assertEqual([made[k].status for k in ('firewall_domain_inbound', 'firewall_private_inbound', 'firewall_public_inbound')],
+                         [Status.OK, Status.COLLECTION_FAILED, Status.COLLECTION_FAILED])
+        raw = json.loads(snapshot().to_json())
+        raw['security']['firewall_public_inbound']['value'] = 'Open'
+        with self.assertRaises(ValueError):
+            AgentSnapshot.from_json(json.dumps(raw).encode())
+
+    def test_account_counts_are_integers_and_consistent(self):
+        made = collectors(lambda n, c: {'local_users_enabled': -1, 'local_admins_enabled': '1'})['local_accounts'].collect(AgentConfig())
+        self.assertEqual((made['local_users_enabled'].status, made['local_admins_enabled'].status),
+                         (Status.COLLECTION_FAILED, Status.COLLECTION_FAILED))
+        raw = json.loads(snapshot().to_json())
+        raw['security']['local_admins_enabled']['value'] = 4
+        with self.assertRaises(ValueError):
+            AgentSnapshot.from_json(json.dumps(raw).encode())
+
+    def test_antivirus_list_bounds_duplicates_and_counts(self):
+        row = FIXTURES['antivirus'][0]
+        made = collectors(lambda n, c: [row, dict(row)])['antivirus'].collect(AgentConfig())
+        self.assertEqual(made['status'].value, 1)
+        made = collectors(lambda n, c: [{'name': f'AV {i}', 'enabled': True, 'up_to_date': True} for i in range(33)])['antivirus'].collect(AgentConfig())
+        self.assertEqual((made['status'].status, made['status'].error), (Status.COLLECTION_FAILED, 'unexpected_output'))
+        made = collectors(lambda n, c: [])['antivirus'].collect(AgentConfig())
+        self.assertEqual((made['status'].status, made['status'].value), (Status.OK, 0))
+        made = collectors(lambda n, c: [{'name': 'AV', 'enabled': 'yes', 'up_to_date': None}])['antivirus'].collect(AgentConfig())
+        self.assertEqual((made['items'][0].enabled.status, made['items'][0].up_to_date.status),
+                         (Status.COLLECTION_FAILED, Status.NOT_AVAILABLE))
+        raw = json.loads(snapshot().to_json())
+        raw['security']['antivirus_status']['value'] = 5
+        with self.assertRaises(ValueError):
+            AgentSnapshot.from_json(json.dumps(raw).encode())
+        raw = json.loads(snapshot().to_json())
+        raw['security']['antivirus_products'].append(raw['security']['antivirus_products'][0])
+        raw['security']['antivirus_status']['value'] = 3
+        with self.assertRaises(ValueError):
+            AgentSnapshot.from_json(json.dumps(raw).encode())
+
+    def test_server_without_security_center_is_not_reported_as_no_antivirus(self):
+        made = WindowsCollector('antivirus', Mock(side_effect=CollectionError('source_unavailable', Status.NOT_AVAILABLE)),
+                                lambda: 'Windows').collect(AgentConfig())
+        self.assertEqual((made['status'].status, made['items']), (Status.NOT_AVAILABLE, ()))
+        expression = QUERIES['antivirus'].expression
+        self.assertIn("ItemNotFoundException", expression)
+        self.assertIn("Name='SecurityCenter2'", expression)
+
+    def test_coverage_queries_are_read_only_and_never_export_account_names(self):
+        for name, source in (('firewall_inbound', 'Get-NetFirewallProfile/ActiveStore/DefaultInboundAction'),
+                             ('local_accounts', 'CIM/Win32_UserAccount+WinNT/S-1-5-32-544'),
+                             ('antivirus', 'CIM/SecurityCenter2/AntiVirusProduct')):
+            self.assertEqual(QUERIES[name].source, source)
+            command = build_command(name, AgentConfig())[-1]
+            for verb in ('Set-', 'Remove-', 'New-Local', 'Add-', 'Enable-', 'Disable-', 'Invoke-WebRequest'):
+                self.assertNotIn(verb, command)
+        local = QUERIES['local_accounts'].expression
+        self.assertNotIn('.Name', local)
+        self.assertIn("@{local_users_enabled=$on.Count; local_admins_enabled=", local)
+        self.assertEqual(QUERIES['local_accounts'].fields, ('local_users_enabled', 'local_admins_enabled'))
+
+    def test_policy_can_omit_coverage_groups(self):
+        from berga_sentinel.agent.policy import BASIC_GROUPS, CollectionPolicy
+        self.assertTrue({'firewall_inbound', 'local_accounts', 'antivirus'} <= BASIC_GROUPS)
+        policy = CollectionPolicy(frozenset(BASIC_GROUPS - {'firewall_inbound', 'local_accounts', 'antivirus'}))
+        units = {name: WindowsCollector(name, lambda n, c: copy.deepcopy(FIXTURES[n]), lambda: 'Windows',
+                                        minimized_identity=name == 'identity')
+                 for name in policy.collectors}
+        result = collect_snapshot(str(uuid4()), collectors=units, policy=policy)
+        security = result.security
+        self.assertEqual({security.firewall_public_inbound.status, security.local_users_enabled.status,
+                          security.antivirus_status.status}, {Status.UNKNOWN})
+        self.assertEqual(security.antivirus_products, ())
+        AgentSnapshot.from_json(result.to_json())

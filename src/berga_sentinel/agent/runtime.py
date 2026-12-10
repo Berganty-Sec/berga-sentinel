@@ -9,7 +9,7 @@ from .config import AgentConfig
 from .logging import collection_status
 from .models import AgentIdentity, AgentSnapshot, CollectedField, CollectionStatus as Status
 from .models import EndpointInventory, SecurityPosture, SCHEMA_VERSION, AGENT_VERSION, now
-from .models import canonical_uuid, iter_collected_fields, check_value, decode, encode, TYPES, MAX_ITEMS, MAX_SERVICES
+from .models import canonical_uuid, iter_collected_fields, check_value, decode, encode, TYPES, MAX_ANTIVIRUS, MAX_ITEMS, MAX_SERVICES
 
 
 def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collectors=None,
@@ -54,7 +54,7 @@ def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collector
                     raise ValueError('Invalid collector row')
                 count = decode(CollectedField, encode(data['status']))
                 check_value(count, int)
-                limit = MAX_SERVICES if name == 'services' else MAX_ITEMS
+                limit = MAX_SERVICES if name == 'services' else MAX_ANTIVIRUS if name == 'antivirus' else MAX_ITEMS
                 if len(data['items']) > limit or (count.status == Status.OK and count.value != len(data['items'])) or (
                         count.status != Status.OK and data['items']):
                     raise ValueError('Invalid collector count')
@@ -112,7 +112,9 @@ def collect_snapshot(agent_id: str, config: AgentConfig | None = None, collector
                                  **collected['updates_service'], **collected['updates_last'],
                                  **collected['bitlocker'], **collected['secure_boot'], **collected['remote_desktop'],
                                  **collected['reboot_pending'], **collected['guest_account'], **collected['smb1'],
-                                 **collected['updates_pending']),
+                                 **collected['updates_pending'], **collected['firewall_inbound'],
+                                 **collected['local_accounts'], antivirus_status=status('antivirus'),
+                                 antivirus_products=items('antivirus')),
         software_status=status('software'), software=items('software'),
         services_status=status('services'), services=items('services'))
     # Several individually bounded collectors can still exceed the aggregate limit.
