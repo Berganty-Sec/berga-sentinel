@@ -7,8 +7,11 @@ from enum import Enum
 import json
 from uuid import UUID
 
-SCHEMA_VERSION = '1.0'
-AGENT_VERSION = '0.1.0'
+SCHEMA_VERSION = '1.1'
+AGENT_VERSION = '0.2.0'
+# Snapshots of the previous contract stay valid (agent queues, stored history):
+# they simply lack the hardening fields added in schema 1.1.
+LEGACY_VERSIONS = (('1.0', '0.1.0'),)
 MAX_ITEMS = 4096
 MAX_SOFTWARE = 4096
 MAX_SERVICES = 128
@@ -20,6 +23,10 @@ ERROR_CODES = frozenset({'timeout', 'source_unavailable', 'permission_denied',
 SERVICE_STATES = frozenset({'Running', 'Stopped', 'Paused', 'Start Pending', 'Stop Pending',
                            'Continue Pending', 'Pause Pending', 'Unknown'})
 STARTUP_TYPES = frozenset({'Auto', 'Manual', 'Disabled', 'Boot', 'System', 'Unknown'})
+# Shell property System.Volume.BitLockerProtection of the system drive, readable
+# without administrator rights: 0 not encryptable, 1 on, 2 off, 3 encrypting,
+# 4 decrypting, 5 suspended, 6 on and locked.
+BITLOCKER_STATES = frozenset(range(7))
 UPDATE_STATES = frozenset({'Running', 'Stopped', 'Paused', 'StartPending', 'StopPending',
                           'ContinuePending', 'PausePending'})
 
@@ -142,6 +149,16 @@ class SecurityPosture:
     uac_enabled: CollectedField
     updates_service_state: CollectedField
     updates_last_install: CollectedField
+    # Schema 1.1. None only when decoding a schema 1.0 snapshot; never encoded then.
+    defender_signature_updated: CollectedField | None = None
+    defender_tamper_protected: CollectedField | None = None
+    bitlocker_system_drive: CollectedField | None = None
+    secure_boot_enabled: CollectedField | None = None
+    remote_desktop_enabled: CollectedField | None = None
+    remote_desktop_nla: CollectedField | None = None
+    reboot_pending: CollectedField | None = None
+    guest_account_enabled: CollectedField | None = None
+    smb1_enabled: CollectedField | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +234,10 @@ TYPES = {
     'active_profiles_status': int, 'defender_enabled': bool,
     'defender_realtime_enabled': bool, 'defender_signature_version': str,
     'uac_enabled': bool, 'updates_service_state': str, 'updates_last_install': str,
+    'defender_signature_updated': str, 'defender_tamper_protected': bool,
+    'bitlocker_system_drive': int, 'secure_boot_enabled': bool,
+    'remote_desktop_enabled': bool, 'remote_desktop_nla': bool,
+    'reboot_pending': bool, 'guest_account_enabled': bool, 'smb1_enabled': bool,
     'version': str, 'state': str, 'startup_type': str, 'software_status': int,
     'services_status': int,
 }
@@ -231,9 +252,17 @@ LISTS = {
 }
 
 
+HARDENING_FIELDS = ('defender_signature_updated', 'defender_tamper_protected', 'bitlocker_system_drive',
+                    'secure_boot_enabled', 'remote_desktop_enabled', 'remote_desktop_nla',
+                    'reboot_pending', 'guest_account_enabled', 'smb1_enabled')
+
+
 def encode(value):
     if is_dataclass(value):
-        return {f.name: encode(getattr(value, f.name)) for f in fields(value)}
+        # A schema 1.0 snapshot re-encodes byte-for-byte: absent 1.1 fields stay absent.
+        return {f.name: encode(getattr(value, f.name)) for f in fields(value)
+                if not (isinstance(value, SecurityPosture) and f.name in HARDENING_FIELDS
+                        and getattr(value, f.name) is None)}
     if isinstance(value, tuple):
         return [encode(item) for item in value]
     if isinstance(value, Enum):
@@ -257,7 +286,9 @@ def iter_collected_fields(value, path=''):
 
 
 def decode(cls, raw):
-    if not isinstance(raw, dict) or set(raw) != {f.name for f in fields(cls)}:
+    names = {f.name for f in fields(cls)}
+    if not isinstance(raw, dict) or (set(raw) != names and not (
+            cls is SecurityPosture and set(raw) == names - set(HARDENING_FIELDS))):
         raise ValueError('Unknown/missing fields')
     if cls is CollectedField:
         return cls(**{**raw, 'status': CollectionStatus(raw['status'])})
@@ -290,7 +321,10 @@ def check_value(item, expected):
 
 def validate_snapshot(raw):
     result = decode(AgentSnapshot, raw)
-    if result.schema_version != SCHEMA_VERSION or result.agent_version != AGENT_VERSION:
+    version = (result.schema_version, result.agent_version)
+    hardening = [getattr(result.security, name) for name in HARDENING_FIELDS]
+    if not ((version == (SCHEMA_VERSION, AGENT_VERSION) and all(f is not None for f in hardening))
+            or (version in LEGACY_VERSIONS and all(f is None for f in hardening))):
         raise ValueError('Unsupported schema/agent version')
     canonical_uuid(result.snapshot_id)
     start = timestamp(result.started_at)
@@ -300,8 +334,12 @@ def validate_snapshot(raw):
     if result.identity.agent_id.status != CollectionStatus.OK:
         raise ValueError('Agent ID required')
     canonical_uuid(result.identity.agent_id.value)
-    if result.security.updates_last_install.status == CollectionStatus.OK:
-        timestamp(result.security.updates_last_install.value)
+    for item in (result.security.updates_last_install, result.security.defender_signature_updated):
+        if item is not None and item.status == CollectionStatus.OK:
+            timestamp(item.value)
+    drive = result.security.bitlocker_system_drive
+    if drive is not None and drive.status == CollectionStatus.OK and drive.value not in BITLOCKER_STATES:
+        raise ValueError('Unexpected BitLocker state')
     for count, items in ((result.software_status, result.software),
                          (result.services_status, result.services),
                          (result.inventory.disks_status, result.inventory.disks),

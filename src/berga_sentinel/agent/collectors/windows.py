@@ -10,7 +10,7 @@ from .queries import QUERIES, MINIMIZED_IDENTITY_QUERY
 from ..config import AgentConfig
 from ..logging import collection_status
 from ..models import CollectedField, CollectionStatus as Status, MAX_ITEMS, TYPES, check_value, now, timestamp
-from ..models import MAX_SERVICES, SERVICE_STATES, STARTUP_TYPES, UPDATE_STATES, strict_json
+from ..models import BITLOCKER_STATES, MAX_SERVICES, SERVICE_STATES, STARTUP_TYPES, UPDATE_STATES, strict_json
 
 
 class CollectionError(Exception):
@@ -209,8 +209,10 @@ class WindowsCollector:
                 for key in query.fields:
                     try:
                         result[key] = field(raw.get(key), query.source, observed_at, TYPES[key])
-                        if key == 'updates_last_install' and result[key].status == Status.OK:
+                        if key in {'updates_last_install', 'defender_signature_updated'} and result[key].status == Status.OK:
                             timestamp(result[key].value)
+                        if key == 'bitlocker_system_drive' and result[key].status == Status.OK and result[key].value not in BITLOCKER_STATES:
+                            raise ValueError('Unexpected BitLocker state')
                         if key == 'updates_service_state' and result[key].status == Status.OK and result[key].value not in UPDATE_STATES:
                             raise ValueError('Unexpected service state')
                     except ValueError:

@@ -207,18 +207,26 @@ const sec=(field,value,status='ok',extra={})=>({field,value,status,source:'test'
 const healthy=()=>[sec('security.active_profiles[0]','Private'),sec('security.active_profiles_status',1),sec('security.defender_enabled',true),
   sec('security.defender_realtime_enabled',true),sec('security.defender_signature_version','1.421.5.0'),
   ...['Domain','Private','Public'].flatMap((n,i)=>[sec(`security.firewall_profiles[${i}].name`,n),sec(`security.firewall_profiles[${i}].enabled`,true)]),
-  sec('security.firewall_status',3),sec('security.uac_enabled',true),sec('security.updates_last_install','2026-12-05T12:00:00+00:00'),sec('security.updates_service_state','Stopped')];
+  sec('security.firewall_status',3),sec('security.uac_enabled',true),sec('security.updates_last_install','2026-12-05T12:00:00+00:00'),sec('security.updates_service_state','Stopped'),
+  sec('security.defender_signature_updated','2026-12-09T20:00:00+00:00'),sec('security.defender_tamper_protected',true),sec('security.bitlocker_system_drive',1),
+  sec('security.secure_boot_enabled',true),sec('security.remote_desktop_enabled',false),sec('security.remote_desktop_nla',true),sec('security.reboot_pending',false),
+  sec('security.guest_account_enabled',false),sec('security.smb1_enabled',false)];
 const evaluations=state=>['windows.defender.antivirus_enabled','windows.uac.enable_lua','windows.firewall.disabled_profiles'].map(k=>({evidence_kind:k,state,observations:[]}));
 test('security controls show each Windows control state, not only findings',()=>{
   const r=securityControls({security_observations:healthy(),evaluations:evaluations('no_finding')});
-  assert.deepEqual(r.controls.map(c=>[c.id,c.tone]),[['firewall','ok'],['defender','ok'],['uac','ok'],['updates','ok']]);
-  assert.deepEqual([r.ok,r.alert,r.unknown],[4,0,0]);
-  const [fw,def,uac,upd]=r.controls;
+  assert.deepEqual(r.controls.map(c=>c.id),['firewall','defender','updates','bitlocker','uac','secure_boot','remote_desktop','smb1','guest']);
+  assert.ok(r.controls.every(c=>c.tone==='ok'),JSON.stringify(r.controls.filter(c=>c.tone!=='ok')));
+  assert.deepEqual([r.ok,r.alert,r.unknown],[9,0,0]);
+  const [fw,def,upd,bl,uac,sb,rdp,smb,guest]=r.controls;
   assert.equal(fw.status,'Ativado em todos os perfis');
   assert.deepEqual(fw.details,['Domínio: ativado','Privado: ativado','Público: ativado','Rede em uso: Privada']);
   assert.equal(fw.rule,'Regra avaliada · sem achado');
   assert.equal(def.status,'Antivírus ativo');
-  assert.ok(def.details.includes('Assinaturas de vírus: versão 1.421.5.0'));
+  assert.ok(def.details.includes('Versão das assinaturas: 1.421.5.0'));
+  assert.ok(def.details.includes('Assinaturas de vírus atualizadas no dia da coleta'));
+  assert.ok(def.details.includes('Proteção contra adulteração: ativada'));
+  assert.deepEqual([bl.status,sb.status,rdp.status,smb.status,guest.status],['Ativada','Ativada','Desativada','Desativado','Desativada']);
+  assert.ok(upd.details.includes('Reinício pendente: não'));
   assert.equal(uac.status,'Ativado');
   assert.equal(upd.status,'Atualização instalada há 4 dias');
   assert.ok(upd.details.includes('Última instalação: 05/12/2026'));
@@ -228,19 +236,35 @@ test('security controls show each Windows control state, not only findings',()=>
 test('disabled controls are alerts and missing data is never shown as safe',()=>{
   const obs=healthy().map(o=>o.field==='security.firewall_profiles[2].enabled'?{...o,value:false}:o.field==='security.defender_realtime_enabled'?{...o,value:false}:
     o.field==='security.uac_enabled'?{...o,value:null,status:'collection_failed',collection_error:'permission_denied'}:
-    o.field==='security.updates_last_install'?{...o,value:'2026-10-01T00:00:00+00:00'}:o);
+    o.field==='security.updates_last_install'?{...o,value:'2026-10-01T00:00:00+00:00'}:o.field==='security.bitlocker_system_drive'?{...o,value:2}:
+    o.field==='security.remote_desktop_enabled'?{...o,value:true}:o.field==='security.remote_desktop_nla'?{...o,value:false}:o.field==='security.smb1_enabled'?{...o,value:true}:
+    o.field==='security.guest_account_enabled'?{...o,value:true}:o.field==='security.secure_boot_enabled'?{...o,value:null,status:'not_available'}:
+    o.field==='security.defender_signature_updated'?{...o,value:'2026-11-20T00:00:00+00:00'}:o);
   const r=securityControls({security_observations:obs,evaluations:[{evidence_kind:'windows.firewall.disabled_profiles',state:'finding'},{evidence_kind:'windows.uac.enable_lua',state:'missing'}]});
-  const [fw,def,uac,upd]=r.controls;
+  const [fw,def,upd,bl,uac,sb,rdp,smb,guest]=r.controls;
   assert.deepEqual([fw.tone,fw.status,fw.rule],['alert','Desativado em 1 perfil','Regra avaliada · gerou achado']);
+  assert.deepEqual([bl.tone,bl.status],['alert','Desativada']);
+  assert.deepEqual([sb.tone,sb.status],['unknown','Não disponível neste computador (BIOS legado)']);
+  assert.deepEqual([rdp.tone,rdp.status],['alert','Ativada sem autenticação prévia']);
+  assert.ok(rdp.details.includes('Autenticação no nível da rede (NLA): não exigida'));
+  assert.deepEqual([smb.tone,guest.tone],['alert','alert']);
+  assert.ok(def.details.includes('Assinaturas de vírus atualizadas há 20 dias'));
   assert.deepEqual([def.tone,def.status],['alert','Antivírus ativo, proteção em tempo real desligada']);
   assert.deepEqual([uac.tone,uac.status,uac.rule],['unknown','Falha na coleta · permissão negada','Regra não avaliada · Ausente']);
   assert.equal(upd.tone,'alert');assert.ok(70>UPDATE_ATTENTION_DAYS);
   assert.equal(upd.status,'Sem instalar atualizações há 70 dias');
 });
+test('a pending restart or old signatures turn an otherwise healthy control into attention',()=>{
+  const obs=healthy().map(o=>o.field==='security.reboot_pending'?{...o,value:true}:o.field==='security.defender_signature_updated'?{...o,value:'2026-11-01T00:00:00+00:00'}:o);
+  const r=securityControls({security_observations:obs});
+  const def=r.controls.find(c=>c.id==='defender'),upd=r.controls.find(c=>c.id==='updates');
+  assert.deepEqual([def.tone,def.status],['alert','Antivírus ativo, assinaturas de 39 dias atrás']);
+  assert.deepEqual([upd.tone,upd.status],['alert','Reinício pendente para concluir atualizações']);
+});
 test('older analyses without security observations fall back to rule evidence',()=>{
   const r=securityControls({evaluations:[{evidence_kind:'windows.defender.antivirus_enabled',state:'no_finding',observations:[sec('security.defender_enabled',true)]}]});
   assert.equal(r.controls[1].status,'Antivírus ativo');assert.equal(r.controls[1].tone,'unknown');
-  assert.deepEqual([r.controls[0].tone,r.controls[2].tone,r.controls[3].tone],['unknown','unknown','unknown']);
-  assert.equal(r.controls[3].status,'Não informado pelo agente');
-  assert.deepEqual(securityControls(null).controls.map(c=>c.tone),['unknown','unknown','unknown','unknown']);
+  assert.ok(r.controls.filter(c=>c.id!=='defender').every(c=>c.tone==='unknown'));
+  assert.equal(r.controls.find(c=>c.id==='bitlocker').status,'Não verificado · requer o agente atualizado');
+  assert.ok(securityControls(null).controls.every(c=>c.tone==='unknown'));
 });

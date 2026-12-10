@@ -585,7 +585,7 @@ body { background:var(--background); color:var(--text); font-family:Segoe UI,Ari
 .technical-shell .security-controls { margin:18px 0; }
 .technical-shell .security-controls .card-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px; }
 .technical-shell .security-controls h3 { margin:0;font-size:15px; }
-.technical-shell .control-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px; }
+.technical-shell .control-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px; }
 .technical-shell .control-tile { background:var(--raised);border:1px solid var(--line);border-top:3px solid var(--muted);border-radius:10px;padding:14px 16px;min-width:0; }
 .technical-shell .control-tile.ok { border-top-color:var(--accent); }
 .technical-shell .control-tile.alert { border-top-color:var(--red); }

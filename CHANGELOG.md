@@ -5,6 +5,17 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Agente 0.2.0 (contrato de snapshot 1.1) coleta mais controles de proteção,
+  todos lidos sem administrador: criptografia do disco do sistema (BitLocker,
+  pela propriedade do Shell), Secure Boot, Área de Trabalho Remota e NLA (com a
+  política de grupo prevalecendo), reinício pendente, conta Convidado (RID 501),
+  SMBv1 (driver `mrxsmb10`), data das assinaturas e proteção contra adulteração
+  do Defender. Novos grupos `bitlocker`, `secure_boot`, `remote_desktop`,
+  `reboot_pending`, `guest_account`, `smb1` (no modelo `agent.json.example`). O
+  servidor continua aceitando snapshots 1.0 do agente 0.1.0 (fila local e
+  histórico), sem os campos novos e com o mesmo conteúdo canônico. A aba
+  Segurança mostra 9 cartões; com agente antigo os novos aparecem como "Não
+  verificado · requer o agente atualizado". Textos legais 1.2.
 - Aba Segurança: o cartão "Postura Windows" mostra o estado de cada controle
   coletado, em cartões simples com OK / Atenção / Não verificado: Firewall do
   Windows (cada perfil e a rede em uso), Microsoft Defender (antivírus, proteção
