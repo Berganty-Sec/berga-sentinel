@@ -1,4 +1,4 @@
-import {label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer} from './core.js';
+import {label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,securityTally} from './core.js';
 
 const root=document.getElementById('app');
 const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
@@ -324,14 +324,33 @@ function security(history=false) {
   const filters=history?el('div',{class:'toolbar'},el('label',{},'Estado persistido nesta página',el('select',{id:'history-state',onchange:e=>{s.historyState=e.target.value;render();}},['','completed','partial','failed','not_analyzable'].map(value=>el('option',{value,selected:s.historyState===value},value?label(value):'Todos')))),el('label',{},'Analisado desde · UTC',el('input',{id:'history-after',type:'date',value:s.historyAfter,onchange:e=>{s.historyAfter=e.target.value;render();}}))):null;
   return [el('div',{class:'toolbar view-toolbar'},chooser,filters),el('p',{class:'muted view-note'},history?'Linha do tempo desta página, por data registrada da análise. Paginação por identificadores; filtros locais não cobrem todo o histórico. Não é uma tendência estimada.':'Achados e avaliações do Core. Resultados parciais, antigos ou não analisáveis não comprovam segurança.'),
     !s.detail?(history?card('Selecione um dispositivo',el('p',{class:'muted'},'Abra um endpoint para consultar análises autorizadas.')):securityPriorities()):!analyses.length?card('Sem análise disponível',el('p',{class:'notice'},'Não há resultado nesta página, ou a consulta não é autorizada. Ausência de evidência não é ausência de risco.')):analyses.map(a=>{const section=card(history?'Análise persistida':'Postura Windows',el('div',{},
-      el('div',{class:'toolbar'},badge(a.effective_state),badge(a.freshness),badge(a.currentness)),el('p',{class:'analysis-meta'},`Estado persistido: ${label(a.state)} · regras: ${a.rules_version} · mecanismo: ${a.engine_version}`),
-      el('small',{class:'mono analysis-ids'},`Análise ${a.analysis_id} · snapshot ${a.snapshot_id}`),timestamps(a,a),
+      el('div',{class:'toolbar'},badge(a.effective_state),badge(a.freshness),badge(a.currentness)),
+      history?null:securityPanel(a),
+      timestamps(a,a),
       a.error_code?el('p',{class:'notice'},`Erro: ${a.error_code}`):null,
       ...a.findings.map(f=>findingCard(f)),
       !a.findings.length?el('p',{class:'notice'},a.effective_state==='completed'?'Nenhum achado nas regras avaliadas deste snapshot. A conclusão se limita aos controles suportados.':'Sem achados publicáveis; a análise não permite uma conclusão segura.'):null,
-      el('details',{},el('summary',{},'Avaliações, status de coleta e procedência'),el('pre',{},JSON.stringify(a.evaluations,null,2)))));
+      el('details',{},el('summary',{},'Avaliações, status de coleta e procedência'),el('p',{class:'analysis-meta'},`Estado persistido: ${label(a.state)} · regras: ${a.rules_version} · mecanismo: ${a.engine_version}`),
+        el('small',{class:'mono analysis-ids'},`Análise ${a.analysis_id} · snapshot ${a.snapshot_id}`),el('pre',{},JSON.stringify(a.evaluations,null,2)))));
       if(history){section.classList.add('timeline-entry');section.querySelector('h2').append(el('time',{class:'timeline-date',datetime:a.analyzed_at},date(a.analyzed_at)));}return section;}),
     s.detail&&history?el('div',{class:'pager'},button('Início do histórico',()=>{s.analysisCursor=null;restart();},s.busy),button('Mais análises',()=>{s.analysisCursor=s.analyses.page.next_cursor;restart();},!s.analyses?.page.next_cursor||s.busy)):null];
+}
+const controlIcons={firewall:'shield',defender:'shield',uac:'attention',updates:'refresh'};
+const controlStates={ok:'OK',attention:'Atenção',unknown:'Sem dados'};
+function securityPanel(a) {
+  // Read from the inventory of the same snapshot when it is the one loaded; otherwise
+  // only what the analysis itself carries (its evaluation observations).
+  const sameSnapshot=s.inventory?.metadata?.snapshot_id===a.snapshot_id;
+  const items=sameSnapshot?s.inventory.items:(a.evaluations??[]).flatMap(e=>e.observations??[]);
+  const controls=securityControls(items,a.evaluations,Date.now()),tally=securityTally(controls);
+  const summary=[tally.ok?`${tally.ok} OK`:null,tally.attention?`${tally.attention} ${tally.attention===1?'pede':'pedem'} atenção`:null,tally.unknown?`${tally.unknown} sem dados`:null].filter(Boolean).join(' · ');
+  return el('section',{class:'security-controls','aria-label':'Controles de segurança'},
+    el('p',{class:'security-summary'},el('strong',{},'Controles de segurança'),el('span',{},summary)),
+    el('div',{class:'control-grid'},controls.map(c=>el('article',{class:'control-card '+c.status},
+      el('div',{class:'control-head'},el('span',{class:'control-icon','aria-hidden':true},icon(controlIcons[c.id])),el('h3',{},c.title),el('span',{class:'control-state '+c.status},controlStates[c.status])),
+      el('strong',{class:'control-headline'},c.headline),...c.details.map(text=>el('span',{class:'control-detail'},text)),
+      c.id==='updates'?el('small',{class:'control-note'},'Indicador informativo: não gera achado.'):null))),
+    sameSnapshot?null:el('p',{class:'muted control-note'},'Inventário deste snapshot ainda não carregado: detalhes limitados ao que a análise registrou.'));
 }
 function findingCard(f,{device=null,actions=null}={}) {
   const tone=f.severity==='Crítica'?'severity-critical':f.severity==='Alta'?'severity-high':f.severity==='Média'?'severity-medium':'';

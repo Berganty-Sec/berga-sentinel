@@ -582,3 +582,23 @@ body { background:var(--background); color:var(--text); font-family:Segoe UI,Ari
 .technical-shell .card .toolbar:first-child { padding:0 0 8px;gap:8px; }
 .technical-shell .scope-strip strong .badge { font-size:11px;font-weight:400; }
 .overview-shell .collection-age { border-left:1px solid #33445c;padding-left:12px;margin-left:12px;font-size:11px;color:#b2c9e7; }
+/* Security controls (Firewall, Defender, UAC, Windows Update) */
+.technical-shell .security-controls { margin:14px 0 6px; }
+.technical-shell .security-summary { display:flex;align-items:baseline;gap:12px;margin-bottom:10px; }
+.technical-shell .security-summary strong { font-size:13px; }
+.technical-shell .security-summary span { color:var(--secondary);font-size:12px; }
+.technical-shell .control-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px; }
+.technical-shell .control-card { background:var(--raised);border:1px solid var(--line);border-left:3px solid var(--muted);border-radius:10px;padding:14px 16px;min-width:0; }
+.technical-shell .control-card.ok { border-left-color:var(--accent); }
+.technical-shell .control-card.attention { border-left-color:var(--amber); }
+.technical-shell .control-head { display:flex;align-items:center;gap:8px;margin-bottom:10px; }
+.technical-shell .control-head h3 { font-size:11px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin:0;flex:1;min-width:0; }
+.technical-shell .control-icon svg { width:15px;height:15px;color:var(--accent); }
+.technical-shell .control-state { font-size:10px;border-radius:5px;padding:2px 7px;border:1px solid #35505e;color:#b7d0dc;white-space:nowrap; }
+.technical-shell .control-state.ok { color:var(--accent);border-color:#3f6f63; }
+.technical-shell .control-state.attention { color:var(--amber);border-color:#a983443d;background:#47392a55; }
+.technical-shell .control-headline { display:block;font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere; }
+.technical-shell .control-detail { display:block;color:var(--secondary);font-size:12px;margin-top:4px;line-height:1.45;overflow-wrap:anywhere; }
+.technical-shell .control-note { display:block;color:var(--muted);font-size:11px;margin-top:8px; }
+@media(max-width:1100px) { .technical-shell .control-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:640px) { .technical-shell .control-grid { grid-template-columns:1fr; } }

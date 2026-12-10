@@ -5,6 +5,13 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Aba Segurança do painel mostra os controles do Windows em cartões: Firewall
+  (estado de cada perfil e a rede conectada agora), Microsoft Defender
+  (antivírus, proteção em tempo real, versão das assinaturas), UAC e Windows
+  Update (dias desde a última atualização instalada e estado do serviço), cada
+  um com OK, Atenção ou Sem dados. Dado ausente ou com falha nunca aparece como
+  OK. Windows Update é indicador: mais de 35 dias sem instalar pede atenção,
+  mas não gera achado. Antes esses dados só apareciam num JSON recolhido.
 - Painel: o login dura enquanto houver uma aba do painel aberta. Fechar todas
   as abas e abrir de novo pede usuário, senha e segundo fator. Limites no
   servidor: 10 min sem nenhuma aba consultando (`idle_seconds`) e 12 h no total

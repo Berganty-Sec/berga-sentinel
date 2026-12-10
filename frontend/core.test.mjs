@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER} from './core.js';
+import {securityControls,securityTally,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER} from './core.js';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -202,4 +202,47 @@ test('collection age is relative to the newest collected snapshot',()=>{
  assert.equal(ago('2026-12-05T12:00:00Z',now),'há 4 dias');assert.equal(ago(null,now),null);assert.equal(ago('2026-12-09T11:59:40Z',now),'agora há pouco');
  assert.equal(newestCollection([{inventory:{metadata:{completed_at:'2026-12-09T10:00:00Z'}}},{},{inventory:{metadata:{completed_at:'2026-12-09T11:00:00Z'}}}]),'2026-12-09T11:00:00Z');
  assert.equal(newestCollection([]),null);
+});
+test('security controls summarize firewall, Defender, UAC and Windows Update from the snapshot',()=>{
+ const now=Date.parse('2026-12-10T12:00:00Z');
+ const ok=(field,value)=>({field,value,status:'ok',source:'PowerShell'});
+ const items=[ok('security.firewall_status',3),ok('security.firewall_profiles[0].name','Domain'),ok('security.firewall_profiles[0].enabled',true),
+  ok('security.firewall_profiles[1].name','Private'),ok('security.firewall_profiles[1].enabled',true),
+  ok('security.firewall_profiles[2].name','Public'),ok('security.firewall_profiles[2].enabled',true),
+  ok('security.active_profiles_status',1),ok('security.active_profiles[0]','Private'),
+  ok('security.defender_enabled',true),ok('security.defender_realtime_enabled',true),ok('security.defender_signature_version','1.421.1.0'),
+  ok('security.uac_enabled',true),ok('security.updates_service_state','Stopped'),ok('security.updates_last_install','2026-12-03T10:00:00Z')];
+ const evaluations=[{rule_id:'posture.windows_firewall_disabled_profiles',evidence_kind:'windows.firewall.disabled_profiles',state:'no_finding'},
+  {rule_id:'posture.windows_defender_antivirus_enabled',evidence_kind:'windows.defender.antivirus_enabled',state:'no_finding'},
+  {rule_id:'posture.windows_uac_enable_lua',evidence_kind:'windows.uac.enable_lua',state:'no_finding'}];
+ const controls=securityControls(items,evaluations,now);
+ assert.deepEqual(controls.map(c=>[c.id,c.status,c.headline]),[
+  ['firewall','ok','Ativo nos 3 perfis'],['defender','ok','Antivírus ativo'],['uac','ok','UAC ativado'],['updates','ok','Última atualização há 7 dias']]);
+ assert.deepEqual(controls[0].details,['Domínio: ativo · Privado: ativo · Público: ativo','Rede conectada agora: Privada']);
+ assert.deepEqual(controls[1].details,['Proteção em tempo real ativa','Assinaturas 1.421.1.0']);
+ assert.equal(controls[0].assessed,true);assert.equal(controls[3].assessed,false);
+ assert.match(controls[3].details.join(' '),/Serviço Windows Update: parado \(inicia sob demanda\)/);
+ assert.deepEqual(securityTally(controls),{ok:4,attention:0,unknown:0});
+});
+test('security controls flag what is off and never call missing data safe',()=>{
+ const now=Date.parse('2026-12-10T12:00:00Z');
+ const ok=(field,value)=>({field,value,status:'ok',source:'PowerShell'});
+ const items=[ok('security.firewall_status',2),ok('security.firewall_profiles[0].name','Private'),ok('security.firewall_profiles[0].enabled',true),
+  ok('security.firewall_profiles[1].name','Public'),ok('security.firewall_profiles[1].enabled',false),
+  ok('security.defender_enabled',true),ok('security.defender_realtime_enabled',false),
+  {field:'security.uac_enabled',value:null,status:'collection_failed',collection_error:'timeout',source:'Registry/EnableLUA'},
+  ok('security.updates_service_state','Running'),ok('security.updates_last_install','2026-10-01T10:00:00Z')];
+ const controls=securityControls(items,[{evidence_kind:'windows.firewall.disabled_profiles',state:'finding'}],now);
+ const by=Object.fromEntries(controls.map(c=>[c.id,c]));
+ assert.equal(by.firewall.status,'attention');assert.equal(by.firewall.headline,'Desativado em: Público');
+ assert.equal(by.defender.status,'attention');assert.equal(by.defender.headline,'Proteção em tempo real desligada');
+ assert.equal(by.uac.status,'unknown');assert.match(by.uac.headline,/Falha na coleta · tempo esgotado/);
+ assert.equal(by.updates.status,'attention');assert.equal(by.updates.headline,'Última atualização há 70 dias');
+ // Defender group disabled in agent policy: unknown, not safe.
+ const off=securityControls([{field:'security.defender_enabled',value:null,status:'not_available',source:'Local/collection-policy'}],[],now);
+ const defender=off.find(c=>c.id==='defender');
+ assert.equal(defender.status,'unknown');assert.match(defender.headline,/grupo desativado/);
+ assert.equal(off.find(c=>c.id==='firewall').headline,'Não coletado neste snapshot');
+ assert.deepEqual(securityTally(off),{ok:0,attention:0,unknown:4});
+ assert.equal(securityControls(undefined,undefined,now).length,4);
 });
