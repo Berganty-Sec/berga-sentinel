@@ -245,6 +245,24 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluation['observations'][0]['status'], 'unknown')
         self.assertIsNone(evaluation['observations'][0]['value'])
 
+    async def test_analysis_lists_every_collected_security_control(self):
+        result = (await self.get('analyses')).json()['items'][0]
+        controls = result['security_observations']
+        paths = [o['field'] for o in controls]
+        self.assertEqual(paths, sorted(set(paths)))
+        self.assertTrue(all(path.startswith('security.') for path in paths))
+        expected = {f'security.{name}': getattr(self.item.security, name) for name in (
+            'firewall_status', 'defender_enabled', 'defender_realtime_enabled', 'defender_signature_version',
+            'uac_enabled', 'updates_service_state', 'updates_last_install')}
+        expected['security.firewall_profiles[0].enabled'] = self.item.security.firewall_profiles[0].enabled
+        for path, field in expected.items():
+            observation = next(o for o in controls if o['field'] == path)
+            self.assertEqual((observation['value'], observation['status'], observation['source']),
+                             (field.value, field.status.value, field.source))
+        # Inventory still excludes security fields; they are read only with analysis permission.
+        inventory = [i['field'] for i in await self.collect_pages('inventory', limit=50)]
+        self.assertFalse(any(path.startswith('security.') for path in inventory))
+
     async def test_worker_metrics_are_aggregate_and_isolated(self):
         worker = SnapshotWorker(self.repository, clock=lambda: self.reference.timestamp())
         worker.run_batch(self.principal)

@@ -283,3 +283,57 @@ export function ago(value, now=Date.now()) {
 export function newestCollection(records) {
   return records.map(r=>r.inventory?.metadata?.completed_at).filter(v=>Number.isFinite(Date.parse(v))).sort().at(-1)??null;
 }
+// Windows security controls of one analysed snapshot, each with its own state, so
+// the security view shows Firewall/Defender/UAC/Windows Update instead of only
+// findings. Rule-backed controls also carry the Core rule outcome; Windows Update
+// has no finding rule and its age is only an indication, never a finding.
+const firewallProfileNames=Object.freeze({Domain:'Domínio',Private:'Privado',Public:'Público'});
+const networkCategoryNames=Object.freeze({Public:'Pública',Private:'Privada',DomainAuthenticated:'Domínio'});
+const updateServiceNames=Object.freeze({Running:'em execução',Stopped:'parado no momento (o Windows o inicia quando precisa)',Paused:'pausado',StartPending:'iniciando',StopPending:'parando',ContinuePending:'retomando',PausePending:'pausando'});
+const ruleOutcome=Object.freeze({finding:'Regra avaliada · gerou achado',no_finding:'Regra avaliada · sem achado'});
+export const UPDATE_ATTENTION_DAYS=35;
+export function securityControls(analysis) {
+  const byField=new Map((analysis?.security_observations??[]).map(o=>[String(o.field),o]));
+  for (const e of analysis?.evaluations??[]) for (const o of e.observations??[]) if(!byField.has(String(o.field))) byField.set(String(o.field),o);
+  const ok=path=>{const o=byField.get(path);return o?.status==='ok'?o.value:null;};
+  const gap=path=>{const o=byField.get(path);return o?observationValue(o):'Não informado pelo agente';};
+  const evaluation=kind=>(analysis?.evaluations??[]).find(e=>e.evidence_kind===kind);
+  const rule=kind=>{const e=evaluation(kind);return e?ruleOutcome[e.state]??`Regra não avaliada · ${label(e.state)}`:null;};
+  const items=(prefix)=>{const list=new Map();for(const [path,o] of byField){const m=new RegExp('^'+prefix.replace(/[.[\]]/g,'\\$&')+'\\[(\\d+)\\](?:\\.(\\w+))?$').exec(path);if(!m)continue;const entry=list.get(Number(m[1]))??{index:Number(m[1])};if(o.status==='ok')entry[m[2]??'value']=o.value;list.set(entry.index,entry);}return [...list.values()].sort((a,b)=>a.index-b.index);};
+  const yes=(value,on,off)=>value===true?on:value===false?off:'não informado';
+  // Firewall: every profile must be enabled.
+  const profiles=items('security.firewall_profiles');
+  const known=profiles.filter(p=>typeof p.enabled==='boolean');
+  const disabled=known.filter(p=>p.enabled===false);
+  const networks=items('security.active_profiles').map(p=>networkCategoryNames[p.value]??p.value).filter(Boolean);
+  const firewall={id:'firewall',title:'Firewall do Windows',
+    tone:byField.get('security.firewall_status')?.status!=='ok'||!known.length?'unknown':disabled.length?'alert':known.length===profiles.length?'ok':'unknown',
+    details:[...profiles.map(p=>`${firewallProfileNames[p.name]??p.name??'Perfil '+(p.index+1)}: ${yes(p.enabled,'ativado','desativado')}`),
+      networks.length?`Rede em uso: ${networks.join(', ')}`:null],rule:rule('windows.firewall.disabled_profiles')};
+  firewall.status=firewall.tone==='ok'?'Ativado em todos os perfis':disabled.length?`Desativado em ${disabled.length} ${disabled.length===1?'perfil':'perfis'}`:
+    byField.get('security.firewall_status')?.status!=='ok'?gap('security.firewall_status'):'Estado dos perfis não informado';
+  // Microsoft Defender: antivirus and realtime protection.
+  const av=ok('security.defender_enabled'),realtime=ok('security.defender_realtime_enabled'),signatures=ok('security.defender_signature_version');
+  const defender={id:'defender',title:'Microsoft Defender',
+    tone:av===false||realtime===false?'alert':av===true?(realtime===true?'ok':'unknown'):'unknown',
+    status:av===true?(realtime===false?'Antivírus ativo, proteção em tempo real desligada':'Antivírus ativo'):av===false?'Antivírus desativado':gap('security.defender_enabled'),
+    details:[`Proteção em tempo real: ${realtime!=null?yes(realtime,'ativada','desativada'):gap('security.defender_realtime_enabled').toLowerCase()}`,
+      signatures?`Assinaturas de vírus: versão ${signatures}`:null],rule:rule('windows.defender.antivirus_enabled')};
+  // UAC.
+  const lua=ok('security.uac_enabled');
+  const uac={id:'uac',title:'Controle de Conta de Usuário (UAC)',tone:lua===true?'ok':lua===false?'alert':'unknown',
+    status:lua===true?'Ativado':lua===false?'Desativado':gap('security.uac_enabled'),
+    details:['Pede confirmação antes de mudanças com permissão de administrador'],rule:rule('windows.uac.enable_lua')};
+  // Windows Update: last installation, measured against the collection time.
+  const lastObs=byField.get('security.updates_last_install'),last=ok('security.updates_last_install'),service=ok('security.updates_service_state');
+  const lastAt=Date.parse(last),seenAt=Date.parse(lastObs?.observed_at);
+  const days=Number.isFinite(lastAt)&&Number.isFinite(seenAt)?Math.max(0,Math.floor((seenAt-lastAt)/86400000)):null;
+  const update={id:'updates',title:'Windows Update',tone:days==null?'unknown':days>UPDATE_ATTENTION_DAYS?'alert':'ok',
+    status:days==null?(lastObs?.status==='ok'?'Nenhuma instalação registrada pelo Windows':gap('security.updates_last_install')):
+      days===0?'Atualização instalada no dia da coleta':days>UPDATE_ATTENTION_DAYS?`Sem instalar atualizações há ${days} dias`:`Atualização instalada há ${days} ${days===1?'dia':'dias'}`,
+    details:[Number.isFinite(lastAt)?'Última instalação: '+new Date(lastAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null,
+      `Serviço Windows Update: ${service?updateServiceNames[service]??service:gap('security.updates_service_state').toLowerCase()}`],
+    rule:`Indicativo · sem regra de achado (atenção acima de ${UPDATE_ATTENTION_DAYS} dias)`};
+  const controls=[firewall,defender,uac,update].map(c=>({...c,details:c.details.filter(Boolean)}));
+  return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
+}
