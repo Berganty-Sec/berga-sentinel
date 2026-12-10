@@ -90,7 +90,7 @@ def run_task():
         time.sleep(3)
         info = json.loads(powershell("$i=Get-ScheduledTaskInfo -TaskName 'Berga Sentinel';$t=Get-ScheduledTask -TaskName 'Berga Sentinel';"
                                      "@{state=\"$($t.State)\";ticks=\"$($i.LastRunTime.Ticks)\";result=$i.LastTaskResult}|ConvertTo-Json"))
-        if info['state'] == 'Ready' and info['ticks'] != before:
+        if info['state'] == 'Ready' and info['ticks'] != before and info['result'] != 0x41301:  # 0x41301: still running
             return info['result']
     raise AssertionError('Scheduled task did not finish in 10 minutes: %s\n%s' % (info, log_text()))
 
