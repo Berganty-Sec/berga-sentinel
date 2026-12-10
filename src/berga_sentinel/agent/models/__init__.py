@@ -169,6 +169,7 @@ class SecurityPosture:
     uac_secure_desktop: CollectedField | None = None
     updates_service_start: CollectedField | None = None
     updates_paused_until: CollectedField | None = None
+    admin_account_enabled: CollectedField | None = None
 
 
 @dataclass(frozen=True)
@@ -250,7 +251,7 @@ TYPES = {
     'reboot_pending': bool, 'guest_account_enabled': bool, 'smb1_enabled': bool,
     'updates_pending_count': int, 'updates_last_search': str,
     'defender_running_mode': str, 'uac_admin_prompt': int, 'uac_secure_desktop': bool,
-    'updates_service_start': str, 'updates_paused_until': str,
+    'updates_service_start': str, 'updates_paused_until': str, 'admin_account_enabled': bool,
     'version': str, 'state': str, 'startup_type': str, 'software_status': int,
     'services_status': int,
 }
@@ -269,7 +270,8 @@ HARDENING_FIELDS = ('defender_signature_updated', 'defender_tamper_protected', '
                     'secure_boot_enabled', 'remote_desktop_enabled', 'remote_desktop_nla',
                     'reboot_pending', 'guest_account_enabled', 'smb1_enabled',
                     'updates_pending_count', 'updates_last_search', 'defender_running_mode',
-                    'uac_admin_prompt', 'uac_secure_desktop', 'updates_service_start', 'updates_paused_until')
+                    'uac_admin_prompt', 'uac_secure_desktop', 'updates_service_start', 'updates_paused_until',
+                    'admin_account_enabled')
 
 
 def encode(value):

@@ -48,7 +48,7 @@ concordou por escrito].
 | Firewall e tipo de rede conectada | perfis ligados ou desligados; rede pública, privada ou de domínio |
 | Antivírus Defender e UAC | ligado ou desligado, versão e data das assinaturas, proteção contra adulteração |
 | Windows Update | serviço ativo, data da última atualização instalada, quantas atualizações faltam instalar, pausa e reinício pendente |
-| Proteções do Windows | criptografia do disco do sistema (BitLocker), inicialização segura, Área de Trabalho Remota, conta Convidado e SMBv1: só ligado ou desligado |
+| Proteções do Windows | criptografia do disco do sistema (BitLocker), inicialização segura, Área de Trabalho Remota, contas internas Convidado e Administrador e SMBv1: só ligado ou desligado |
 | Serviços de segurança do Windows | se estão em execução |
 
 Cada computador recebe um código aleatório; ele não é ligado ao seu CPF, e-mail

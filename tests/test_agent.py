@@ -35,7 +35,7 @@ FIXTURES = {
                      defender_running_mode='Normal'),
     'bitlocker': dict(bitlocker_system_drive=2), 'secure_boot': dict(secure_boot_enabled=True),
     'remote_desktop': dict(remote_desktop_enabled=True, remote_desktop_nla=True),
-    'reboot_pending': dict(reboot_pending=False), 'guest_account': dict(guest_account_enabled=False),
+    'reboot_pending': dict(reboot_pending=False), 'guest_account': dict(guest_account_enabled=False, admin_account_enabled=False),
     'smb1': dict(smb1_enabled=False),
     'updates_pending': dict(updates_pending_count=2, updates_last_search='2001-01-02T00:00:00+00:00',
                             updates_paused_until='2001-01-03T00:00:00+00:00'),
@@ -171,6 +171,7 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIs(security.remote_desktop_nla.value, True)
         self.assertIs(security.reboot_pending.value, False)
         self.assertIs(security.guest_account_enabled.value, False)
+        self.assertIs(security.admin_account_enabled.value, False)
         self.assertIs(security.smb1_enabled.value, False)
         self.assertEqual(security.updates_pending_count.value, 2)
         self.assertEqual(security.updates_last_search.value, '2001-01-02T00:00:00+00:00')
@@ -236,7 +237,7 @@ class HardeningContractTests(unittest.TestCase):
     def test_queries_read_without_admin_sources_and_fixed_text(self):
         for name, source in (('bitlocker', 'Shell/System.Volume.BitLockerProtection'), ('secure_boot', 'Registry/SecureBoot/State'),
                              ('remote_desktop', 'Registry/TerminalServer'), ('reboot_pending', 'Registry/RebootRequired'),
-                             ('guest_account', 'CIM/Win32_UserAccount/RID-501'), ('smb1', 'Registry/Services/mrxsmb10'),
+                             ('guest_account', 'CIM/Win32_UserAccount/RID-500-501'), ('smb1', 'Registry/Services/mrxsmb10'),
                              ('updates_pending', 'WindowsUpdate/Searcher/offline')):
             self.assertEqual(QUERIES[name].source, source)
             command = build_command(name, AgentConfig())

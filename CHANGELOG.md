@@ -8,7 +8,7 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 - Agente 0.2.0 (contrato de snapshot 1.1) coleta mais controles de proteção,
   todos lidos sem administrador: criptografia do disco do sistema (BitLocker,
   pela propriedade do Shell), Secure Boot, Área de Trabalho Remota e NLA (com a
-  política de grupo prevalecendo), reinício pendente, conta Convidado (RID 501),
+  política de grupo prevalecendo), reinício pendente, contas internas Convidado e Administrador (RID 501/500),
   SMBv1 (driver `mrxsmb10` e servidor), data das assinaturas, proteção contra
   adulteração e modo do Defender (passivo vira Atenção), nível de confirmação
   do UAC, tipo de início e pausa do Windows Update, e quantas atualizações o

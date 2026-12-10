@@ -42,7 +42,7 @@ prestadores e outras pessoas que usam os Endpoints) e operadores do painel.
 | `firewall`, `active_profiles` | Estado dos perfis do Firewall e categorias das redes conectadas | Não, isoladamente |
 | `defender`, `uac` | Estado do antivírus Defender, proteção em tempo real, versão e data das assinaturas, proteção contra adulteração, modo do Defender e UAC (com o nível de confirmação) | Não, isoladamente |
 | `updates_service`, `updates_last`, `updates_pending` | Estado e tipo de início do Windows Update, data da última instalação, quantidade de atualizações já encontradas pelo Windows e não instaladas (sem os nomes), data da última busca e pausa | Não, isoladamente |
-| `bitlocker`, `secure_boot`, `remote_desktop`, `reboot_pending`, `guest_account`, `smb1` | Se o disco do sistema está criptografado, se a inicialização segura, a Área de Trabalho Remota (e a autenticação NLA), a conta Convidado e o SMBv1 estão ligados, e se há reinício pendente (só ligado/desligado, sem conteúdo de arquivos nem contas de usuários) | Não, isoladamente |
+| `bitlocker`, `secure_boot`, `remote_desktop`, `reboot_pending`, `guest_account`, `smb1` | Se o disco do sistema está criptografado, se a inicialização segura, a Área de Trabalho Remota (e a autenticação NLA), as contas internas Convidado e Administrador e o SMBv1 estão ligados, e se há reinício pendente (só ligado/desligado, sem conteúdo de arquivos nem contas de usuários) | Não, isoladamente |
 | `services` | Estado de serviços de segurança do Windows (lista fixa) | Não, isoladamente |
 
 2.3. Além dos grupos, o servidor guarda: identificadores aleatórios do cliente

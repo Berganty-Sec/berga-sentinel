@@ -293,6 +293,12 @@ const updateServiceNames=Object.freeze({Running:'em execução',Stopped:'parado 
 const ruleOutcome=Object.freeze({finding:'Regra avaliada · gerou achado',no_finding:'Regra avaliada · sem achado'});
 export const UPDATE_ATTENTION_DAYS=35;
 export const SIGNATURE_ATTENTION_DAYS=7;
+// Calendar days in the viewer's time zone: yesterday 22:00 -> today 07:00 is 1 day, not 0.
+export function calendarDays(at,seen) {
+  const day=ms=>{const d=new Date(ms);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());};
+  return Math.max(0,Math.round((day(seen)-day(at))/86400000));
+}
+const localDateTime=ms=>new Date(ms).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
 const defenderModes=Object.freeze({'Normal':'normal (protegendo)','Passive Mode':'passivo','SxS Passive Mode':'passivo (lado a lado)','EDR Block Mode':'bloqueio EDR','Not running':'parado'});
 const uacLevels=Object.freeze({0:'eleva sem perguntar',1:'pede senha na tela protegida',2:'pede confirmação na tela protegida',3:'pede senha',4:'pede confirmação',5:'padrão do Windows (confirma programas de terceiros)'});
 const startTypes=Object.freeze({Automatic:'automático',AutomaticDelayedStart:'automático (atrasado)',Manual:'manual (o Windows inicia quando precisa)',Disabled:'desativado',Boot:'na inicialização',System:'pelo sistema'});
@@ -305,7 +311,7 @@ export function securityControls(analysis) {
   // A field absent from the snapshot means the agent predates it (schema 1.0).
   const gap=path=>{const o=byField.get(path);return o?observationValue(o):'Não verificado · requer o agente atualizado';};
   const daysBefore=path=>{const o=byField.get(path),at=Date.parse(o?.status==='ok'?o.value:null),seen=Date.parse(o?.observed_at);
-    return Number.isFinite(at)&&Number.isFinite(seen)?Math.max(0,Math.floor((seen-at)/86400000)):null;};
+    return Number.isFinite(at)&&Number.isFinite(seen)?calendarDays(at,seen):null;};
   const evaluation=kind=>(analysis?.evaluations??[]).find(e=>e.evidence_kind===kind);
   const rule=kind=>{const e=evaluation(kind);return e?ruleOutcome[e.state]??`Regra não avaliada · ${label(e.state)}`:null;};
   const items=(prefix)=>{const list=new Map();for(const [path,o] of byField){const m=new RegExp('^'+prefix.replace(/[.[\]]/g,'\\$&')+'\\[(\\d+)\\](?:\\.(\\w+))?$').exec(path);if(!m)continue;const entry=list.get(Number(m[1]))??{index:Number(m[1])};if(o.status==='ok')entry[m[2]??'value']=o.value;list.set(entry.index,entry);}return [...list.values()].sort((a,b)=>a.index-b.index);};
@@ -349,20 +355,20 @@ export function securityControls(analysis) {
   const startType=ok('security.updates_service_start'),serviceOff=startType==='Disabled';
   const pausedAt=Date.parse(ok('security.updates_paused_until')),pausedSeen=Date.parse(byField.get('security.updates_paused_until')?.observed_at);
   const paused=Number.isFinite(pausedAt)&&Number.isFinite(pausedSeen)&&pausedAt>pausedSeen;
-  const pausedText=paused?new Date(pausedAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null;
+  const pausedText=paused?new Date(pausedAt).toLocaleDateString('pt-BR'):null;
   const update={id:'updates',title:'Windows Update',tone:serviceOff||paused||reboot===true||pending>0||(days!=null&&days>UPDATE_ATTENTION_DAYS)?'alert':days==null?'unknown':'ok',
-    status:serviceOff?'Serviço Windows Update desativado':paused?`Atualizações pausadas até ${pausedText}`:reboot===true?'Reinício pendente para concluir atualizações':pending>0?`${pending} ${pending===1?'atualização disponível':'atualizações disponíveis'} sem instalar`:
+    status:serviceOff?'Serviço Windows Update desativado':paused?`Atualizações pausadas até ${pausedText}`:reboot===true?(pending>0?`Reinício pendente e ${pending} ${pending===1?'atualização':'atualizações'} sem instalar`:'Reinício pendente para concluir atualizações'):pending>0?`${pending} ${pending===1?'atualização disponível':'atualizações disponíveis'} sem instalar`:
       days==null?(lastObs?.status==='ok'?'Nenhuma instalação registrada pelo Windows':gap('security.updates_last_install')):
       days>UPDATE_ATTENTION_DAYS?`Sem instalar atualizações há ${days} dias`:
       days===0?'Atualização instalada no dia da coleta':`Atualização instalada há ${days} ${days===1?'dia':'dias'}`,
-    details:[Number.isFinite(lastAt)?'Última instalação: '+new Date(lastAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null,
+    details:[Number.isFinite(lastAt)?'Última instalação: '+localDateTime(lastAt):null,
       pending!=null?`Disponíveis sem instalar: ${pending}`:null,
       reboot!=null?`Reinício pendente: ${reboot?'sim':'não'}`:null,
-      Number.isFinite(searchAt)?'Última busca do Windows: '+new Date(searchAt).toLocaleDateString('pt-BR',{timeZone:'UTC'}):null,
+      Number.isFinite(searchAt)?'Última busca do Windows: '+localDateTime(searchAt):null,
       `Serviço Windows Update: ${service?updateServiceNames[service]??service:gap('security.updates_service_state').toLowerCase()}`,
       startType?`Início do serviço: ${startTypes[startType]??startType}`:null,
       paused?`Pausadas até: ${pausedText}`:null],
-    rule:`Indicativo · sem regra de achado (atenção acima de ${UPDATE_ATTENTION_DAYS} dias)`};
+    rule:`Indicativo · sem regra de achado (atenção: pendências ou mais de ${UPDATE_ATTENTION_DAYS} dias sem instalar)`};
   // Schema 1.1 hardening controls; an older agent does not collect them.
   const indicative='Indicativo · sem regra de achado';
   const drive=ok('security.bitlocker_system_drive'),driveState=bitlockerStates[drive];
@@ -382,10 +388,12 @@ export function securityControls(analysis) {
   const smb1={id:'smb1',title:'Compartilhamento antigo (SMBv1)',tone:smb===false?'ok':smb===true?'alert':'unknown',
     status:smb===false?'Desativado':smb===true?'Ativado':gap('security.smb1_enabled'),
     details:['Protocolo antigo de compartilhamento de arquivos, explorado por ransomware'],rule:indicative};
-  const guestOn=ok('security.guest_account_enabled');
-  const guest={id:'guest',title:'Conta Convidado',tone:guestOn===false?'ok':guestOn===true?'alert':'unknown',
-    status:guestOn===false?'Desativada':guestOn===true?'Ativada':gap('security.guest_account_enabled'),
-    details:['Conta sem senha que permite entrar no computador'],rule:indicative};
+  const guestOn=ok('security.guest_account_enabled'),adminOn=ok('security.admin_account_enabled');
+  const guest={id:'guest',title:'Contas internas (Convidado e Administrador)',tone:guestOn===true||adminOn===true?'alert':guestOn===false&&adminOn===false?'ok':'unknown',
+    status:guestOn===true&&adminOn===true?'Convidado e Administrador ativados':guestOn===true?'Conta Convidado ativada':adminOn===true?'Administrador interno ativado':
+      guestOn===false&&adminOn===false?'Desativadas':gap(guestOn==null?'security.guest_account_enabled':'security.admin_account_enabled'),
+    details:[`Convidado (sem senha): ${guestOn!=null?yes(guestOn,'ativada','desativada'):gap('security.guest_account_enabled').toLowerCase()}`,
+      `Administrador interno (alvo comum de ataques): ${adminOn!=null?yes(adminOn,'ativado','desativado'):gap('security.admin_account_enabled').toLowerCase()}`],rule:indicative};
   const controls=[firewall,defender,update,bitlocker,uac,secureBoot,remote,smb1,guest].map(c=>({...c,details:c.details.filter(Boolean)}));
   return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
 }
