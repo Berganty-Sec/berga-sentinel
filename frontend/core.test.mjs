@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS} from './core.js';
+import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
+import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
  assert.equal(currentAnalysis([{...current,is_latest_received_snapshot:false,analyzed_at:'2026-10-12'},current]),current);
@@ -309,4 +310,38 @@ test('older analyses without security observations fall back to rule evidence',(
   assert.ok(r.controls.filter(c=>c.id!=='defender').every(c=>c.tone==='unknown'));
   assert.equal(r.controls.find(c=>c.id==='bitlocker').status,'Não verificado · requer o agente atualizado');
   assert.ok(securityControls(null).controls.every(c=>c.tone==='unknown'));
+});
+
+// The PDF report (backend/dashboard_report.py) mirrors securityControls(); both sides check this file.
+test('PDF report parity fixture matches the security cards',()=>{
+ const parity=JSON.parse(readFileSync(new URL('../tests/fixtures/security_controls_parity.json',import.meta.url),'utf8'));
+ assert.ok(parity.cases.length>=10);
+ const utc=new Date(0).getTimezoneOffset()===0;
+ for(const c of parity.cases){
+  const r=securityControls(c.analysis);
+  assert.deepEqual(r.controls.map(x=>[x.id,x.tone,x.status]),c.expected.controls.map(x=>[x.id,x.tone,x.status]),c.name);
+  assert.deepEqual([r.ok,r.alert,r.unknown],[c.expected.ok,c.expected.alert,c.expected.unknown],c.name);
+  // Details carry local dates: compared exactly where the fixture was generated (UTC, as in CI).
+  if(utc) assert.deepEqual(r.controls.map(x=>x.details),c.expected.controls.map(x=>x.details),c.name);
+ }
+});
+test('report path carries only the company name and the viewer offset',()=>{
+ const id='11111111-2222-4333-8444-555555555555';
+ assert.equal(reportPath(id,'',-180),`/dashboard/v1/clients/${id}/report?utc_offset=-180`);
+ assert.equal(reportPath(id,'  Padaria São João & Cia  ',0),`/dashboard/v1/clients/${id}/report?company=Padaria+S%C3%A3o+Jo%C3%A3o+%26+Cia&utc_offset=0`);
+ assert.equal(new URL(reportPath(id,'x'.repeat(200),60),'https://h').searchParams.get('company').length,80);
+ assert.equal(reportPath(id,'',9999),`/dashboard/v1/clients/${id}/report`);
+ assert.deepEqual([...REPORT_PERMISSIONS],['endpoints:read','inventory:read','analyses:read']);
+});
+test('report download accepts only a bounded PDF with the server file name',async()=>{
+ const pdf=(body='%PDF-1.4 x',headers={})=>async()=>new Response(body,{status:200,headers:{'content-type':'application/pdf','content-disposition':'attachment; filename="relatorio-seguranca-acme-20261210.pdf"',...headers}});
+ const signal=new AbortController().signal;
+ const ok=await fetchReport('/r',signal,pdf());
+ assert.equal(ok.filename,'relatorio-seguranca-acme-20261210.pdf');
+ assert.equal(await ok.blob.text(),'%PDF-1.4 x');
+ assert.equal((await fetchReport('/r',signal,pdf(undefined,{'content-disposition':'attachment; filename="../evil.exe"'}))).filename,'relatorio-seguranca.pdf');
+ for(const fetcher of [pdf('<html>'),pdf(undefined,{'content-type':'text/html'}),async()=>new Response('{}',{status:200,headers:{'content-type':'application/json'}})])
+  await assert.rejects(fetchReport('/r',signal,fetcher),e=>e instanceof APIError&&e.status===503);
+ for(const status of [401,404,503])
+  await assert.rejects(fetchReport('/r',signal,async()=>new Response('{}',{status,headers:{'content-type':'application/json'}})),e=>e instanceof APIError&&e.status===status);
 });

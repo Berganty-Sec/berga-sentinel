@@ -159,6 +159,33 @@ export function historyPage(items,state='',after='') {
     .slice().sort((a,b)=>Date.parse(b.analyzed_at)-Date.parse(a.analyzed_at)||a.snapshot_id.localeCompare(b.snapshot_id)||a.analysis_id.localeCompare(b.analysis_id));
 }
 
+// Per-client PDF report (server-generated). The viewer's UTC offset makes the PDF
+// show the same local dates as the dashboard; the company name only labels the cover.
+export const REPORT_PERMISSIONS=Object.freeze(['endpoints:read','inventory:read','analyses:read']);
+export const REPORT_MAX_BYTES=16*1024*1024;
+export function reportPath(client,company='',offsetMinutes=-new Date().getTimezoneOffset()) {
+  const query=new URLSearchParams();
+  const name=String(company??'').trim().slice(0,80);
+  if(name)query.set('company',name);
+  if(Number.isInteger(offsetMinutes)&&Math.abs(offsetMinutes)<=840)query.set('utc_offset',String(offsetMinutes));
+  const text=query.toString();
+  return `/dashboard/v1/clients/${encodeURIComponent(client)}/report${text?'?'+text:''}`;
+}
+export async function fetchReport(path, signal, fetcher=fetch) {
+  const timeout=AbortSignal.timeout(60000);
+  let response;
+  try { response=await fetcher(path,{signal:AbortSignal.any([signal,timeout]),credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/pdf, application/json'}}); }
+  catch(error) { if(timeout.aborted&&!signal.aborted)throw new APIError(503); throw error; }
+  if(!response.ok)throw new APIError(response.status);
+  if((response.headers.get('content-type')??'').split(';')[0]!=='application/pdf')throw new APIError(503);
+  const blob=await response.blob();
+  if(blob.size>REPORT_MAX_BYTES||blob.size<5)throw new APIError(503);
+  const head=new TextDecoder().decode(await blob.slice(0,5).arrayBuffer());
+  if(head!=='%PDF-')throw new APIError(503);
+  const named=/^attachment; filename="(relatorio-seguranca-[a-z0-9-]{1,48}-\d{8}\.pdf)"$/.exec(response.headers.get('content-disposition')??'');
+  return {blob,filename:named?named[1]:'relatorio-seguranca.pdf'};
+}
+
 // Inventory observations: readable names and values instead of raw JSON/null.
 const fieldNames=Object.freeze({'identity.hostname':'Nome do computador','identity.windows_edition':'Edição do Windows','identity.windows_version':'Versão do Windows','identity.windows_build':'Build do Windows','identity.architecture':'Arquitetura','identity.uptime_seconds':'Tempo ligado','inventory.cpu':'Processador','inventory.ram_total_bytes':'Memória RAM','inventory.disks_status':'Discos locais','inventory.interfaces_status':'Adaptadores de rede físicos'});
 const itemNames=Object.freeze({disks:'Disco',interfaces:'Adaptador'});
