@@ -85,6 +85,16 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(profile['gaps'], [{'field': 'inventory.cpu', 'label': 'Processador',
                                             'value': 'Falha na coleta · tempo esgotado'}])
 
+    def test_rule_evidence_reads_in_portuguese(self):
+        self.assertEqual(report.evidence_text('off'), 'desligado')
+        self.assertEqual(report.evidence_text('pending'), 'pendente')
+        self.assertEqual(report.evidence_text(False), 'não')
+        self.assertEqual(report.evidence_text('Get-Thing: 3 itens'), 'Get-Thing: 3 itens')
+        rules = (ROOT / 'src/berga_sentinel/rules.py').read_text(encoding='utf-8')
+        states = set(re.findall(r'^\s{8}"([a-z_]+)": \(', rules[rules.index('HARDENING_RULES'):], re.M))
+        self.assertTrue(states, 'hardening rule states not found')
+        self.assertEqual(states - set(report.EVIDENCE_WORDS), set())
+
     def test_options_are_strict(self):
         self.assertEqual(report.report_options(' Acme  Ltda ', '-180'), ('Acme  Ltda', timezone(timedelta(minutes=-180))))
         self.assertEqual(report.report_options(None, None), (None, timezone.utc))
@@ -181,6 +191,8 @@ class ReportRouteTests(unittest.IsolatedAsyncioTestCase):
                          'Achados das regras de análise',
                          'Dispositivos na rede', 'Metodologia e limitações', 'Página 1 de'):
             self.assertIn(expected, text)
+        self.assertIn('1 registrado ', text)
+        self.assertNotIn('1 registrados', text)
         analysis = (await self.get('analyses/current')).json()['items'][0]
         self.assertEqual(len(analysis['findings']), 2)
         for finding in analysis['findings']:
@@ -267,7 +279,7 @@ class ReportRouteTests(unittest.IsolatedAsyncioTestCase):
         if os.environ.get('BERGA_REPORT_SAMPLE_FLEET'):
             Path(os.environ['BERGA_REPORT_SAMPLE_FLEET']).write_bytes(response.content)
         text = pdf_text(response.content)
-        for expected in ('TEST-PC', 'NOTEBOOK-VENDAS', 'RECEPCAO-01', 'Foram avaliados 3 computadores',
+        for expected in ('TEST-PC', 'NOTEBOOK-VENDAS', 'RECEPCAO-01', 'Foram avaliados 3 computadores', '3 registrados',
                          '192.168.0.0/24', '192.168.0.1', 'roteador.lan', '192.168.0.40', 'impressora.lan', '9100',
                          'Offline', 'Online', 'Sem resposta', 'Conta Convidado ativada', 'Ativado', 'SMBv1'):
             self.assertIn(expected, text)

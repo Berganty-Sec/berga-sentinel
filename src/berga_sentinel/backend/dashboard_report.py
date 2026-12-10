@@ -667,6 +667,23 @@ CONTACT_TEXT = {'on_schedule': 'Em dia', 'overdue': 'Atrasado', 'silent': 'Sem c
 ROLE_NAMES = {'gateway': 'Gateway', 'auditor': 'Computador do auditor', 'host': 'Dispositivo'}
 
 
+# Rule evidence is a raw observed value ("off", "pending", false); the report reads it in Portuguese.
+EVIDENCE_WORDS = {'off': 'desligado', 'on': 'ligado', 'pending': 'pendente', 'true': 'sim', 'false': 'não',
+                  'enabled': 'ativado', 'disabled': 'desativado', 'allow': 'entrada liberada', 'block': 'entrada bloqueada',
+                  'missing': 'ausente', 'unknown': 'desconhecido', 'suspended': 'suspensa', 'decrypting': 'descriptografando',
+                  'paused': 'pausadas', 'outdated': 'desatualizado', 'none': 'nenhum', 'stale': 'desatualizado',
+                  'admin': 'administrador interno ativado', 'guest': 'convidado ativado',
+                  'guest_and_admin': 'convidado e administrador ativados', 'enabled_without_nla': 'ativada sem NLA',
+                  'multiple': 'vários administradores', 'passive': 'modo passivo', 'realtime_off': 'tempo real desligado',
+                  'service_disabled': 'serviço desativado', 'signatures_stale': 'assinaturas antigas',
+                  'silent': 'eleva sem perguntar', 'tamper_off': 'proteção contra adulteração desligada'}
+
+
+def evidence_text(value):
+    text = js_text(value)
+    return EVIDENCE_WORDS.get(text.strip().lower(), text)
+
+
 def _computer_name(computer, profile):
     name = profile['hostname']
     return js_text(name) if name else 'Endpoint ' + computer['endpoint']['endpoint_id'][:8]
@@ -771,7 +788,7 @@ def render_report(data, *, company, tz, generated):
                   'cover_sub', parent=base, fontSize=12, leading=16, textColor=muted, spaceAfter=14))]
     facts = [[p('Cliente', cell_bold), p(data['client_id'], small)],
              [p('Gerado em', cell_bold), p(generated_text, small)],
-             [p('Computadores', cell_bold), p(f'{len(rows)} registrados' + (' (lista limitada aos primeiros '
+             [p('Computadores', cell_bold), p(f'{len(rows)} {"registrado" if len(rows) == 1 else "registrados"}' + (' (lista limitada aos primeiros '
                                                                              f'{MAX_REPORT_ENDPOINTS})' if data['endpoints_truncated'] else ''), small)],
              [p('Rede', cell_bold), p(f'{js_text(network["metadata"]["scope"])}, varredura de {when(network["metadata"]["completed_at"])}'
                                       if network else 'Nenhuma varredura de rede recebida', small)],
@@ -832,25 +849,30 @@ def render_report(data, *, company, tz, generated):
     # Control matrix.
     if rows:
         story += [CondPageBreak(60 * mm), p('2. Controles por computador', h1),
-                  p('Situação de cada controle do Windows na coleta mais recente analisada. "Não verificado" significa '
-                    'que o dado não foi coletado ou que o agente é anterior ao controle; não indica que esteja seguro.',
+                  p('Situação de cada controle do Windows na coleta mais recente analisada. "Não verif." (não verificado) '
+                    'significa que o dado não foi coletado ou que o agente é anterior ao controle; não indica que esteja '
+                    'seguro.',
                     small_muted), Spacer(1, 2 * mm)]
-        matrix_head = ParagraphStyle('matrix_head', parent=head_cell, fontSize=6.6, leading=8)
+        matrix_head = ParagraphStyle('matrix_head', parent=head_cell, fontSize=6.1, leading=7.4)
+        matrix_name = ParagraphStyle('matrix_name', parent=cell_bold, fontSize=6.4, leading=7.8)
+        matrix_text = {'ok': 'OK', 'alert': 'Atenção', 'unknown': 'Não verif.'}
         matrix = [[p('Computador', matrix_head)] + [p(name, matrix_head) for name in CONTROL_SHORT_NAMES.values()]]
         styles = []
         for index, r in enumerate(rows, start=1):
-            row = [p(r['name'], cell_bold)]
+            row = [p(r['name'], matrix_name)]
             if r['controls']:
                 for column, control in enumerate(r['controls']['controls'], start=1):
-                    row.append(p(TONE_TEXT[control['tone']], ParagraphStyle(
-                        f'tone_{control["tone"]}', parent=small, fontSize=7, fontName='Helvetica-Bold',
+                    row.append(p(matrix_text[control['tone']], ParagraphStyle(
+                        f'tone_{control["tone"]}', parent=small, fontSize=6.1, leading=7.6, fontName='Helvetica-Bold',
                         textColor=tone_ink[control['tone']])))
                     styles.append(('BACKGROUND', (column, index), (column, index), tone_fill[control['tone']]))
             else:
                 row += [p('Sem análise atual', small_muted)] + [''] * (len(CONTROL_SHORT_NAMES) - 1)
                 styles.append(('SPAN', (1, index), (-1, index)))
             matrix.append(row)
-        story.append(table(matrix, [34] + [13] * len(CONTROL_SHORT_NAMES), styles=styles))
+        count = len(CONTROL_SHORT_NAMES)
+        styles += [('LEFTPADDING', (1, 0), (-1, -1), 1.5), ('RIGHTPADDING', (1, 0), (-1, -1), 1.5)]
+        story.append(table(matrix, [34] + [144 / count] * count, styles=styles))
         overview = [heads('Computador', 'Windows', 'Contato', 'Última coleta', 'OK', 'Atenção', 'Não verif.', 'Achados')]
         for r in rows:
             endpoint, meta, controls = r['computer']['endpoint'], r['computer']['inventory'], r['controls']
@@ -926,10 +948,11 @@ def render_report(data, *, company, tz, generated):
             styles = []
             for index, finding in enumerate(ordered, start=1):
                 finding_rows.append([p(js_text(finding.get('severity')), cell_bold), p(js_text(finding.get('title')), small),
-                                     p(js_text(finding.get('evidence')), small), p(js_text(finding.get('recommendation')), small)])
+                                     p(evidence_text(finding.get('evidence')), small), p(js_text(finding.get('recommendation')), small)])
                 styles.append(('BACKGROUND', (0, index), (0, index),
                                severity_fill.get(finding.get('severity'), zebra)))
-            story += [p('Achados das regras de análise', h3), table(finding_rows, [22, 42, 54, 60], styles=styles)]
+            story.append(KeepTogether([p('Achados das regras de análise', h3),
+                                       table(finding_rows, [22, 42, 54, 60], styles=styles)]))
         elif analysis:
             story.append(p('As regras de análise não geraram achados para este computador.', small_muted))
         if profile['gaps']:

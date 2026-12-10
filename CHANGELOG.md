@@ -166,6 +166,10 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   pacote offline Ubuntu.
 
 ### Corrigido
+- Relatório PDF: a matriz de controles não quebra mais palavras no meio, o
+  título dos achados não fica sozinho no fim da página, as evidências das
+  regras aparecem em português ("desligado", "pendente") e a capa usa o
+  singular quando há um só computador registrado.
 - Snapshots que esgotavam as tentativas durante uma queda longa do backend
   ficavam parados; agora voltam a ser enviados quando o backend responde.
 - A coleta parava depois de cerca de 8 horas porque as entradas já confirmadas
