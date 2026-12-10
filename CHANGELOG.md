@@ -5,6 +5,12 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Painel com visual novo: o inventário de cada computador vira um perfil com
+  cartões de Windows, Hardware, Armazenamento e Rede, um item por disco (uso,
+  livre, total e aviso de pouco espaço) e um item por adaptador (tipo e estado),
+  em vez de uma linha por propriedade; a tabela técnica fica em "Evidência
+  técnica". Cabeçalho único nas abas, tabela de dispositivos mais enxuta e
+  achados divididos em "o que foi encontrado / por que importa / recomendação".
 - Rede no painel: o auditor de rede pode enviar cada varredura concluída ao
   servidor (`[server]` no `berga-sentinel.toml`, ou
   `agent.runner --send-network-scan`), usando o certificado mTLS do agente do

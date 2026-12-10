@@ -1,7 +1,7 @@
-import {label,date,fieldLabel,observationValue,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction} from './core.js';
+import {label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection} from './core.js';
 
 const root=document.getElementById('app');
-const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,inventoryCursor:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
+const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,last:null,error:null,busy:true};
 const views={overview:'Visão geral',devices:'Dispositivos',network:'Rede',security:'Segurança',history:'Histórico',session:'Clientes e sessão'};
 function el(tag,attrs={},...children) {
   const node=document.createElement(tag);
@@ -43,10 +43,25 @@ async function optional(path,permission,signal) {
   try { return await readJSON(path,signal); }
   catch(error) { if (error instanceof APIError && error.status===404) return null; throw error; }
 }
+// The detail profile needs every observation of one snapshot. Cursors are bound to the
+// snapshot, so pages cannot mix collections; the loop is bounded like the client list.
+async function fullInventory(path,signal) {
+  const first=await optional(pagePath(path,null,50),'inventory:read',signal);
+  if(!first)return null;
+  const items=[...first.items];let cursor=first.page.next_cursor;const seen=new Set();
+  while(cursor) {
+    if(seen.has(cursor)||items.length>=1000)throw new APIError(503);
+    seen.add(cursor);
+    const next=await optional(pagePath(path,cursor,50),'inventory:read',signal);
+    if(!next||next.metadata.snapshot_id!==first.metadata.snapshot_id)throw new APIError(503);
+    items.push(...next.items);cursor=next.page.next_cursor;
+  }
+  return {...first,items,page:{...first.page,returned:items.length,next_cursor:null}};
+}
 async function refresh(signal) {
   return recoverPagination(refreshOnce,()=>{
-    if(!s.cursor&&!s.inventoryCursor&&!s.analysisCursor&&!s.networkCursor)return false;
-    s.cursor=null;s.back=[];s.inventoryCursor=null;s.analysisCursor=null;s.networkCursor=null;
+    if(!s.cursor&&!s.analysisCursor&&!s.networkCursor)return false;
+    s.cursor=null;s.back=[];s.analysisCursor=null;s.networkCursor=null;
     return true;
   },signal);
 }
@@ -75,7 +90,7 @@ async function refreshOnce(signal) {
   let inventory=null,analyses=null,currentDetail=null;
   if(s.detail) {
     currentDetail=records.find(row=>row.endpoint_id===s.detail)?.analysis??null;
-    inventory=await optional(pagePath(`${detailsBase()}/inventory`,s.inventoryCursor,20),'inventory:read',signal);
+    inventory=await fullInventory(`${detailsBase()}/inventory`,signal);
     analyses=await optional(pagePath(`${detailsBase()}/analyses`,s.analysisCursor,5),'analyses:read',signal);
   }
   if (signal.aborted) return;
@@ -89,10 +104,15 @@ function restart({clear=false}={}) {
 }
 function selectClient(value) {
   if(value===s.client){s.scopeOpen=false;render();}
-  else {s.client=value;s.cursor=null;s.back=[];s.detail=null;s.inventoryCursor=null;s.analysisCursor=null;s.networkCursor=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
+  else {s.client=value;s.cursor=null;s.back=[];s.detail=null;s.analysisCursor=null;s.networkCursor=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
   document.getElementById('scope-toggle')?.focus();
 }
-function selectDetail(value,view=s.view) { s.detail=value;s.view=view;s.inventoryCursor=null;s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart(); }
+function selectDetail(value,view=s.view) {
+  s.detail=value;s.view=view;s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart();
+  // The profile opens above the list: bring it into view instead of leaving it off-screen.
+  if(value&&view==='devices')document.getElementById('device-profile')?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  else window.scrollTo(0,0);
+}
 function nav(view) { s.view=view; render(); }
 const card=(title,body)=>el('section',{class:'card'},el('h2',{},title),body);
 function table(headers,rows) { for(const row of rows)for(const [index,cell] of [...row.children].entries())cell.dataset.label=headers[index]??''; return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
@@ -182,7 +202,7 @@ function overview() {
 function shortId(value) { return value?value.slice(0,8)+'…'+value.slice(-4):'não selecionado'; }
 function svg(tag,attrs={}) {const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value));return node;}
 function icon(name) {
-  const paths={devices:'M3 4h18v12H3z M8 20h8 M12 16v4',shield:'M12 3l8 3v6c0 5-8 9-8 9S4 17 4 12V6z M9 12l2 2 4-4',attention:'M12 3L2 21h20z M12 9v5 M12 17v1',coverage:'M4 5h16v14H4z M8 9h8 M8 13h5',arrow:'M5 12h14 M14 7l5 5-5 5',scope:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8',history:'M4 8a9 9 0 1 1-1 7 M4 3v5h5 M12 7v6l4 2',processing:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',info:'M12 8v1 M12 12v5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',refresh:'M20 7a9 9 0 0 0-15-1L3 8 M3 3v5h5 M4 17a9 9 0 0 0 15 1l2-2 M16 16h5v5'};
+  const paths={devices:'M3 4h18v12H3z M8 20h8 M12 16v4',shield:'M12 3l8 3v6c0 5-8 9-8 9S4 17 4 12V6z M9 12l2 2 4-4',attention:'M12 3L2 21h20z M12 9v5 M12 17v1',coverage:'M4 5h16v14H4z M8 9h8 M8 13h5',arrow:'M5 12h14 M14 7l5 5-5 5',scope:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8',history:'M4 8a9 9 0 1 1-1 7 M4 3v5h5 M12 7v6l4 2',processing:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',info:'M12 8v1 M12 12v5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',refresh:'M20 7a9 9 0 0 0-15-1L3 8 M3 3v5h5 M4 17a9 9 0 0 0 15 1l2-2 M16 16h5v5',windows:'M3 5l8-1v7H3z M13 4l8-1v8h-8z M3 13h8v7l-8-1z M13 13h8v8l-8-1z',cpu:'M7 7h10v10H7z M10 10h4v4h-4z M9 3v4 M15 3v4 M9 17v4 M15 17v4 M3 9h4 M3 15h4 M17 9h4 M17 15h4',disk:'M4 6c0-2 16-2 16 0v12c0 2-16 2-16 0z M4 6c0 2 16 2 16 0 M4 12c0 2 16 2 16 0',network:'M12 3v6 M5 15v-3h14v3 M3 15h4v5H3z M10 9h4v4h-4z M17 15h4v5h-4z',ethernet:'M4 6h16v12H4z M8 18v-4 M11 18v-4 M13 18v-4 M16 18v-4 M9 6v3h6V6',wifi:'M2 9a15 15 0 0 1 20 0 M5 12.5a10 10 0 0 1 14 0 M8.5 16a5 5 0 0 1 7 0 M12 19.5v.5',bluetooth:'M7 7l10 10-5 4V3l5 4L7 17'};
   const node=svg('svg',{viewBox:'0 0 24 24',width:20,height:20,'aria-hidden':'true',focusable:'false',class:'ov-icon'});
   node.append(svg('path',{d:paths[name]??paths.scope}));return node;
 }
@@ -199,11 +219,14 @@ function overviewTopbar() {
       el('div',{class:'scope-menu',id:'scope-menu',hidden:!s.scopeOpen},el('label',{for:'client'},'Cliente autorizado'),el('select',{id:'client',onchange:e=>selectClient(e.target.value),'aria-label':'Cliente autorizado'},s.clients.map(c=>el('option',{value:c.client_id,selected:c.client_id===s.client},c.client_id))),el('p',{},'Somente clientes com permissões concedidas ao operador.')),
       el('button',{type:'button',class:'account-button',id:'nav-session','aria-label':'Clientes e sessão',title:'Clientes e sessão',onclick:()=>nav('session')},account))));
 }
-function overviewHeader() {
-  return [el('section',{class:'page-heading'},el('div',{},el('p',{class:'eyebrow'},'OPERAÇÕES / VISÃO GERAL'),el('h1',{},'Visão geral',el('span',{},' do ambiente.')),el('p',{class:'page-description'},'Postura de segurança e qualidade dos dados do cliente selecionado.')),
+const viewDescriptions={overview:'Postura de segurança e qualidade dos dados do cliente selecionado.',devices:'Computadores monitorados: Windows, hardware, discos e adaptadores de rede.',network:'Dispositivos encontrados pelo auditor de rede na última varredura enviada.',security:'Achados de configuração do Windows, fundamentados nas evidências coletadas.',history:'Linha do tempo das análises registradas de cada dispositivo.',session:'Sessão do operador, clientes autorizados e atualização automática.'};
+function overviewHeader(view='overview') {
+  const title=view==='overview'?['Visão geral',el('span',{},' do ambiente.')]:[views[view]];
+  return [el('section',{class:'page-heading'},el('div',{},el('p',{class:'eyebrow'},'OPERAÇÕES / '+views[view].toUpperCase()),el('h1',{},title),el('p',{class:'page-description'},viewDescriptions[view])),
       matchMedia('(max-width:600px)').matches?null:el('div',{class:'heading-actions'},overviewRefresh())),
     el('div',{class:'context-line'},el('div',{},el('span',{class:'context-name',title:s.client??''},clientName()),el('span',{class:'context-divider'}),el('span',{},s.page?`Página ${s.back.length+1} · ${s.records.length} de ${s.page.metadata.total} endpoints`:'Escopo aguardando consulta')),
       el('div',{class:'reference'},el('time',{datetime:s.last?.toISOString(),title:'Última consulta bem-sucedida; não é a data de coleta','aria-live':'polite'},s.busy?'Consultando…':s.last?'Consulta · '+s.last.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'Nenhuma consulta'),
+        newestCollection(s.records)?el('span',{class:'collection-age',title:'Coleta mais recente dos agentes desta página. O painel consulta o servidor sozinho; dados novos chegam quando o agente coleta.'},'Coleta mais recente '+ago(newestCollection(s.records))):null,
         el('button',{type:'button',class:'auto-toggle','aria-label':'Configurar atualização automática',onclick:()=>nav('session')},`Automática · ${poller.interval/1000}s`)))];
 }
 function pager() {
@@ -212,19 +235,30 @@ function pager() {
     button('Primeira página',()=>{s.cursor=null;s.back=[];s.detail=null;restart({clear:true});},s.busy));
 }
 function devices() {
-  const rows=filterRecords(s.records,s.query,s.filter).map(r=>el('tr',{},
-    el('td',{},button(r.name??r.endpoint_id,()=>selectDetail(r.endpoint_id)),el('small',{class:'mono'},r.endpoint_id),el('small',{class:'contact-line'},contactLine(r))),
-    el('td',{},r.client_id),el('td',{},badge(r.analysis?.effective_state??'unknown'),el('small',{},`Inventário: ${label(r.inventory?.metadata.collection_state)}`)),
-    el('td',{},badge(r.inventory?.metadata.freshness??'unknown')),el('td',{},date(r.inventory?.metadata.completed_at)),el('td',{},date(r.inventory?.metadata.received_at)),el('td',{},date(r.inventory?.metadata.projected_at)),el('td',{},date(r.analysis?.analyzed_at))));
+  const contact=contactSummary(s.page?.metadata);
+  const rows=filterRecords(s.records,s.query,s.filter).map(r=>{
+    const profile=inventoryProfile(r.inventory?.items),meta=r.inventory?.metadata,selected=r.endpoint_id===s.detail;
+    const hardware=[profile.hardware.ram!=null?bytes(profile.hardware.ram)+' RAM':null,profile.storage?bytes(profile.storage.total)+' em disco':null].filter(Boolean).join(' · ');
+    return el('tr',{class:selected?'selected':null,'aria-selected':selected?'true':null},
+      el('td',{},el('div',{class:'device-cell'},el('span',{class:'device-symbol','aria-hidden':true},icon('devices')),el('div',{},button(r.name??'Endpoint '+shortId(r.endpoint_id),()=>selectDetail(r.endpoint_id)),el('small',{class:'mono'},r.endpoint_id)))),
+      el('td',{},el('span',{class:'cell-main'},windowsSummary(profile.windows)??'Não disponível'),el('small',{},hardware||'Hardware não disponível')),
+      el('td',{},el('span',{class:'contact-state '+(r.contact_state??'unknown')},label(r.enabled?r.contact_state??'unknown':'not_available')),el('small',{class:'contact-line'},r.last_contact_at?'Último contato '+date(r.last_contact_at):r.enabled?'Nenhum snapshot recebido':'Registro desativado')),
+      el('td',{},badge(r.analysis?.effective_state??'unknown'),el('small',{},`Inventário: ${label(meta?.collection_state)}`)),
+      el('td',{},badge(meta?.freshness??'unknown'),el('small',{},date(meta?.completed_at))));
+  });
   return [el('section',{class:'scope-strip','aria-label':'Escopo de dispositivos'},
     el('div',{},el('strong',{},s.page?.metadata.total??'—'),el('span',{},'Endpoints registrados · cliente')),
     el('div',{},el('strong',{},s.records.length),el('span',{},'Consultados · página')),
-    el('div',{},el('strong',{id:'contact-on-schedule'},contactSummary(s.page?.metadata)?`${contactSummary(s.page.metadata).onSchedule} / ${contactSummary(s.page.metadata).enabled}`:'—'),el('span',{},'Em dia · cliente')),
-    el('div',{},el('strong',{id:'contact-late'},contactSummary(s.page?.metadata)?.late??'—'),el('span',{},'Atrasados ou sem contato · cliente')),
+    el('div',{},el('strong',{id:'contact-on-schedule'},contact?`${contact.onSchedule} / ${contact.enabled}`:'—'),el('span',{},'Em dia · cliente')),
+    el('div',{},el('strong',{id:'contact-late'},contact?.late??'—'),el('span',{},'Atrasados ou sem contato · cliente')),
     el('div',{},el('strong',{},overviewMetrics(s.records).attention.length),el('span',{},'Exigem revisão · página'))),
-    el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
-    el('label',{},'Estado na página',el('select',{id:'status',onchange:e=>{s.filter=e.target.value;render();}},...['','completed','partial','not_analyzable','failed','unknown'].map(value=>el('option',{value,selected:s.filter===value},value?label(value):'Todos'))))),
-    card('Endpoints autorizados',rows.length?table(['Dispositivo','Cliente','Análise','Frescor','Coleta','Recebimento','Projeção','Análise realizada'],rows):el('p',{class:'muted'},'Nenhum endpoint disponível nesta página ou filtro.')),pager(),s.detail?inventoryDetail():null];
+    s.detail?inventoryDetail():null,
+    el('section',{class:'surface list-panel'},
+      el('div',{class:'list-heading'},el('div',{},el('p',{class:'section-overline'},'INVENTÁRIO'),el('h2',{},'Endpoints autorizados')),
+        el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
+          el('label',{},'Estado na página',el('select',{id:'status',onchange:e=>{s.filter=e.target.value;render();}},...['','completed','partial','not_analyzable','failed','unknown'].map(value=>el('option',{value,selected:s.filter===value},value?label(value):'Todos')))))),
+      rows.length?table(['Dispositivo','Sistema e hardware','Contato','Análise','Coleta'],rows):el('p',{class:'empty'},'Nenhum endpoint disponível nesta página ou filtro.')),
+    pager()];
 }
 function networkView() {
   const meta=s.network?.metadata,items=s.network?.items??[];
@@ -235,35 +269,77 @@ function networkView() {
     el('div',{},el('strong',{id:'network-devices'},meta.device_count),el('span',{},'Dispositivos encontrados')),
     el('div',{},el('strong',{id:'network-active'},meta.presence_counts?.online??meta.active_count),el('span',{},'Online agora')),
     el('div',{},el('strong',{id:'network-offline'},(meta.presence_counts?.offline??0)+(meta.presence_counts?.no_response??0)),el('span',{},'Offline ou sem resposta')),
-    el('div',{},el('strong',{class:'mono'},meta.scope),el('span',{},'Rede varrida')),
-    el('div',{},el('strong',{},date(meta.completed_at)),el('span',{},'Varredura concluída')),
-    el('div',{},badge(meta.freshness),el('span',{},'Frescor'))),
-    el('p',{class:'muted'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado. Offline: respondeu numa varredura dos últimos ${meta.history?.days??30} dias desta rede e não agora.`),
+    el('div',{},el('strong',{class:'mono compact'},meta.scope),el('span',{},'Rede varrida')),
+    el('div',{},el('strong',{class:'compact'},date(meta.completed_at)),el('span',{},'Varredura concluída')),
+    el('div',{},el('strong',{class:'compact'},badge(meta.freshness)),el('span',{},'Frescor da varredura'))),
+    el('p',{class:'muted view-note'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado. Offline: respondeu numa varredura dos últimos ${meta.history?.days??30} dias desta rede e não agora.`),
     card('Dispositivos na rede',rows.length?table(['Endereço','Nome','MAC','Fabricante','Tipo provável','Portas abertas','Descoberto por','Situação'],rows):el('p',{class:'muted'},'A varredura não encontrou dispositivos.')),
     el('div',{class:'pager'},button('Início da lista',()=>{s.networkCursor=null;restart();},s.busy||!s.networkCursor),button('Mais dispositivos',()=>{s.networkCursor=s.network.page.next_cursor;restart();},!s.network?.page.next_cursor||s.busy))];
 }
 const roleNames={gateway:'Gateway',auditor:'Computador do auditor',host:'Dispositivo'};
+// CSP forbids inline style attributes: the usage bar is drawn with SVG geometry.
+function meter(percent,name) {
+  const bar=svg('svg',{class:'meter',viewBox:'0 0 100 6',preserveAspectRatio:'none',role:'meter','aria-valuemin':0,'aria-valuemax':100,'aria-valuenow':percent,'aria-label':name});
+  bar.append(svg('rect',{class:'meter-track',x:0,y:0,width:100,height:6,rx:3}),svg('rect',{class:'meter-fill',x:0,y:0,width:Math.max(percent,1.5),height:6,rx:3}));
+  return bar;
+}
+const adapterIcons={'Ethernet':'ethernet','Wi-Fi':'wifi','Bluetooth':'bluetooth'};
 function inventoryDetail() {
-  const meta=s.inventory?.metadata;
-  return card('Inventário do endpoint',el('div',{},el('p',{class:'mono'},s.detail),meta?el('div',{},badge(meta.collection_state),' ',badge(meta.freshness),timestamps(meta,s.currentDetail),
+  const meta=s.inventory?.metadata,record=s.records.find(r=>r.endpoint_id===s.detail);
+  const profile=inventoryProfile(s.inventory?.items),w=profile.windows,hw=profile.hardware;
+  const name=profile.hostname??record?.name??'Endpoint '+shortId(s.detail);
+  const close=el('button',{type:'button',class:'ghost-button',id:'close-detail',onclick:()=>{s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render();}},'Fechar');
+  const head=el('div',{class:'profile-head'},el('span',{class:'device-symbol large','aria-hidden':true},icon('devices')),
+    el('div',{class:'profile-title'},el('p',{class:'section-overline'},'Inventário do endpoint'),el('h2',{},name),
+      el('p',{},[windowsSummary(w),w.architecture].filter(Boolean).join(' · ')||'Sistema não informado'),el('small',{class:'mono'},s.detail)),
+    el('div',{class:'profile-actions'},meta?el('div',{class:'badges'},badge(meta.collection_state),badge(meta.freshness)):null,
+      el('div',{class:'buttons'},button('Ver segurança',()=>selectDetail(s.detail,'security')),close)));
+  if(!meta)return el('section',{class:'surface device-profile',id:'device-profile'},head,el('p',{class:'notice'},s.busy?'Consultando inventário…':'Inventário ausente ou não autorizado. Não representa configuração segura.'));
+  const missing='Não informado';
+  const tile=(title,iconName,main,lines)=>el('article',{class:'profile-tile'},el('p',{class:'tile-title'},icon(iconName),title),el('strong',{},main),...lines.filter(Boolean).map(text=>el('span',{},text)));
+  const tiles=el('div',{class:'profile-tiles'},
+    tile('Windows','windows',w.edition??missing,[w.version||w.build?`Versão ${w.version??missing} · build ${w.build??missing}`:null,w.architecture?'Arquitetura '+w.architecture:null,w.uptime!=null?'Ligado há '+duration(w.uptime):null]),
+    tile('Hardware','cpu',hw.cpu??missing,[hw.ram!=null?bytes(hw.ram)+' de memória RAM':'Memória RAM não informada']),
+    tile('Armazenamento','disk',`${profile.diskCount} ${profile.diskCount===1?'disco':'discos'}`,[profile.storage?`${bytes(profile.storage.free)} livres de ${bytes(profile.storage.total)}`:null,profile.storage?.percent!=null?`${profile.storage.percent}% usado no total`:null]),
+    tile('Rede','network',`${profile.adapterCount} ${profile.adapterCount===1?'adaptador':'adaptadores'}`,[profile.adapters.length?`${profile.activeAdapters} ${profile.activeAdapters===1?'ativo':'ativos'} · ${[...new Set(profile.adapters.map(a=>a.type))].join(', ')}`:null]));
+  const diskRow=d=>el('li',{class:'disk-row'+(d.low?' low':'')},
+    el('div',{class:'row-line'},el('strong',{},d.name),d.low?el('span',{class:'severity-tag'},'Pouco espaço'):null,el('span',{class:'row-value'},d.percent!=null?d.percent+'% usado':'Uso não informado')),
+    d.percent!=null?meter(d.percent,`Uso do disco ${d.name}`):null,
+    el('p',{class:'row-detail'},[d.free!=null?bytes(d.free)+' livres':null,d.used!=null?bytes(d.used)+' usados':null,d.total!=null?bytes(d.total)+' no total':null].filter(Boolean).join(' · ')||'Tamanhos não informados'));
+  const adapterRow=a=>el('li',{class:'adapter-row'},el('span',{class:'adapter-icon','aria-hidden':true},icon(adapterIcons[a.type]??'network')),
+    el('div',{},el('div',{class:'row-line'},el('strong',{},a.name),el('span',{class:'type-tag'},a.type)),el('p',{class:'row-detail'},a.description??'Descrição não informada')),
+    el('span',{class:'link-state '+(a.enabled===true?'on':a.enabled===false?'off':'unknown')},a.enabled===true?'Ativo':a.enabled===false?'Desativado':missing));
+  const listCard=(title,count,list,render,empty)=>el('article',{class:'profile-card'},el('div',{class:'card-heading'},el('h3',{},title),el('span',{class:'neutral-count'},count)),list.length?el('ul',{class:'profile-list'},list.map(render)):el('p',{class:'empty'},empty));
+  const gaps=profile.gaps.length?el('div',{class:'gap-list',role:'note'},el('strong',{},`Lacunas de coleta (${profile.gaps.length})`),el('ul',{},profile.gaps.map(g=>el('li',{},el('span',{},g.label),' — ',g.value)))):null;
+  const evidence=el('details',{class:'evidence-disclosure'},el('summary',{},`Evidência técnica · ${s.inventory.items.length} observações`),
     el('p',{class:'muted'},`Snapshot ${meta.snapshot_id} · ${meta.is_latest_received_snapshot?'último snapshot recebido':'há um recebimento posterior'}`),
-    table(['Observação','Valor','Coleta','Procedência','Observado em','Frescor'],s.inventory.items.map(o=>el('tr',{},el('td',{},fieldLabel(o.field),el('small',{class:'mono field-path'},o.field)),el('td',{},observationValue(o)),el('td',{},badge(o.status)),el('td',{},o.source),el('td',{},date(o.observed_at)),el('td',{},badge(o.freshness)))))):el('p',{class:'notice'},'Inventário ausente ou não autorizado. Não representa configuração segura.'),
-    button('Mais observações',()=>{s.inventoryCursor=s.inventory.page.next_cursor;restart();},!s.inventory?.page.next_cursor||s.busy),button('Início do inventário',()=>{s.inventoryCursor=null;restart();},s.busy),button('Ver segurança',()=>selectDetail(s.detail,'security'))));
+    table(['Observação','Valor','Coleta','Procedência','Observado em','Frescor'],s.inventory.items.map(o=>el('tr',{},el('td',{},fieldLabel(o.field),el('small',{class:'mono field-path'},o.field)),el('td',{},observationValue(o)),el('td',{},badge(o.status)),el('td',{},o.source),el('td',{},date(o.observed_at)),el('td',{},badge(o.freshness))))));
+  return el('section',{class:'surface device-profile',id:'device-profile'},head,tiles,
+    el('div',{class:'profile-grid'},listCard('Discos',profile.disks.length,profile.disks,diskRow,'Nenhum disco local informado.'),listCard('Adaptadores de rede',profile.adapters.length,profile.adapters,adapterRow,'Nenhum adaptador físico informado.')),
+    gaps,timestamps(meta,s.currentDetail),evidence);
 }
 function security(history=false) {
   const chooser=el('label',{},'Endpoint da página',el('select',{id:'endpoint',onchange:e=>selectDetail(e.target.value||null,s.view)},el('option',{value:''},'Selecione um endpoint'),s.records.map(r=>el('option',{value:r.endpoint_id,selected:s.detail===r.endpoint_id},r.name??r.endpoint_id))));
   const analyses=history?historyPage(s.analyses?.items??[],s.historyState,s.historyAfter):s.currentDetail?[s.currentDetail]:[];
   const filters=history?el('div',{class:'toolbar'},el('label',{},'Estado persistido nesta página',el('select',{id:'history-state',onchange:e=>{s.historyState=e.target.value;render();}},['','completed','partial','failed','not_analyzable'].map(value=>el('option',{value,selected:s.historyState===value},value?label(value):'Todos')))),el('label',{},'Analisado desde · UTC',el('input',{id:'history-after',type:'date',value:s.historyAfter,onchange:e=>{s.historyAfter=e.target.value;render();}}))):null;
-  return [chooser,filters,el('p',{class:'muted'},history?'Linha do tempo desta página, por data registrada da análise. Paginação por identificadores; filtros locais não cobrem todo o histórico. Não é uma tendência estimada.':'Achados e avaliações do Core. Resultados parciais, antigos ou não analisáveis não comprovam segurança.'),
+  return [el('div',{class:'toolbar view-toolbar'},chooser,filters),el('p',{class:'muted view-note'},history?'Linha do tempo desta página, por data registrada da análise. Paginação por identificadores; filtros locais não cobrem todo o histórico. Não é uma tendência estimada.':'Achados e avaliações do Core. Resultados parciais, antigos ou não analisáveis não comprovam segurança.'),
     !s.detail?(history?card('Selecione um dispositivo',el('p',{class:'muted'},'Abra um endpoint para consultar análises autorizadas.')):securityPriorities()):!analyses.length?card('Sem análise disponível',el('p',{class:'notice'},'Não há resultado nesta página, ou a consulta não é autorizada. Ausência de evidência não é ausência de risco.')):analyses.map(a=>{const section=card(history?'Análise persistida':'Postura Windows',el('div',{},
-      el('div',{class:'toolbar'},badge(a.effective_state),badge(a.freshness),badge(a.currentness)),el('p',{class:'mono'},`Análise ${a.analysis_id} · snapshot ${a.snapshot_id}`),
-      el('p',{},`Estado persistido: ${label(a.state)} · regras: ${a.rules_version} · mecanismo: ${a.engine_version}`),timestamps(a,a),
+      el('div',{class:'toolbar'},badge(a.effective_state),badge(a.freshness),badge(a.currentness)),el('p',{class:'analysis-meta'},`Estado persistido: ${label(a.state)} · regras: ${a.rules_version} · mecanismo: ${a.engine_version}`),
+      el('small',{class:'mono analysis-ids'},`Análise ${a.analysis_id} · snapshot ${a.snapshot_id}`),timestamps(a,a),
       a.error_code?el('p',{class:'notice'},`Erro: ${a.error_code}`):null,
-      ...a.findings.map(f=>el('article',{class:'finding '+(f.severity==='Crítica'?'severity-critical':f.severity==='Alta'?'severity-high':'')},el('div',{class:'toolbar'},badge(f.severity),el('strong',{},f.title)),el('p',{},`${f.rule_id} · ${f.evaluation_state}`),el('p',{},f.justification),el('p',{},f.risk_justification),el('p',{},f.recommendation),el('pre',{},JSON.stringify(f.evidence,null,2)))),
+      ...a.findings.map(f=>findingCard(f)),
       !a.findings.length?el('p',{class:'notice'},a.effective_state==='completed'?'Nenhum achado nas regras avaliadas deste snapshot. A conclusão se limita aos controles suportados.':'Sem achados publicáveis; a análise não permite uma conclusão segura.'):null,
       el('details',{},el('summary',{},'Avaliações, status de coleta e procedência'),el('pre',{},JSON.stringify(a.evaluations,null,2)))));
       if(history){section.classList.add('timeline-entry');section.querySelector('h2').append(el('time',{class:'timeline-date',datetime:a.analyzed_at},date(a.analyzed_at)));}return section;}),
     s.detail&&history?el('div',{class:'pager'},button('Início do histórico',()=>{s.analysisCursor=null;restart();},s.busy),button('Mais análises',()=>{s.analysisCursor=s.analyses.page.next_cursor;restart();},!s.analyses?.page.next_cursor||s.busy)):null];
+}
+function findingCard(f,{device=null,actions=null}={}) {
+  const tone=f.severity==='Crítica'?'severity-critical':f.severity==='Alta'?'severity-high':f.severity==='Média'?'severity-medium':'';
+  const section=(title,text)=>text?el('div',{},el('dt',{},title),el('dd',{},text)):null;
+  return el('article',{class:'finding '+tone},
+    el('div',{class:'finding-head'},badge(f.severity),el('div',{},el('strong',{},f.title),el('small',{class:'mono'},device?`${device} · ${f.rule_id}`:f.rule_id))),
+    el('dl',{class:'finding-body'},section('O que foi encontrado',f.justification),section('Por que importa',f.risk_justification),section('Recomendação',f.recommendation)),
+    actions?el('div',{class:'buttons'},actions):el('details',{class:'evidence-disclosure'},el('summary',{},'Evidência coletada'),el('pre',{},JSON.stringify(f.evidence,null,2))));
 }
 function securityPriorities() {
   const items=s.records.flatMap(row=>row.analysis?.currentness==='current'&&row.analysis?.freshness==='fresh'?
@@ -271,11 +347,9 @@ function securityPriorities() {
   items.sort((a,b)=>severityOrder.indexOf(a.f.severity)-severityOrder.indexOf(b.f.severity)||a.row.endpoint_id.localeCompare(b.row.endpoint_id));
   return card('Priorização de segurança · página consultada',el('div',{},
     el('p',{class:'muted'},'Somente achados atuais dos endpoints desta página. Lacunas continuam na Visão Geral; zero achados não comprova segurança.'),
-    items.length?items.map(({row,f})=>el('article',{class:'finding '+(f.severity==='Crítica'?'severity-critical':f.severity==='Alta'?'severity-high':'')},
-      el('div',{class:'toolbar'},badge(f.severity),el('strong',{},f.title)),
-      el('p',{},row.name??row.endpoint_id),el('p',{},f.justification),
+    items.length?items.map(({row,f})=>findingCard(f,{device:row.name??row.endpoint_id,actions:[
       button('Ver postura do endpoint',()=>selectDetail(row.endpoint_id,'security')),
-      button('Ver inventário',()=>selectDetail(row.endpoint_id,'devices')))):
+      button('Ver inventário',()=>selectDetail(row.endpoint_id,'devices'))]})):
       el('p',{class:'notice'},'Nenhum achado atual disponível nesta página; verifique cobertura e lacunas.')));
 }
 
@@ -299,8 +373,7 @@ function logout() {
 }
 function render() {
   const interaction=captureInteraction(root);
-  const main=el('main',{},...(s.view==='overview'?overviewHeader():[el('header',{},el('div',{},el('p',{class:'eyebrow'},'BERGA CYBERSEC / SENTINEL'),el('h1',{},views[s.view]),el('p',{class:'muted'},'Inventário e postura de segurança · evidências centralizadas'),el('p',{class:'client-caption'},clientName()))),
-    el('div',{class:'status-line'},el('span',{},s.busy?'Consultando…':`Última consulta bem-sucedida: ${s.last?date(s.last.toISOString()):'nenhuma'}`),el('span',{class:'muted'},'Consulta recente ≠ coleta recente'),button('Atualizar',()=>restart(),s.busy))]),
+  const main=el('main',{},...overviewHeader(s.view),
     s.error?el('div',{role:'alert',class:'notice'},s.error):null,
     !s.clients.length&&!s.busy?card('Sem clientes autorizados',el('p',{class:'muted'},'Solicite concessões ao administrador. Nenhum cliente é enumerado sem permissão.')):null,
     ...(s.view==='overview'?overview():s.view==='devices'?devices():s.view==='network'?networkView():s.view==='security'?security():s.view==='history'?security(true):sessionView()));
