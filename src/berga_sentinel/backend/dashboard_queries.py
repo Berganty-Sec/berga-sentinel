@@ -479,7 +479,7 @@ class DashboardReader:
     NETWORK_RECENT_EVENTS = 30
 
     def network(self, context, client_id, *, limit=20, cursor=None, reference_time=None):
-        """Devices of the client's latest network auditor scan (network_scan.v1), with presence.
+        """Devices of the client's latest network auditor scan (network_scan.v1 or v2), with presence.
 
         presence: online (answered the latest scan), no_response (in the latest scan only
         through the ARP cache) or offline (answered an earlier scan of the same scope in
@@ -595,6 +595,9 @@ class DashboardReader:
                         continue
                     listed.append({**device, 'active': False, 'presence': 'offline', 'last_seen_at': last_seen[key]})
                 history_meta = {'days': self.NETWORK_HISTORY_DAYS, 'source': 'scans', 'scans_compared': len(history)}
+            # network_scan.v1 devices (and offline assets) carry no identification detail.
+            listed = [{'os_confidence': None, 'type_confidence': None, 'basis': [], 'services': [], **d}
+                      for d in listed]
             keyed = sorted((('%010d' % int(ipaddress.IPv4Address(d['ip']))) + '|' + identity(d), d) for d in listed)
             entries = []
             for key, device in keyed:
@@ -608,6 +611,7 @@ class DashboardReader:
                       for state in ('online', 'no_response', 'offline')}
             metadata = {'client_id': client_id, 'scan_id': scan['scan_id'], 'agent_id': row['agent_id'],
                         'endpoint_id': row['endpoint_id'], 'scope': scan['scope'],
+                        'scan_schema': scan['schema_version'],
                         'started_at': scan['started_at'], 'completed_at': scan['completed_at'],
                         'received_at': row['received_at'], 'addresses_scanned': scan['addresses_scanned'],
                         'gateway': scan['gateway'], 'local_ipv4': scan['local_ipv4'],

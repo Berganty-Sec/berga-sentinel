@@ -2,8 +2,8 @@
 
 from .models import AuditResult, Evidence, ScanSnapshot
 from .config import DEFAULT_CONFIG, SentinelConfig
-from .fingerprints import classify_device
-from .service_fingerprint import collect_service_fingerprints
+from .fingerprints import classify_device, identification_basis, infer_operating_system
+from .service_fingerprint import collect_service_fingerprints, service_summaries
 from .service_catalog import COMMON_PORTS
 
 ANNOUNCEMENT_SOURCES = {
@@ -67,7 +67,18 @@ def collect_network_evidence(result: AuditResult, snapshot: ScanSnapshot,
     collect_service_fingerprints(result.devices, config.scan.fingerprint_workers,
                                  config.scan.fingerprint_timeout_seconds)
     for device in result.devices:
+        device.service_details = service_summaries(device)
+        system, confidence, reasons = infer_operating_system(device)
+        if system:
+            device.operating_system, device.operating_system_confidence = system, confidence
+            device.attribute_provenance["operating_system"] = {
+                "method": "Pontuação de evidências observadas: " + "; ".join(reasons),
+                "observed_at": device.collected_at, "confidence": confidence,
+            }
+        elif device.operating_system != "Não identificado":
+            device.operating_system_confidence = 0.35  # só o TTL do ping, pista fraca
         classify_device(device)
+        device.identification_basis = identification_basis(device)
         device.attribute_provenance["device_type"] = {
             "method": "Inferência por OUI, hostname e serviços observados",
             "observed_at": device.collected_at,

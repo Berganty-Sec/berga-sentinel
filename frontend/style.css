@@ -523,3 +523,4 @@ summary { cursor: pointer; }
 .overview-shell .event-list li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
 .overview-shell .event-list li:last-child { border-bottom: 0; }
 .overview-shell .event-list small { color: var(--muted); white-space: nowrap; }
+.overview-shell .service-line { display: block; white-space: normal; }

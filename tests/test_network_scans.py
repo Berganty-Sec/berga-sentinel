@@ -59,7 +59,7 @@ AGENT = '11111111-1111-4111-8111-111111111111'
 
 class ContractTests(unittest.TestCase):
     def test_audit_maps_to_minimal_canonical_scan(self):
-        scan, content = network_scan_from_audit(audit(), AGENT)
+        scan, content = network_scan_from_audit(audit(), AGENT, 'network_scan.v1')
         self.assertEqual(scan['scope'], '192.168.0.0/24')
         self.assertEqual([d['ip'] for d in scan['devices']], ['192.168.0.1', '192.168.0.10', '192.168.0.23'])
         router, auditor, phone = scan['devices']
@@ -75,6 +75,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(json.loads(content), scan)
         # Same audit, same installation: same scan id, so a resend is idempotent.
         self.assertEqual(network_scan_from_audit(audit(), AGENT)[0]['scan_id'], scan['scan_id'])
+        self.assertEqual(network_scan_from_audit(audit(), AGENT, 'network_scan.v1')[0]['scan_id'], scan['scan_id'])
         self.assertNotEqual(network_scan_from_audit(audit(audit_id='ba9876543210'), AGENT)[0]['scan_id'], scan['scan_id'])
 
     def test_gateway_or_local_address_outside_scope_is_dropped(self):
@@ -102,7 +103,7 @@ class ContractTests(unittest.TestCase):
                 target = target[key]
             target[path[-1]] = value
             return raw
-        cases = [(('schema_version',), 'network_scan.v2'), (('scan_id',), 'x'), (('addresses_scanned',), 300),
+        cases = [(('schema_version',), 'network_scan.v3'), (('scan_id',), 'x'), (('addresses_scanned',), 300),
                  (('cancelled',), 'no'), (('started_at',), '2026-12-09T21:00:00+00:00'),
                  (('devices', 0, 'mac'), 'AA:BB:CC:00:00:01'), (('devices', 0, 'open_ports'), [443, 80]),
                  (('devices', 0, 'open_ports'), [0]), (('devices', 0, 'discovered_by'), ['SNMP']),
