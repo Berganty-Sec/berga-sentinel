@@ -528,3 +528,8 @@ summary { cursor: pointer; }
 .overview-shell .finding-list li { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
 .overview-shell .finding-list p { margin: 4px 0 0; }
 .overview-shell .finding-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.overview-shell .network-filters { margin-bottom: 12px; }
+.overview-shell .network-filters label { min-width: 150px; }
+.overview-shell .small-button { display: inline-block; margin-top: 6px; padding: 2px 8px; font-size: 12px; }
+.overview-shell .fact-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.overview-shell .basis-list { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }

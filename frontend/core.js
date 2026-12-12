@@ -484,6 +484,32 @@ export function identificationLines(d) {
   if(d?.os_hint&&d.os_hint!==d.device_type)lines.push(`Sistema: ${d.os_hint}${d.os_confidence!=null?` (${d.os_confidence}%)`:''}`);
   return lines.length?lines:['—'];
 }
+// Categorias da aba Rede a partir do tipo provável (texto do auditor).
+export const NETWORK_CATEGORIES=['Computador','Celular ou tablet','Impressora','Roteador ou Wi-Fi','TV ou mídia','Outro'];
+export function networkCategory(d) {
+  const t=(d?.device_type??'').toLowerCase();
+  if(/roteador|gateway|ponto de acesso|equipamento de rede/.test(t))return 'Roteador ou Wi-Fi';
+  if(t.includes('impressora'))return 'Impressora';
+  if(/android|iphone|ipad|celular|tablet|apple/.test(t))return 'Celular ou tablet';
+  if(/tv |tv$|mídia/.test(t))return 'TV ou mídia';
+  if(/windows|computador|linux|unix/.test(t))return 'Computador';
+  return 'Outro';
+}
+export const networkKey=d=>d?.mac??`ip:${d?.ip}`;
+export function networkSystem(d) { return d?.os_hint??'Não identificado'; }
+export function networkFilterValues(items) {
+  const uniq=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  return {categories:NETWORK_CATEGORIES.filter(c=>items.some(d=>networkCategory(d)===c)),
+    vendors:uniq(items.map(d=>d.vendor)),systems:uniq(items.map(networkSystem))};
+}
+export function filterNetworkDevices(items,f={}) {
+  const query=(f.query??'').trim().toLowerCase(),order=['Crítica','Alta','Média','Baixa','Informativa'];
+  return items.filter(d=>(!f.category||networkCategory(d)===f.category)&&(!f.vendor||d.vendor===f.vendor)
+    &&(!f.os||networkSystem(d)===f.os)&&(!f.presence||(d.presence??(d.active?'online':'no_response'))===f.presence)
+    &&(!f.severity||(f.severity==='none'?!(d.findings??[]).length
+      :(d.findings??[]).some(x=>order.indexOf(x.severity)<=order.indexOf(f.severity))))
+    &&(!query||[d.ip,d.hostname,d.mac,d.vendor,d.device_type].some(v=>(v??'').toLowerCase().includes(query))));
+}
 export const FINDING_BASIS_TEXT={'observado':'Observado','a investigar':'A investigar','mudança':'Mudança recente'};
 // Achados de rede de um aparelho resumidos para a tabela: quantidade e o pior.
 export function deviceFindingSummary(d) {

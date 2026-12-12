@@ -552,7 +552,9 @@ class DashboardReader:
                     asset = assets.get(identity(device))
                     seen = scan['completed_at'] if device['active'] else (asset['last_seen_at'] if asset else None)
                     listed.append({**device, 'presence': 'online' if device['active'] else 'no_response',
-                                   'last_seen_at': seen, 'first_seen_at': asset['first_seen_at'] if asset else None})
+                                   'last_seen_at': seen, 'first_seen_at': asset['first_seen_at'] if asset else None,
+                                   'known_ips': json.loads(asset['ips']) if asset else [],
+                                   'known_hostnames': json.loads(asset['hostnames']) if asset else []})
                 current = {identity(d) for d in scan['devices']}
                 current_ips = {d['ip'] for d in scan['devices']}
                 for key, asset in assets.items():
@@ -564,7 +566,8 @@ class DashboardReader:
                                    'hostname': asset['hostname'], 'os_hint': asset['os_hint'],
                                    'device_type': asset['device_type'], 'open_ports': json.loads(asset['ports']),
                                    'discovered_by': [], 'role': 'host', 'active': False, 'presence': 'offline',
-                                   'last_seen_at': asset['last_seen_at'], 'first_seen_at': asset['first_seen_at']})
+                                   'last_seen_at': asset['last_seen_at'], 'first_seen_at': asset['first_seen_at'],
+                                   'known_ips': json.loads(asset['ips']), 'known_hostnames': json.loads(asset['hostnames'])})
                 history_meta = {'days': self.NETWORK_HISTORY_DAYS, 'source': 'assets', 'assets_known': len(assets)}
                 recent = db.execute('SELECT * FROM network_events WHERE client_id=? AND agent_id=? AND scope=? '
                                     'ORDER BY event_id DESC LIMIT ?',
@@ -603,7 +606,8 @@ class DashboardReader:
                 per_device.setdefault((finding['ip'], finding['asset']), []).append(
                     {'rule_id': finding['rule_id'], 'severity': finding['severity'], 'port': finding['port']})
             # network_scan.v1 devices (and offline assets) carry no identification detail.
-            listed = [{'os_confidence': None, 'type_confidence': None, 'basis': [], 'services': [], **d,
+            listed = [{'os_confidence': None, 'type_confidence': None, 'basis': [], 'services': [], 'known_ips': [],
+                       'known_hostnames': [], **d,
                        'findings': per_device.get((d['ip'], identity(d)), []) if d['active'] else []}
                       for d in listed]
             keyed = sorted((('%010d' % int(ipaddress.IPv4Address(d['ip']))) + '|' + identity(d), d) for d in listed)

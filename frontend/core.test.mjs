@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {networkEventText,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
+import {networkEventText,networkCategory,networkKey,networkFilterValues,filterNetworkDevices,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -437,4 +437,29 @@ test('network findings summary picks the worst severity and says where', () => {
   assert.equal(deviceFindingSummary({findings:[{severity:'Baixa'}]}).text,'1 achado');
   assert.equal(networkFindingWhere({hostname:'NAS',ip:'192.168.0.5',port:443}),'NAS · 192.168.0.5 · porta 443');
   assert.equal(networkFindingWhere({hostname:null,ip:'192.168.0.9',port:null}),'192.168.0.9');
+});
+
+test('network categories, filters and keys', () => {
+  const items=[
+    {ip:'192.168.0.1',mac:'aa:00:00:00:00:01',device_type:'Roteador (gateway da rede)',vendor:'Nokia',os_hint:null,presence:'online',findings:[{severity:'Informativa'}]},
+    {ip:'192.168.0.10',mac:'aa:00:00:00:00:0a',device_type:'Windows provável',vendor:'Micro-Star',os_hint:'Windows',presence:'online',hostname:'RECEPCAO-01',findings:[{severity:'Alta'}]},
+    {ip:'192.168.0.20',mac:null,device_type:'Impressora de rede provável',vendor:'HP',os_hint:null,presence:'offline',findings:[]},
+    {ip:'192.168.0.41',mac:'3e:00:00:00:00:01',device_type:'Celular ou tablet provável (MAC privado)',vendor:null,os_hint:'Android',active:false,findings:[]},
+    {ip:'192.168.0.50',mac:'8c:00:00:00:00:03',device_type:'TV ou aparelho de mídia provável',vendor:'Samsung',presence:'online',findings:[]},
+    {ip:'192.168.0.60',device_type:'Dispositivo de rede não classificado',presence:'online'}];
+  assert.deepEqual(items.map(networkCategory),['Roteador ou Wi-Fi','Computador','Impressora','Celular ou tablet','TV ou mídia','Outro']);
+  assert.equal(networkKey(items[2]),'ip:192.168.0.20');
+  assert.equal(networkKey(items[0]),'aa:00:00:00:00:01');
+  const values=networkFilterValues(items);
+  assert.deepEqual(values.vendors,['HP','Micro-Star','Nokia','Samsung']);
+  assert.deepEqual(values.systems,['Android','Não identificado','Windows']);
+  const ips=f=>filterNetworkDevices(items,f).map(d=>d.ip);
+  assert.equal(ips({}).length,6);
+  assert.deepEqual(ips({category:'Impressora'}),['192.168.0.20']);
+  assert.deepEqual(ips({presence:'no_response'}),['192.168.0.41']);
+  assert.deepEqual(ips({severity:'Alta'}),['192.168.0.10']);
+  assert.deepEqual(ips({severity:'Informativa'}),['192.168.0.1','192.168.0.10']);
+  assert.deepEqual(ips({severity:'none'}),['192.168.0.20','192.168.0.41','192.168.0.50','192.168.0.60']);
+  assert.deepEqual(ips({query:'recepcao'}),['192.168.0.10']);
+  assert.deepEqual(ips({os:'Não identificado',vendor:'Nokia'}),['192.168.0.1']);
 });
