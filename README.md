@@ -47,6 +47,12 @@ changes on the audited systems.
 | ![Devices: inventory with detail drawer](docs/images/dashboard-devices.png) | ![Security: findings with recommendations](docs/images/dashboard-security.png) |
 | **Devices.** Fleet inventory with the issues of each computer; the detail panel shows Windows, hardware, every disk and every network adapter. | **Security.** Findings ordered by severity, each with the evidence behind it and a step-by-step recommendation. |
 
+![Network: devices identified on the local network](docs/images/dashboard-network.png)
+
+**Network.** Every device on the authorized network with manufacturer, probable
+type and online status, including computers that hide behind a firewall,
+printers and Wi-Fi access points.
+
 ![PDF security report: cover and executive summary](docs/images/report-pdf.png)
 
 **Client report.** One click produces a PDF report in Portuguese for the
