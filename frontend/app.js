@@ -1,4 +1,4 @@
-import {networkEventText,serviceLines,identificationLines,label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
+import {networkEventText,deviceFindingSummary,networkFindingWhere,FINDING_BASIS_TEXT,serviceLines,identificationLines,label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
 
 const root=document.getElementById('app');
 const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,reportOpen:false,reportBusy:false,reportMessage:null,reportCompany:'',last:null,error:null,busy:true};
@@ -318,10 +318,21 @@ function devices() {
       rows.length?table(['Dispositivo','Problemas','Sistema e hardware','Contato','Análise','Coleta'],rows):el('p',{class:'empty'},'Nenhum endpoint disponível nesta página ou filtro.')),
     pager()];
 }
+function networkFindingsCard(meta) {
+  if(!meta.findings)return null;
+  const counts=meta.finding_counts??{},total=Object.values(counts).reduce((a,b)=>a+b,0);
+  const summary=['Crítica','Alta','Média','Baixa','Informativa'].filter(k=>counts[k]).map(k=>`${counts[k]} ${k}`).join(' · ');
+  return card('Achados da rede',total?[
+    el('p',{class:'muted'},`${summary}. "Observado" é o que o próprio serviço mostrou; "A investigar" é só uma porta aberta, que sozinha não confirma problema.`),
+    el('ol',{class:'finding-list',id:'network-findings'},meta.findings.map(f=>el('li',{},
+      el('div',{class:'finding-head'},badge(f.severity),el('strong',{},f.title),el('small',{},FINDING_BASIS_TEXT[f.basis]??f.basis)),
+      el('small',{class:'mono'},networkFindingWhere(f)),el('p',{},f.evidence),el('p',{class:'muted'},`O que fazer: ${f.recommendation}`))))]
+    :el('p',{class:'muted'},'Nenhum achado nos aparelhos que responderam à última varredura.'));
+}
 function networkView() {
   const meta=s.network?.metadata,items=s.network?.items??[];
   if(!meta)return [card('Rede do cliente',el('p',{class:'notice'},'Nenhuma varredura de rede recebida, ou sem permissão de inventário. Rode o auditor de rede com o envio ao servidor ligado.'))];
-  const rows=items.map(d=>el('tr',{},el('td',{},el('strong',{class:'mono'},d.ip),el('small',{},roleNames[d.role]??d.role)),el('td',{},d.hostname??'Sem nome'),el('td',{class:'mono'},d.mac??'—'),el('td',{},d.vendor??'—'),
+  const rows=items.map(d=>el('tr',{},el('td',{},el('strong',{class:'mono'},d.ip),el('small',{},roleNames[d.role]??d.role),deviceFindingSummary(d)?el('small',{},badge(deviceFindingSummary(d).worst),' ',deviceFindingSummary(d).text):null),el('td',{},d.hostname??'Sem nome'),el('td',{class:'mono'},d.mac??'—'),el('td',{},d.vendor??'—'),
     el('td',{title:d.basis?.length?`Por quê: ${d.basis.join('; ')}`:null},...identificationLines(d).map((line,i)=>i?el('small',{},line):line)),el('td',{},...(d.open_ports.length?serviceLines(d).map(line=>el('small',{class:'service-line'},line)):['Nenhuma da lista'])),el('td',{},d.discovered_by.join(', ')||'—'),el('td',{},badge(d.presence??(d.active?'online':'no_response')),el('small',{},d.last_seen_at?`Visto por último: ${date(d.last_seen_at)}`:'Nunca respondeu'),d.first_seen_at?el('small',{},`Primeira vez: ${date(d.first_seen_at)}`):null)));
   return [el('section',{class:'scope-strip','aria-label':'Resumo da varredura de rede'},
     el('div',{},el('strong',{id:'network-devices'},meta.device_count),el('span',{},'Dispositivos encontrados')),
@@ -331,6 +342,7 @@ function networkView() {
     el('div',{},el('strong',{class:'compact'},date(meta.completed_at)),el('span',{},'Varredura concluída')),
     el('div',{},el('strong',{class:'compact'},badge(meta.freshness)),el('span',{},'Frescor da varredura'))),
     el('p',{class:'muted view-note'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado. Offline: respondeu nos últimos ${meta.history?.days??30} dias e não agora.${meta.history?.source==='assets'?` Histórico de ${meta.history.assets_known} ${meta.history.assets_known===1?'aparelho':'aparelhos'} desde a primeira varredura.`:''}`),
+    networkFindingsCard(meta),
     card('Dispositivos na rede',rows.length?table(['Endereço','Nome','MAC','Fabricante','Tipo provável','Portas abertas','Descoberto por','Situação'],rows):el('p',{class:'muted'},'A varredura não encontrou dispositivos.')),
     el('div',{class:'pager'},button('Início da lista',()=>{s.networkCursor=null;restart();},s.busy||!s.networkCursor),button('Mais dispositivos',()=>{s.networkCursor=s.network.page.next_cursor;restart();},!s.network?.page.next_cursor||s.busy)),
     meta.history?.source==='assets'?card('Mudanças na rede',(meta.events??[]).length?el('ol',{class:'event-list',id:'network-events'},meta.events.map(e=>el('li',{},el('span',{},networkEventText(e)),el('small',{},date(e.occurred_at))))):el('p',{class:'muted'},'Nenhuma mudança registrada desde a primeira varredura desta rede.')):null];

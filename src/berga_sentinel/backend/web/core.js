@@ -484,6 +484,18 @@ export function identificationLines(d) {
   if(d?.os_hint&&d.os_hint!==d.device_type)lines.push(`Sistema: ${d.os_hint}${d.os_confidence!=null?` (${d.os_confidence}%)`:''}`);
   return lines.length?lines:['—'];
 }
+export const FINDING_BASIS_TEXT={'observado':'Observado','a investigar':'A investigar','mudança':'Mudança recente'};
+// Achados de rede de um aparelho resumidos para a tabela: quantidade e o pior.
+export function deviceFindingSummary(d) {
+  const list=d?.findings??[];
+  if(!list.length)return null;
+  const order=['Crítica','Alta','Média','Baixa','Informativa'];
+  const worst=list.map(f=>f.severity).sort((a,b)=>order.indexOf(a)-order.indexOf(b))[0];
+  return {count:list.length,worst,text:`${list.length} ${list.length===1?'achado':'achados'}`};
+}
+export function networkFindingWhere(f) {
+  return [f.hostname,f.ip,f.port?`porta ${f.port}`:null].filter(Boolean).join(' · ');
+}
 export function networkEventText(e) {
   const d=e?.detail??{},who=d.hostname??e?.ip??'Dispositivo';
   switch(e?.kind) {

@@ -10,6 +10,16 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   posição da rolagem e a animação de entrada só roda ao abrir o painel.
 
 ### Adicionado
+- Achados e alertas de rede. A aba Rede ganhou o quadro "Achados da rede" e
+  cada aparelho mostra quantos achados tem e o pior. As regras usam o que a
+  varredura observou: Telnet, FTP sem TLS, SMBv1 e Área de Trabalho Remota sem
+  NLA (Alta), TLS antigo e certificado vencido (Média), certificado
+  autoassinado (Informativa); bancos de dados, administração remota, gravadores
+  de câmera e MQTT abertos ficam "a investigar" (no máximo Média, porque uma
+  porta aberta sozinha não confirma problema); porta de administração que abriu
+  e aparelho novo não identificado nos últimos 7 dias vêm do histórico. Os de
+  severidade em `alert_severities` vão por e-mail e webhook como os achados do
+  Windows. Nada é gravado: as regras valem na hora para todas as varreduras.
 - Identificação mais rica na aba Rede (contrato `network_scan.v2`). O auditor
   passa a tentar 44 portas (novas: Oracle, MQTT, Redis, MongoDB, TR-069, Winbox
   do MikroTik, câmeras/DVR Dahua e XMEye, RTSP alternativo, NAS e UPnP) e lê,

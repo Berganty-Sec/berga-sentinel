@@ -301,7 +301,9 @@ seguem o mesmo prazo: apague os mais velhos que o prazo acordado com o cliente.
 - endpoint em silêncio (`alert_contact_states`, padrão `silent`: sem snapshot há
   mais de `silent_after_seconds`, 24 h por padrão; `overdue` também é aceito);
 - achado na análise mais recente com severidade em `alert_severities`
-  (padrão Crítica e Alta).
+  (padrão Crítica e Alta);
+- achado de rede na varredura mais recente do auditor, com a mesma regra de
+  severidade (tabela "Achados de rede" abaixo).
 
 Achados de postura do Windows (agente 0.2.0) e a gravidade padrão de cada um
 (a gravidade sai da pontuação e dos limites `severity_thresholds`, 80/60/40/20):
@@ -336,6 +338,34 @@ agente 0.1.0 não coleta os controles novos e a análise fica parcial; um agente
 locais. No Windows Server (sem Central de Segurança) o antivírus fica "não
 avaliado". Para receber
 também os de gravidade Média, use `"alert_severities": ["Crítica", "Alta", "Média"]`.
+
+**Achados de rede.** Calculados a cada leitura a partir da última varredura do
+auditor (aparelhos que responderam) e das mudanças dos últimos 7 dias; aparecem
+no quadro "Achados da rede" da aba Rede e nos alertas. Cada um diz como foi
+conhecido: "observado" (o próprio serviço mostrou), "a investigar" (só uma porta
+aberta, que sozinha não confirma problema e nunca passa de Média) ou "mudança".
+Nenhuma regra chama um aparelho de malicioso nem deduz falha pela versão.
+
+| Regra | Condição | Base | Gravidade |
+|---|---|---|---|
+| net.telnet | serviço respondeu com o protocolo Telnet | observado | Alta |
+| net.ftp_no_tls | FTP não oferece AUTH TLS | observado | Alta |
+| net.smb1 | aceitou negociação SMB1 | observado | Alta |
+| net.rdp_no_nla | Área de Trabalho Remota aceita sessão sem NLA | observado | Alta |
+| net.tls_legacy | aceita TLS 1.0 ou 1.1 | observado | Média |
+| net.cert_expired | certificado TLS vencido | observado | Média |
+| net.rdp_open | Área de Trabalho Remota com NLA | observado | Baixa |
+| net.cert_self_signed | certificado TLS autoassinado | observado | Informativa |
+| net.telnet_port | porta 23 aberta sem confirmar Telnet | a investigar | Média |
+| net.database | SQL Server, Oracle, MySQL, PostgreSQL, Redis ou MongoDB aceita conexão | a investigar | Média |
+| net.remote_admin | VNC, Winbox, TR-069, ADB, ou RDP sem resposta à negociação | a investigar | Média |
+| net.camera | gravador de câmeras Dahua ou XMEye | a investigar | Média |
+| net.mqtt_cleartext | MQTT sem TLS (1883) | a investigar | Baixa |
+| net.new_admin_port | porta de administração ou banco abriu nos últimos 7 dias | mudança | Média |
+| net.new_unknown_device | aparelho novo sem nome e sem tipo identificado | mudança | Informativa |
+
+Os alertas de rede levam IP, porta, regra, título, severidade, base e
+recomendação, nunca a lista de serviços do aparelho.
 
 Cada condição é enviada uma vez por canal. Se ela some (o achado foi corrigido ou
 o endpoint voltou) e reaparece, um novo alerta sai. Se um canal falha, os alertas

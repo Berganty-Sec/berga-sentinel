@@ -1,6 +1,6 @@
 # Acordo de Tratamento de Dados Pessoais (Anexo à Licença) — Berga Sentinel
 
-> Versão 1.6 (dezembro de 2026; 1.6 inclui o programa e a versão que cada serviço anuncia, o título da página inicial e os dados públicos do certificado; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
+> Versão 1.7 (dezembro de 2026; 1.7 inclui o IP e a porta do aparelho nos alertas de rede; 1.6 inclui o programa e a versão que cada serviço anuncia, o título da página inicial e os dados públicos do certificado; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). Aplica-se somente quando o Licenciante hospeda ou
 > opera o servidor do Sentinel, ou acessa os dados do Cliente para suporte

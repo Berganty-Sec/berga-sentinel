@@ -332,7 +332,7 @@ class DashboardNetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([d['ip'] for d in body['items']], ['192.168.0.1', '192.168.0.10'])
         self.assertEqual(body['items'][0], {**latest['devices'][0], 'presence': 'online',
                                             'last_seen_at': latest['completed_at'],
-                                            'first_seen_at': '2026-12-09T20:01:30+00:00'})
+                                            'first_seen_at': '2026-12-09T20:01:30+00:00', 'findings': []})
         following = await self.client.get(self.url, headers=self.headers, params={'cursor': body['page']['next_cursor']})
         self.assertEqual([d['ip'] for d in following.json()['items']], ['192.168.0.23'])
         self.assertIsNone(following.json()['page']['next_cursor'])

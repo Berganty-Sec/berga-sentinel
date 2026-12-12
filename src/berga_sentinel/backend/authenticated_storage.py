@@ -1,5 +1,5 @@
 """Authenticated writes use the existing SQLite connection/limits infrastructure."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json as _json
 
 from .models import AuthenticatedReceipt, ProcessingState, SnapshotConflict, StorageCapacityExceeded, UnauthorizedAgent
@@ -305,3 +305,152 @@ def _initialize_network_assets(db):
     for _, _, client_id, agent_id, scan in sorted(scans, key=lambda item: item[:2]):
         track_network_assets(db, client_id, agent_id, scan)
     db.execute('INSERT INTO network_migrations VALUES (?,?)', (2, NETWORK_CHECKSUM_V2))
+
+
+# ---------------------------------------------------------------------------
+# Network findings. Computed on read from the latest scan of a scope (and the
+# recent change events), never stored: a new rule or threshold applies at once to
+# what the dashboard, the alerts and the report show. Each finding says how it is
+# known: 'observado' (the service itself showed it), 'a investigar' (only an open
+# port, which alone is not a confirmed problem) or 'mudança' (a recent change).
+# No rule calls a device malicious, and nothing is deduced from a version number.
+NETWORK_FINDINGS_RECENT_DAYS = 7
+NETWORK_DATABASE_PORTS = {1433: 'SQL Server', 1521: 'Oracle', 3306: 'MySQL/MariaDB', 5432: 'PostgreSQL',
+                          6379: 'Redis', 27017: 'MongoDB'}
+NETWORK_ADMIN_PORTS = {5900: 'VNC', 8291: 'Winbox do MikroTik', 7547: 'TR-069 (gerência da operadora)',
+                       5555: 'depuração Android (ADB)', 23: 'Telnet', 3389: 'Área de Trabalho Remota'}
+NETWORK_CAMERA_PORTS = {37777: 'DVR/NVR Dahua', 34567: 'DVR/NVR XMEye'}
+NETWORK_RULES = {
+    # rule_id: (severity, basis, title, recommendation)
+    'net.telnet': ('Alta', 'observado', 'Telnet sem criptografia ativo',
+                   'Desative o Telnet no aparelho e use SSH ou a página HTTPS de administração.'),
+    'net.telnet_port': ('Média', 'a investigar', 'Porta do Telnet (23) aberta',
+                        'Confirme qual serviço responde na porta 23; se for Telnet, desative-o.'),
+    'net.ftp_no_tls': ('Alta', 'observado', 'FTP sem criptografia (não oferece TLS)',
+                       'Use SFTP ou FTPS; senhas e arquivos do FTP passam em texto claro pela rede.'),
+    'net.smb1': ('Alta', 'observado', 'Aceita SMBv1',
+                 'Desative o SMBv1 neste aparelho (protocolo antigo, explorado por ransomware como o WannaCry).'),
+    'net.rdp_no_nla': ('Alta', 'observado', 'Área de Trabalho Remota sem NLA',
+                       'Exija NLA (autenticação no nível da rede) e limite quem pode acessar a porta 3389.'),
+    'net.rdp_open': ('Baixa', 'observado', 'Área de Trabalho Remota acessível na rede (com NLA)',
+                     'Confirme se o acesso remoto é necessário e restrinja pelo firewall a quem precisa.'),
+    'net.tls_legacy': ('Média', 'observado', 'Aceita TLS 1.0 ou 1.1',
+                       'Desative TLS 1.0/1.1 no serviço; deixe só TLS 1.2 ou superior.'),
+    'net.cert_expired': ('Média', 'observado', 'Certificado TLS vencido',
+                         'Renove o certificado do serviço; com ele vencido os usuários se acostumam a ignorar alertas.'),
+    'net.cert_self_signed': ('Informativa', 'observado', 'Certificado TLS autoassinado',
+                             'Comum em roteadores e impressoras; para serviços usados por pessoas, prefira um '
+                             'certificado de uma autoridade confiável da empresa.'),
+    'net.database': ('Média', 'a investigar', 'Banco de dados acessível pela rede',
+                     'Confirme se outros aparelhos precisam acessar este banco; senão, feche a porta no firewall '
+                     'e mantenha senha forte.'),
+    'net.remote_admin': ('Média', 'a investigar', 'Administração remota acessível pela rede',
+                         'Confirme se este acesso é necessário; restrinja pelo firewall e use senha forte.'),
+    'net.camera': ('Média', 'a investigar', 'Gravador de câmeras (DVR/NVR) acessível pela rede',
+                   'Troque a senha padrão, atualize o firmware e não exponha o gravador à internet.'),
+    'net.mqtt_cleartext': ('Baixa', 'a investigar', 'MQTT sem criptografia (porta 1883)',
+                           'Se o broker for usado, prefira MQTT sobre TLS (8883) e exija autenticação.'),
+    'net.new_admin_port': ('Média', 'mudança', 'Porta de administração ou banco de dados abriu recentemente',
+                           'Confirme quem abriu este serviço e se ele é esperado.'),
+    'net.new_unknown_device': ('Informativa', 'mudança', 'Aparelho novo não identificado na rede',
+                               'Confira se o aparelho é conhecido (pelo MAC, fabricante e horário). Desconhecido '
+                               'não quer dizer malicioso.'),
+}
+NETWORK_SEVERITY_ORDER = ('Crítica', 'Alta', 'Média', 'Baixa', 'Informativa')
+_UNCLASSIFIED_TYPES = ('Dispositivo de rede não classificado', 'Não classificado')
+
+
+def network_findings(scan, events=(), *, recent_days=NETWORK_FINDINGS_RECENT_DAYS):
+    """Findings for the devices answering in `scan` plus recent `events` (dicts with kind,
+    occurred_at, ip, asset, detail). Sorted by severity, then IP, rule and port."""
+    import ipaddress
+    found = []
+
+    def add(rule_id, device, evidence, port=None):
+        severity, basis, title, recommendation = NETWORK_RULES[rule_id]
+        found.append({'rule_id': rule_id, 'severity': severity, 'basis': basis, 'title': title,
+                      'recommendation': recommendation, 'ip': device['ip'], 'asset': network_asset_key(device),
+                      'hostname': device.get('hostname'), 'port': port, 'evidence': evidence})
+
+    for device in scan['devices']:
+        if not device['active']:
+            continue
+        ports = set(device['open_ports'])
+        services = {s['port']: s for s in device.get('services') or []}
+        flags = {port: set(s['flags']) for port, s in services.items()}
+
+        def flagged(flag):
+            return sorted(port for port, values in flags.items() if flag in values)
+        for port in flagged('telnet'):
+            add('net.telnet', device, 'O serviço respondeu com a negociação do protocolo Telnet.', port)
+        if 23 in ports and not flagged('telnet'):
+            add('net.telnet_port', device, 'Só a conexão TCP na porta 23 foi confirmada.', 23)
+        for port in flagged('ftp_no_tls'):
+            add('net.ftp_no_tls', device, 'A resposta ao comando FEAT não lista AUTH TLS.', port)
+        for port in flagged('smb1'):
+            add('net.smb1', device, 'O aparelho aceitou uma negociação SMB1 (sem login).', port)
+        for port in flagged('rdp_nla_not_required'):
+            add('net.rdp_no_nla', device, services[port].get('detail') or 'Aceitou conexão sem exigir NLA.', port)
+        for port in flagged('rdp_nla_required'):
+            add('net.rdp_open', device, 'Respondeu na porta 3389 e exige NLA.', port)
+        for port in flagged('tls_legacy'):
+            add('net.tls_legacy', device, 'O handshake limitado a TLS 1.0/1.1 foi aceito.', port)
+        for port in flagged('cert_expired'):
+            add('net.cert_expired', device, services[port].get('detail') or 'Certificado com validade vencida.', port)
+        for port in flagged('cert_self_signed'):
+            add('net.cert_self_signed', device, 'Emissor e titular do certificado são o mesmo.', port)
+        for port in sorted(ports & set(NETWORK_DATABASE_PORTS)):
+            product = (services.get(port) or {}).get('product')
+            add('net.database', device, f"Porta {port} ({NETWORK_DATABASE_PORTS[port]}) aceitou conexão"
+                + (f"; o serviço se apresentou como {product}." if product else '.'), port)
+        for port in sorted(ports & set(NETWORK_ADMIN_PORTS) - {23, 3389}):
+            add('net.remote_admin', device, f"Porta {port} ({NETWORK_ADMIN_PORTS[port]}) aceitou conexão.", port)
+        if 3389 in ports and 3389 not in flags:
+            add('net.remote_admin', device, 'Porta 3389 (Área de Trabalho Remota) aceitou conexão; '
+                'não foi possível confirmar se exige NLA.', 3389)
+        for port in sorted(ports & set(NETWORK_CAMERA_PORTS)):
+            add('net.camera', device, f"Porta {port} ({NETWORK_CAMERA_PORTS[port]}) aceitou conexão.", port)
+        if 1883 in ports:
+            add('net.mqtt_cleartext', device, 'Porta 1883 aceitou conexão.', 1883)
+
+    # Recent changes, only for devices still answering in this scan.
+    reference = datetime.fromisoformat(scan['completed_at'])
+    since = reference - timedelta(days=recent_days)
+    current = {network_asset_key(d): d for d in scan['devices'] if d['active']}
+    watched = set(NETWORK_DATABASE_PORTS) | set(NETWORK_ADMIN_PORTS) | set(NETWORK_CAMERA_PORTS)
+    seen = set()
+    for event in events:
+        device = current.get(event['asset'])
+        try:
+            when = datetime.fromisoformat(event['occurred_at'])
+        except (TypeError, ValueError):
+            continue
+        if device is None or not since <= when <= reference:
+            continue
+        detail = event.get('detail') or {}
+        if event['kind'] == 'port_opened' and detail.get('port') in watched and detail['port'] in device['open_ports']:
+            key = ('net.new_admin_port', event['asset'], detail['port'])
+            if key not in seen:
+                seen.add(key)
+                add('net.new_admin_port', device, f"A porta {detail['port']} não respondia antes e abriu em "
+                    f"{event['occurred_at']}.", detail['port'])
+        elif (event['kind'] == 'new_device' and not device.get('hostname')
+              and (not device.get('device_type') or device['device_type'] in _UNCLASSIFIED_TYPES)):
+            key = ('net.new_unknown_device', event['asset'], None)
+            if key not in seen:
+                seen.add(key)
+                add('net.new_unknown_device', device, f"Apareceu pela primeira vez em {event['occurred_at']}, "
+                    'sem nome e sem tipo identificado' + (f"; fabricante {device['vendor']}." if device.get('vendor')
+                                                          else '.'))
+    found.sort(key=lambda f: (NETWORK_SEVERITY_ORDER.index(f['severity']), int(ipaddress.IPv4Address(f['ip'])),
+                              f['rule_id'], f['port'] or 0))
+    return found
+
+
+def recent_network_events(db, client_id, agent_id, scope, limit=MAX_NETWORK_EVENTS_PER_SCAN * 5):
+    if not network_assets_present(db):
+        return []
+    return [{'kind': e['kind'], 'occurred_at': e['occurred_at'], 'ip': e['ip'], 'asset': e['asset_key'],
+             'detail': _json.loads(e['detail'])}
+            for e in db.execute('SELECT * FROM network_events WHERE client_id=? AND agent_id=? AND scope=? '
+                                'ORDER BY event_id DESC LIMIT ?', (client_id, agent_id, scope, limit))]

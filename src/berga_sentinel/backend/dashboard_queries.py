@@ -477,6 +477,7 @@ class DashboardReader:
     NETWORK_HISTORY_DAYS = 30
     NETWORK_HISTORY_SCANS = 50  # only without the asset history (network schema 1)
     NETWORK_RECENT_EVENTS = 30
+    NETWORK_FINDINGS_LISTED = 200
 
     def network(self, context, client_id, *, limit=20, cursor=None, reference_time=None):
         """Devices of the client's latest network auditor scan (network_scan.v1 or v2), with presence.
@@ -492,7 +493,8 @@ class DashboardReader:
         import re
         from datetime import timedelta
         from ..agent.models import validate_network_scan
-        from .authenticated_storage import network_assets_present, network_schema_present, require_network_schema
+        from .authenticated_storage import (network_assets_present, network_findings, network_schema_present,
+                                            recent_network_events, require_network_schema)
         self._limit(limit)
         reference = _reference(reference_time)
 
@@ -595,8 +597,14 @@ class DashboardReader:
                         continue
                     listed.append({**device, 'active': False, 'presence': 'offline', 'last_seen_at': last_seen[key]})
                 history_meta = {'days': self.NETWORK_HISTORY_DAYS, 'source': 'scans', 'scans_compared': len(history)}
+            findings = network_findings(scan, recent_network_events(db, client_id, row['agent_id'], scan['scope']))
+            per_device = {}
+            for finding in findings:
+                per_device.setdefault((finding['ip'], finding['asset']), []).append(
+                    {'rule_id': finding['rule_id'], 'severity': finding['severity'], 'port': finding['port']})
             # network_scan.v1 devices (and offline assets) carry no identification detail.
-            listed = [{'os_confidence': None, 'type_confidence': None, 'basis': [], 'services': [], **d}
+            listed = [{'os_confidence': None, 'type_confidence': None, 'basis': [], 'services': [], **d,
+                       'findings': per_device.get((d['ip'], identity(d)), []) if d['active'] else []}
                       for d in listed]
             keyed = sorted((('%010d' % int(ipaddress.IPv4Address(d['ip']))) + '|' + identity(d), d) for d in listed)
             entries = []
@@ -619,6 +627,9 @@ class DashboardReader:
                         'active_count': sum(d['active'] for d in scan['devices']),
                         'presence_counts': counts, 'listed_count': len(listed),
                         'history': history_meta, 'events': events,
+                        'findings': findings[:self.NETWORK_FINDINGS_LISTED],
+                        'finding_counts': {sev: sum(f['severity'] == sev for f in findings)
+                                           for sev in ('Crítica', 'Alta', 'Média', 'Baixa', 'Informativa')},
                         'freshness': _freshness(scan['completed_at'], reference, policy),
                         'scans_stored': db.execute('SELECT count(*) FROM network_scans WHERE client_id=?',
                                                    (client_id,)).fetchone()[0],

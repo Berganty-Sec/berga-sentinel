@@ -1,6 +1,6 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> Versão 1.6 (dezembro de 2026; 1.6 inclui o programa e a versão que cada serviço anuncia, o título da página inicial e os dados públicos do certificado; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
+> Versão 1.7 (dezembro de 2026; 1.7 inclui o IP e a porta do aparelho nos alertas de rede; 1.6 inclui o programa e a versão que cada serviço anuncia, o título da página inicial e os dados públicos do certificado; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
 > usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
@@ -103,7 +103,8 @@ individual. Os dados não são vendidos nem usados para avaliar desempenho,
 produtividade ou comportamento de pessoas.
 
 Os alertas vão por [e-mail e/ou webhook] para a equipe de TI e contêm apenas o
-código do computador, o nome e a severidade do problema e a data.
+código do computador, o nome e a severidade do problema e a data[; os alertas
+da varredura de rede trazem também o IP e a porta do aparelho da rede].
 [O provedor de e-mail PROVEDOR transporta esses alertas.]
 [O fornecedor do Sentinel, quando hospeda o servidor ou presta suporte.]
 Também podemos fornecer dados quando a lei, uma autoridade ou uma ordem

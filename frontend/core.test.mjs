@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {networkEventText,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
+import {networkEventText,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -429,4 +429,12 @@ test('network v2 services and identification read as observed facts', () => {
   assert.deepEqual(serviceLines({open_ports:[80]}),['80']);
   assert.deepEqual(identificationLines({device_type:null,os_hint:'Provável Windows',os_confidence:null}),['Sistema: Provável Windows']);
   assert.deepEqual(identificationLines({}),['—']);
+});
+
+test('network findings summary picks the worst severity and says where', () => {
+  assert.equal(deviceFindingSummary({findings:[]}),null);
+  assert.deepEqual(deviceFindingSummary({findings:[{severity:'Média'},{severity:'Alta'},{severity:'Informativa'}]}),{count:3,worst:'Alta',text:'3 achados'});
+  assert.equal(deviceFindingSummary({findings:[{severity:'Baixa'}]}).text,'1 achado');
+  assert.equal(networkFindingWhere({hostname:'NAS',ip:'192.168.0.5',port:443}),'NAS · 192.168.0.5 · porta 443');
+  assert.equal(networkFindingWhere({hostname:null,ip:'192.168.0.9',port:null}),'192.168.0.9');
 });

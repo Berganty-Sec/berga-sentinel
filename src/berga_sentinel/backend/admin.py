@@ -327,7 +327,29 @@ def collect_alerts(repository,config,*,now=None):
                             'title':finding.title,'severity':finding.severity,'recommendation':finding.recommendation,
                             'snapshot_id':projection.snapshot_id,
                             'analyzed_at':row['analyzed_at']})
+            if config['alert_severities'] and 'network_scans' in tables:
+                alerts.extend(_network_alerts(db,client_id,config['alert_severities']))
         db.rollback()
+    return alerts
+
+def _network_alerts(db,client_id,severities):
+    """Findings of the client's latest network scan (as the dashboard shows them) at alerting severity."""
+    from .authenticated_storage import network_findings,recent_network_events,require_network_schema
+    from ..agent.models import validate_network_scan
+    require_network_schema(db)
+    row=db.execute('''SELECT n.* FROM network_scans n JOIN agents a ON a.client_id=n.client_id AND a.agent_id=n.agent_id
+        AND a.endpoint_id=n.endpoint_id WHERE n.client_id=? AND a.enabled=1
+        ORDER BY n.completed_at DESC,n.received_at DESC,n.scan_id DESC LIMIT 1''',(client_id,)).fetchone()
+    if row is None or hashlib.sha256(row['content']).hexdigest()!=row['digest']:
+        return []
+    scan=validate_network_scan(json.loads(row['content'].decode('utf-8')))
+    alerts=[]
+    for f in network_findings(scan,recent_network_events(db,client_id,row['agent_id'],scan['scope'])):
+        if f['severity'] in severities:
+            alerts.append({'key':f"network:{client_id}:{f['asset']}:{f['rule_id']}:{f['port'] or ''}",'kind':'network_finding',
+                'client_id':client_id,'endpoint_id':row['endpoint_id'],'rule_id':f['rule_id'],'title':f['title'],
+                'severity':f['severity'],'recommendation':f['recommendation'],'ip':f['ip'],'port':f['port'],
+                'basis':f['basis'],'scan_id':scan['scan_id'],'completed_at':scan['completed_at']})
     return alerts
 
 def _secret(path):
@@ -345,7 +367,11 @@ def _tls_context(ca_file):
 def _email_body(alerts):
     lines=['Berga Sentinel: novos alertas','']
     for a in alerts:
-        if a['kind']=='finding':
+        if a['kind']=='network_finding':
+            where=f"{a['ip']}"+(f" porta {a['port']}" if a['port'] else '')
+            lines.append(f"- Rede, {a['severity']}: {a['title']} em {where} ({a['rule_id']}, {a['basis']}) do cliente {a['client_id']}")
+            lines.append(f"  O que fazer: {a['recommendation']}")
+        elif a['kind']=='finding':
             lines.append(f"- Achado {a['severity']}: {a['title']} ({a['rule_id']}) no endpoint {a['endpoint_id']} do cliente {a['client_id']}")
             if a.get('recommendation'):
                 lines.append(f"  O que fazer: {a['recommendation']}")
