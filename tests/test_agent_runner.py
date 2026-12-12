@@ -29,6 +29,28 @@ class AgentRunnerTests(unittest.TestCase):
         self.assertEqual(first['pending'],1);self.assertEqual(first['acknowledged'],0)
         same,calls=self.cycle();self.assertEqual(calls,0);self.assertEqual(same['attempted'],0)
         later,calls=self.cycle(self.runner(31));self.assertEqual(calls,0);self.assertEqual(later['acknowledged'],1)
+    def test_backlog_after_an_outage_is_sent_in_one_cycle(self):
+        # A 15-minute task runs one cycle: one new collection plus every due snapshot,
+        # otherwise a queue filled during an outage would never shrink.
+        down=lambda *a,**k:(503,b'{}')
+        ids=iter(f'33333333-3333-4333-8333-33333333333{n}' for n in range(4))
+        def run(tick,requester):
+            with patch('berga_sentinel.agent.queued_delivery.collect_snapshot',
+                       side_effect=lambda *a,**k:replace(fixture(),snapshot_id=next(ids))):
+                now=[tick];runner=AgentRunner(RunnerSettings(self.config,self.path,self.root/'control',60,1),
+                    clock=lambda:now[0],sleep=lambda seconds:now.__setitem__(0,now[0]+seconds))
+                return runner.cycle(requester=requester)
+        for tick in (0,100,200):
+            result=run(tick,down);self.assertEqual(result['collected'],1)
+        self.assertEqual(result['pending'],3)
+        result=run(100000,transport().requester)
+        self.assertEqual((result['collected'],result['acknowledged'],result['pending']),(1,4,0))
+    def test_one_shot_exit_code_reports_undelivered_or_failed_collection(self):
+        from berga_sentinel.agent import runner as module
+        for metrics,code in (({'collection_error':None,'pending':0},0),({'collection_error':None,'pending':2},3),
+                             ({'collection_error':'queue_unavailable','pending':0},3)):
+            with self.subTest(metrics=metrics):
+                self.assertEqual(module.cycle_exit_code(metrics),code)
     def test_missing_identity_never_reenrolls_or_collects(self):
         self.identity.unlink()
         with patch('berga_sentinel.agent.queued_delivery.collect_snapshot',side_effect=AssertionError('No collection')):

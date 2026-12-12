@@ -272,6 +272,11 @@ def main():
     check('program_files_payload', (PROGRAM / 'runtime/python.exe').is_file() and (PROGRAM / 'app/berga_sentinel/agent/runner.py').is_file())
     principal = powershell("(Get-ScheduledTask -TaskName 'Berga Sentinel').Principal.UserId")
     check('task_runs_as_system', principal in ('SYSTEM', 'S-1-5-18', 'NT AUTHORITY\\SYSTEM'), principal)
+    # Power loss: the task starts with Windows, before anyone logs on, and catches up on missed runs.
+    boot = json.loads(powershell("$t=Get-ScheduledTask -TaskName 'Berga Sentinel';"
+                                 "@{boot=@($t.Triggers|Where-Object{$_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' -and $_.Enabled}).Count;"
+                                 "logon=\"$($t.Principal.LogonType)\";catchup=$t.Settings.StartWhenAvailable}|ConvertTo-Json"))
+    check('task_starts_with_windows_without_logon', boot['boot'] == 1 and boot['logon'] in ('ServiceAccount', '5') and boot['catchup'] is True, boot)
     organization = json.loads((DATA / 'organizacao.json').read_text(encoding='utf-8-sig'))
     check('organization_written', organization['cliente'] == client and organization['ca_sha256'] == ca_sha, organization)
     acl = powershell("(Get-Acl -LiteralPath '%s').Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }" % DATA)
