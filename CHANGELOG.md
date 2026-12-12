@@ -4,6 +4,11 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
+### Corrigido
+- Painel: o inventário do computador (painel lateral em Dispositivos) não volta
+  mais ao topo enquanto se rola; a atualização automática a cada 10 s mantém a
+  posição da rolagem e a animação de entrada só roda ao abrir o painel.
+
 ### Adicionado
 - Visual novo do painel: tema escuro mais sóbrio, menu lateral com ícones e,
   na visão geral, "Principais recomendações" no padrão do Microsoft Defender e
