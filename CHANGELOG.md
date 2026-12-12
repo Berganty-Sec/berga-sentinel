@@ -166,6 +166,8 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   pacote offline Ubuntu.
 
 ### Corrigido
+- Relatório PDF: os números da capa concordam com o texto no singular
+  ("1 computador", "1 ponto de atenção") em vez de "1 computadores".
 - Renovação do certificado do agente instalado pelo .msi: depois de instalar o
   certificado, a cópia do pedido ficava em `C:\ProgramData\BergaSentinel\pedido`
   e, 30 dias antes do vencimento, a tarefa a reaproveitava em vez de criar uma
