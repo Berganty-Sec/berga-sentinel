@@ -10,6 +10,17 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   posição da rolagem e a animação de entrada só roda ao abrir o painel.
 
 ### Adicionado
+- Histórico de dispositivos na aba Rede. O servidor passa a guardar cada
+  aparelho visto na rede (pelo MAC, ou pelo IP quando não há MAC) com a
+  primeira e a última vez que apareceu, IPs e nomes recentes e portas, e
+  registra as mudanças: aparelho novo, voltou à rede, sumiu há mais de 2 h,
+  troca de IP ou de nome, porta aberta ou fechada. A aba Rede mostra
+  "Primeira vez" de cada aparelho, os aparelhos que sumiram há até 30 dias
+  (antes só cerca de 12 h, as últimas 50 varreduras) e o quadro "Mudanças na
+  rede". A primeira varredura é a linha de base (não gera "aparelho novo"); a
+  atualização do servidor reconstrói o histórico a partir das varreduras já
+  guardadas. Retenção e eliminação seguem as das varreduras. O contrato
+  `network_scan.v1` não muda. Textos legais 1.5.
 - Aba Rede mais precisa. A base de fabricantes por MAC passou de 52 para os
   35 mil prefixos do registro da IEEE (antes o roteador, PCs e muitos
   aparelhos ficavam "não identificado"). O auditor também escuta, por 45 s em

@@ -465,3 +465,17 @@ export function securityControls(analysis) {
   const controls=[firewall,defender,update,bitlocker,uac,secureBoot,remote,smb1,guest,antivirus,accounts].map(c=>({...c,details:c.details.filter(Boolean)}));
   return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
 }
+// Network change events (network schema 2): one short sentence each, newest first.
+export function networkEventText(e) {
+  const d=e?.detail??{},who=d.hostname??e?.ip??'Dispositivo';
+  switch(e?.kind) {
+    case 'new_device': return `Dispositivo novo na rede: ${[d.hostname,e.ip,d.vendor].filter(Boolean).join(' · ')}`;
+    case 'back_online': return `${e.ip} voltou a responder`;
+    case 'went_offline': return `${e.ip} parou de responder (visto por último ${date(d.last_seen_at)})`;
+    case 'ip_changed': return `Mudou de IP: ${d.before} para ${d.after}`;
+    case 'hostname_changed': return `${e.ip} mudou de nome: ${d.before} para ${d.after}`;
+    case 'port_opened': return `${e.ip}: porta ${d.port} abriu`;
+    case 'port_closed': return `${e.ip}: porta ${d.port} fechou`;
+    default: return `${who}: mudança registrada`;
+  }
+}

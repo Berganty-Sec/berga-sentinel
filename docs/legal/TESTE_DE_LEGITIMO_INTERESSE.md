@@ -1,6 +1,6 @@
 # Teste de balanceamento do legítimo interesse — Berga Sentinel (modelo)
 
-> Versão 1.4 (dezembro de 2026; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui a varredura de rede no servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui regra de entrada do firewall, contagem de contas locais e antivírus registrados), **sem revisão de advogado** (veja
+> Versão 1.5 (dezembro de 2026; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui a varredura de rede no servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui regra de entrada do firewall, contagem de contas locais e antivírus registrados), **sem revisão de advogado** (veja
 > [README.md](README.md)). Modelo para a empresa cliente preencher, assinar e
 > guardar antes de instalar o agente. Segue as três fases do Guia Orientativo
 > sobre Legítimo Interesse da ANPD (fevereiro de 2024): finalidade, necessidade,
