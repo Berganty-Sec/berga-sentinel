@@ -166,6 +166,22 @@ def main():
     for unit in ('berga-sentinel-internal-api', 'berga-sentinel-ingestion', 'berga-sentinel-worker',
                  'berga-sentinel-gateway', 'keycloak', 'nginx', 'berga-sentinel-backup.timer', 'berga-sentinel-maintenance.timer'):
         check('active_' + unit, sudo('systemctl', 'is-active', unit, expect=None).stdout.strip() == 'active')
+    # Power loss: every unit is enabled, so the boot targets bring all of them back without anyone.
+    units = ('berga-sentinel-internal-api', 'berga-sentinel-ingestion', 'berga-sentinel-worker', 'berga-sentinel-gateway',
+             'keycloak', 'nginx', 'berga-sentinel-backup.timer', 'berga-sentinel-maintenance.timer')
+    for unit in units:
+        check('starts_at_boot_' + unit, sudo('systemctl', 'is-enabled', unit, expect=None).stdout.strip() == 'enabled')
+    sudo('systemctl', 'stop', *units)
+    sudo('systemctl', 'start', 'multi-user.target', 'timers.target')
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline and any(sudo('systemctl', 'is-active', u, expect=None).stdout.strip() != 'active' for u in units):
+        time.sleep(3)
+    # Keycloak is "active" long before it answers; the gateway must recover by itself once it does.
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline and sudo('curl', '-fs', '-o', '/dev/null', 'http://127.0.0.1:9000/health/ready', expect=None).returncode:
+        time.sleep(3)
+    check('boot_targets_restart_everything', all(sudo('systemctl', 'is-active', u, expect=None).stdout.strip() == 'active' for u in units),
+          {u: sudo('systemctl', 'is-active', u, expect=None).stdout.strip() for u in units})
     client_id = sudo('cat', '/etc/berga-sentinel/cliente-id.txt').stdout.strip()
     check('msi_command_printed', 'CLIENTE=' + client_id in out and 'CA_SHA256=' + root.fingerprint(hashes.SHA256()).hex() in out)
     check('backup_created', bool(sudo('sh', '-c', 'ls %s/backups/backend-*.sqlite3' % INSTALL, expect=None).stdout.strip()))

@@ -69,11 +69,11 @@ def load_settings(path):
 
 
 class AgentRunner:
-    def __init__(self,settings,*,retry_policy=None,limits=None,clock=time.time):
-        if not isinstance(settings,RunnerSettings) or not callable(clock):
+    def __init__(self,settings,*,retry_policy=None,limits=None,clock=time.time,sleep=time.sleep):
+        if not isinstance(settings,RunnerSettings) or not callable(clock) or not callable(sleep):
             raise ValueError('Explicit runner settings required')
         self.settings=settings;self.retry_policy=retry_policy or RetryPolicy()
-        self.limits=limits or QueueLimits();self.clock=clock
+        self.limits=limits or QueueLimits();self.clock=clock;self.sleep=sleep
         self.protector=DpapiProtector() if settings.protect_queue else None
 
     def gate(self):
@@ -126,7 +126,17 @@ class AgentRunner:
             sender=WinHttpSnapshotTransport(config.url,config.thumbprint,**arguments)
             with SnapshotQueue(self.settings.queue_dir,context,self.limits,storage_authorization=config.check_authorization_time,
                                payload_protector=self.protector) as queue:
-                metrics.update(retry_due(queue,sender,self.retry_policy,authorized=True,before_send=self.gate,clock=self.clock,max_items=1))
+                send=lambda:retry_due(queue,sender,self.retry_policy,authorized=True,before_send=self.gate,clock=self.clock,max_items=1)
+                metrics.update(send())
+                # A one-shot task (every 15 min) must drain a backlog left by an outage, not send one
+                # snapshot per run. Keep the 1-per-min_interval pace; a failure arms the cooldown and stops.
+                for _ in range(queue.limits.max_items-1):
+                    if not metrics['acknowledged']:break
+                    self.sleep(self.retry_policy.min_interval_seconds)
+                    more=send()
+                    if not more['acknowledged']:
+                        metrics['attempted']+=more['attempted'];break
+                    metrics['attempted']+=more['attempted'];metrics['acknowledged']+=more['acknowledged']
                 # The backend holds acknowledged snapshots; keeping them here would fill
                 # max_items and stop collection. Corrupted entries are never purged.
                 try:
@@ -159,6 +169,13 @@ class AgentRunner:
                 if requested():stop.set();break
                 stop.wait(min(1,max(0,deadline-time.monotonic())))
         return count
+
+
+def cycle_exit_code(metrics):
+    """0 when the cycle collected (or had nothing due) and nothing is left undelivered; 3 otherwise.
+
+    Lets a scheduled one-shot run show a failure in the task result instead of always 0."""
+    return 3 if metrics.get('collection_error') or metrics.get('pending') else 0
 
 
 def send_network_scan_file(config_path,audit_path,*,requester=None):
@@ -196,9 +213,11 @@ def main(argv=None):
             print(json.dumps({'status':'configuration_valid','collection_executed':False}));return 0
         stop=threading.Event()
         for name in ('SIGINT','SIGTERM'):signal.signal(getattr(signal,name),lambda *_:stop.set())
-        runner.run(stop=stop,cycles=args.cycles,stop_file=args.stop_file,
-            on_cycle=lambda data:print(json.dumps({'event':'agent_cycle',**data}),flush=True))
-        return 0
+        last={}
+        def report(data):
+            last.clear();last.update(data);print(json.dumps({'event':'agent_cycle',**data}),flush=True)
+        runner.run(stop=stop,cycles=args.cycles,stop_file=args.stop_file,on_cycle=report)
+        return cycle_exit_code(last) if args.cycles is not None and last else 0
     except Exception:
         print(json.dumps({'event':'agent_error','error':'invalid_configuration_or_unavailable'}));return 1
 
