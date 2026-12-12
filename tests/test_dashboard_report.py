@@ -193,6 +193,9 @@ class ReportRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(expected, text)
         self.assertIn('1 registrado ', text)
         self.assertNotIn('1 registrados', text)
+        flat = ' '.join(text.split())
+        self.assertRegex(flat, r'\b1 computador\b')  # cover KPI in the singular
+        self.assertNotRegex(flat, r'\b1 (computadores|verificações|pontos|achados das|dispositivos)\b')
         analysis = (await self.get('analyses/current')).json()['items'][0]
         self.assertEqual(len(analysis['findings']), 2)
         for finding in analysis['findings']:
@@ -285,6 +288,7 @@ class ReportRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(expected, text)
         # Computers are listed by name, and each one's alerts reach the executive summary.
         self.assertLess(text.index('NOTEBOOK-VENDAS'), text.index('RECEPCAO-01'))
+        self.assertRegex(' '.join(text.split()), r'\b3 computadores\b')
         self.assertIn('1 de 3: RECEPCAO-01', text)
         self.assertIn('1 de 3: NOTEBOOK-VENDAS', text)
 
