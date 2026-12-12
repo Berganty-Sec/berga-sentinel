@@ -112,6 +112,137 @@ def classify_device(device: Device) -> None:
     else:
         _set(device, "Dispositivo de rede não classificado", 0.25)
 
+def _evidence(device: Device, kind: str) -> list[str]:
+    return [item.value for item in device.evidence if item.kind == kind and item.value]
+
+
+def infer_operating_system(device: Device) -> tuple[str, float, list[str]]:
+    """Pontua sistemas candidatos com evidências observadas; ("", 0, []) sem base suficiente.
+
+    Cada pista soma peso ao candidato e vira uma frase de "por quê". Só devolve um
+    sistema quando o melhor soma pelo menos 0,45 e fica 0,15 acima do segundo:
+    sem evidência suficiente o campo fica como estava (nunca se inventa sistema).
+    """
+    scores: dict[str, float] = {}
+    reasons: dict[str, list[str]] = {}
+
+    def add(system: str, weight: float, reason: str) -> None:
+        scores[system] = scores.get(system, 0.0) + weight
+        reasons.setdefault(system, []).append(reason)
+
+    ports = set(device.open_ports)
+    hostname = device.hostname.lower()
+    vendor = device.mac_vendor.lower()
+    announced = _announcements(device, questions=True)
+    smb_ports = sorted(ports & {135, 139, 445})
+    if smb_ports:
+        add("Windows", min(0.45, 0.2 * len(smb_ports)), f"Portas de compartilhamento Windows abertas ({', '.join(map(str, smb_ports))})")
+    if ports & {5985, 5986}:
+        add("Windows", 0.35, "WinRM (gerência remota do Windows) respondeu")
+    if _evidence(device, "rdp.nla_required") or _evidence(device, "rdp.nla_not_required"):
+        add("Windows", 0.3, "Respondeu à negociação de Área de Trabalho Remota (RDP)")
+    elif 3389 in ports:
+        add("Windows", 0.15, "Porta 3389 (Área de Trabalho Remota) aberta")
+    if hostname.startswith(WINDOWS_DEFAULT_NAME):
+        add("Windows", 0.4, f"Nome padrão de instalação do Windows ({device.hostname})")
+    if "microsoft-windows" in announced or "pub:computer" in announced:
+        add("Windows", 0.4, "Anunciou-se como computador Windows (WS-Discovery)")
+    elif "llmnr" in announced:
+        add("Windows", 0.15, "Fez perguntas LLMNR (comum no Windows)")
+    for server in _evidence(device, "http.header.server"):
+        if re.search(r"microsoft-(iis|httpapi)", server, re.I):
+            add("Windows", 0.4, f"Servidor web da Microsoft ({server})")
+    for banner in _evidence(device, "service.banner"):
+        lowered = banner.lower()
+        if lowered.startswith("ssh-"):
+            distro = next((name for name in ("Ubuntu", "Debian", "Raspbian", "CentOS", "Red Hat", "Fedora", "FreeBSD")
+                           if name.lower() in lowered), "")
+            if "rosssh" in lowered:
+                add("RouterOS (MikroTik)", 0.6, "SSH do MikroTik RouterOS")
+            elif "dropbear" in lowered:
+                add("Linux embarcado", 0.5, "SSH Dropbear (comum em roteadores e câmeras)")
+            elif distro == "FreeBSD":
+                add("FreeBSD", 0.6, f"SSH anuncia {distro}")
+            elif distro:
+                add(f"Linux ({distro})", 0.6, f"SSH anuncia {distro}")
+            elif "openssh" in lowered and "windows" in lowered:
+                add("Windows", 0.4, "OpenSSH para Windows")
+            elif "openssh" in lowered:
+                add("Linux", 0.3, "OpenSSH sem indicação de Windows")
+    if 8291 in ports:
+        add("RouterOS (MikroTik)", 0.5, "Porta 8291 (Winbox do MikroTik) aberta")
+    if any(word in hostname for word in APPLE_MOBILE_NAME_HINTS):
+        add("iOS", 0.6, f"Nome de iPhone ou iPad ({device.hostname})")
+    elif any(word in hostname for word in ("macbook", "imac", "mac-mini", "macmini")):
+        add("macOS", 0.6, f"Nome de Mac ({device.hostname})")
+    if any(word in announced for word in APPLE_ANNOUNCEMENTS):
+        add("iOS ou macOS", 0.4, "Anuncia serviços exclusivos da Apple")
+    if "apple" in vendor:
+        add("iOS ou macOS", 0.3, "Placa de rede da Apple")
+    if any(word in hostname for word in ANDROID_NAME_HINTS):
+        add("Android", 0.6, f"Nome típico de Android ({device.hostname})")
+    if 5555 in ports:
+        add("Android", 0.25, "Porta 5555 (depuração Android) aberta")
+    ttl_hint = _evidence(device, "os.ttl_hint")
+    if ttl_hint:
+        family = ("Windows" if "Windows" in ttl_hint[0] else "Linux" if "Linux" in ttl_hint[0] else "")
+        if family:
+            add(family, 0.15, f"TTL do ping típico de {family} ({ttl_hint[0].split(';')[0]})")
+    # Agrupa variantes: "Linux (Ubuntu)" também conta como Linux; Apple genérico soma aos dois.
+    for name in list(scores):
+        if name.startswith("Linux (") and "Linux" in scores:
+            scores[name] += scores.pop("Linux")
+            reasons[name] += reasons.pop("Linux")
+    if "iOS ou macOS" in scores:
+        for name in ("iOS", "macOS"):
+            if name in scores:
+                scores[name] += scores.pop("iOS ou macOS")
+                reasons[name] += reasons.pop("iOS ou macOS")
+                break
+    if not scores:
+        return "", 0.0, []
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    best, score = ranked[0]
+    runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+    if score < 0.45 or score - runner_up < 0.15:
+        return "", 0.0, []
+    return best, round(min(0.95, score), 2), reasons[best][:6]
+
+
+def identification_basis(device: Device) -> list[str]:
+    """Fatos observados (não deduções) que sustentam nome, tipo e sistema; no máximo 8."""
+    facts: list[str] = []
+
+    def add(text: str) -> None:
+        text = " ".join(text.split())[:160]
+        if text and text not in facts and len(facts) < 8:
+            facts.append(text)
+
+    maker = _evidence(device, "announce.upnp.manufacturer")
+    model = _evidence(device, "announce.upnp.modelname") or _evidence(device, "announce.mdns.model")
+    if maker or model:
+        add(f"Anuncia fabricante/modelo: {' '.join((maker[:1] + model[:1]))}")
+    for kind, label in (("netbios.name", "Nome NetBIOS"), ("mdns.name", "Nome mDNS"), ("upnp.name", "Nome UPnP"),
+                        ("dns.reverse_name", "Nome no DNS")):
+        for value in _evidence(device, kind)[:1]:
+            add(f"{label}: {value}")
+    services = sorted({value for value in _evidence(device, "announce.mdns.service")})[:4]
+    if services:
+        add(f"Serviços anunciados: {', '.join(services)}")
+    for detail in device.service_details:
+        if detail.get("product"):
+            add(f"Porta {detail['port']}: {detail['product']}")
+    for title in _evidence(device, "http.title")[:1]:
+        add(f"Página web: {title}")
+    if device.open_ports:
+        add(f"Portas abertas: {', '.join(map(str, sorted(device.open_ports)[:12]))}")
+    if device.mac_vendor and not device.mac_vendor.startswith(("Não identificado", "MAC ", "Fabricante ")):
+        add(f"Fabricante da placa de rede: {device.mac_vendor}")
+    elif device.mac_address != "Não identificado" and is_private_mac(device.mac_address):
+        add("MAC privado (aleatório), típico de celular ou notebook moderno")
+    return facts
+
+
 def client_display_name(device: Device) -> str:
     if device.is_local:
         return "LOCAL HOST"

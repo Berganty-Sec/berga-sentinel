@@ -1,6 +1,6 @@
 # Acordo de Tratamento de Dados Pessoais (Anexo à Licença) — Berga Sentinel
 
-> Versão 1.5 (dezembro de 2026; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
+> Versão 1.6 (dezembro de 2026; 1.6 inclui o programa e a versão que cada serviço anuncia, o título da página inicial e os dados públicos do certificado; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). Aplica-se somente quando o Licenciante hospeda ou
 > opera o servidor do Sentinel, ou acessa os dados do Cliente para suporte
@@ -75,8 +75,12 @@ login. Esses dados ficam no computador do auditor e nos
 relatórios entregues ao Cliente. Se o Cliente ligar o envio ao servidor, cada
 varredura concluída também é enviada ao servidor pela identidade mTLS do agente
 instalado no computador do auditor e mostrada na aba "Rede" do painel. O
-servidor só aceita redes privadas (RFC 1918) e não guarda conteúdo, credenciais
-nem respostas dos serviços. O Cliente garante que tem autorização para varrer a
+servidor só aceita redes privadas (RFC 1918) e não guarda conteúdo nem
+credenciais. Das respostas dos serviços guarda só um resumo: o programa e a
+versão que o serviço anuncia sozinho (por exemplo, "OpenSSH 8.9"), o título da
+página inicial, os dados públicos do certificado TLS (titular, emissor,
+validade) e se a Área de Trabalho Remota exige NLA, mais a confiança da
+identificação e os fatos observados que a sustentam. O Cliente garante que tem autorização para varrer a
 rede (art. 154-A do Código Penal) e que informou os usuários e visitantes.
 
 ## 3. Finalidade

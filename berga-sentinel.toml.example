@@ -13,7 +13,11 @@ arp_workers = 64
 fingerprint_workers = 24
 # Seconds listening for mDNS/SSDP/WS-Discovery/LLMNR/NetBIOS announcements (names, printers, routers); 0 = off.
 passive_listen_seconds = 45
-ports = [20, 21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 443, 445, 515, 554, 631, 1433, 3306, 3389, 5432, 5555, 5900, 5985, 5986, 5357, 8000, 8080, 8443, 9100]
+# TCP ports tried on each host (connection only; services that speak first are read, nothing is sent
+# to databases or brokers). Omit the line to use the built-in catalogue.
+ports = [20, 21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 443, 445, 515, 554, 631, 1433, 1521, 1883, 3306, 3389,
+         5000, 5001, 5357, 5432, 5555, 5900, 5985, 5986, 6379, 7547, 8000, 8080, 8081, 8291, 8443, 8554, 8883,
+         8888, 9100, 27017, 34567, 37777, 49152]
 
 [rules]
 severity_thresholds = [80, 60, 40, 20]

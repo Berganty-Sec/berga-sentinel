@@ -466,6 +466,24 @@ export function securityControls(analysis) {
   return {controls,ok:controls.filter(c=>c.tone==='ok').length,alert:controls.filter(c=>c.tone==='alert').length,unknown:controls.filter(c=>c.tone==='unknown').length};
 }
 // Network change events (network schema 2): one short sentence each, newest first.
+// Marcadores observados de cada serviço (network_scan.v2). Só o que o serviço
+// mostrou; o painel não deduz vulnerabilidade de uma porta aberta.
+export const SERVICE_FLAG_TEXT={tls:'TLS',tls_legacy:'aceita TLS antigo (1.0/1.1)',cert_self_signed:'certificado autoassinado',
+  cert_expired:'certificado vencido',smb1:'aceita SMBv1',rdp_nla_required:'exige NLA',rdp_nla_not_required:'não exige NLA',
+  telnet:'Telnet sem criptografia',ftp_no_tls:'FTP sem TLS'};
+export function serviceLines(d) {
+  const byPort=new Map((d?.services??[]).map(s=>[s.port,s]));
+  return (d?.open_ports??[]).map(port=>{
+    const s=byPort.get(port),notes=(s?.flags??[]).filter(f=>f!=='tls').map(f=>SERVICE_FLAG_TEXT[f]??f);
+    return [String(port),s?.product||s?.name,notes.join(', ')].filter(Boolean).join(' · ');
+  });
+}
+export function identificationLines(d) {
+  const lines=[];
+  if(d?.device_type)lines.push(d.type_confidence!=null?`${d.device_type} (${d.type_confidence}%)`:d.device_type);
+  if(d?.os_hint&&d.os_hint!==d.device_type)lines.push(`Sistema: ${d.os_hint}${d.os_confidence!=null?` (${d.os_confidence}%)`:''}`);
+  return lines.length?lines:['—'];
+}
 export function networkEventText(e) {
   const d=e?.detail??{},who=d.hostname??e?.ip??'Dispositivo';
   switch(e?.kind) {

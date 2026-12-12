@@ -42,6 +42,12 @@ class Device:
     mac_vendor: str = "Não identificado"
     device_type: str = "Não classificado"
     device_type_confidence: float = 0.0
+    # Confiança (0..1) do sistema operacional inferido e fatos observados que
+    # sustentam a identificação; ambos vazios quando não há evidência.
+    operating_system_confidence: float = 0.0
+    identification_basis: list[str] = field(default_factory=list)
+    # Resumo por porta aberta (nome, produto, detalhe, marcadores), de service_summaries().
+    service_details: list[dict] = field(default_factory=list)
     presence_status: str = "Respondendo"
     discovered_by: list[str] = field(default_factory=list)
     is_active: bool = True

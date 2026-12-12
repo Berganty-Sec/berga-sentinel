@@ -391,6 +391,8 @@ class ConfigTests(unittest.TestCase):
     def test_example_config_parses(self):
         example = Path(__file__).resolve().parents[1] / "berga-sentinel.toml.example"
         self.assertEqual(load_config(example).scan.passive_listen_seconds, 45)
+        from berga_sentinel.service_catalog import COMMON_PORTS
+        self.assertEqual(sorted(load_config(example).scan.ports), sorted(COMMON_PORTS))
 
 
 if __name__ == "__main__":

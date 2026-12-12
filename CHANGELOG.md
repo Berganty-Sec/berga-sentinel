@@ -10,6 +10,21 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   posição da rolagem e a animação de entrada só roda ao abrir o painel.
 
 ### Adicionado
+- Identificação mais rica na aba Rede (contrato `network_scan.v2`). O auditor
+  passa a tentar 44 portas (novas: Oracle, MQTT, Redis, MongoDB, TR-069, Winbox
+  do MikroTik, câmeras/DVR Dahua e XMEye, RTSP alternativo, NAS e UPnP) e lê,
+  sem login e sem enviar comandos, o que cada serviço mostra: versão do SSH,
+  MySQL/MariaDB e VNC, título da página inicial (GET /), dados públicos do
+  certificado TLS (titular, emissor, validade, autoassinado ou vencido) e se a
+  Área de Trabalho Remota exige NLA (só o pedido de conexão inicial). O sistema
+  operacional agora é uma pontuação de evidências (portas do Windows, nome
+  padrão, anúncios, SSH, servidor web, TTL) com confiança, e só aparece quando
+  as pistas concordam. Cada aparelho leva os fatos observados que sustentam a
+  identificação. O painel mostra produto e observações por porta, a confiança
+  do tipo e do sistema, e o "por quê" ao passar o mouse. O servidor aceita v1 e
+  v2; o envio tenta v2 e, se o servidor ainda não foi atualizado (HTTP 422),
+  manda a mesma varredura como v1. Textos legais 1.6. Quem tem `ports` próprio
+  no `.toml` continua com a lista antiga até atualizá-la.
 - Histórico de dispositivos na aba Rede. O servidor passa a guardar cada
   aparelho visto na rede (pelo MAC, ou pelo IP quando não há MAC) com a
   primeira e a última vez que apareceu, IPs e nomes recentes e portas, e

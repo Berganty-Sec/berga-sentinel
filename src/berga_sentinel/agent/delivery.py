@@ -111,13 +111,19 @@ def send_network_scan(config: DeliveryConfig, audit, *, requester=None):
         raise ValueError('Existing installation binding differs')
     if isinstance(audit, dict) and audit.get('cancelled'):
         raise ValueError('Cancelled scans are not sent')
+    from .models import NETWORK_SCAN_SCHEMA
     scan, content = network_scan_from_audit(audit, config.agent_id)
-    digest = hashlib.sha256(content).hexdigest()
     url = network_scan_url(config.url)
     send = requester or request
     try:
         status, response = send(url, config.thumbprint, method='POST', body=content, route='/v1/network-scans',
                                 expected_client_id=config.client_id, expected_endpoint_id=config.endpoint_id)
+        if status == 422:
+            # Server not yet updated to network_scan.v2: send the same scan (same id) as v1 once.
+            scan, content = network_scan_from_audit(audit, config.agent_id, NETWORK_SCAN_SCHEMA)
+            status, response = send(url, config.thumbprint, method='POST', body=content, route='/v1/network-scans',
+                                    expected_client_id=config.client_id, expected_endpoint_id=config.endpoint_id)
+        digest = hashlib.sha256(content).hexdigest()
         if status not in (200, 201):
             raise DeliveryError(f'Network scan rejected (HTTP {status})',
                                 retryable=status in {408, 425, 429, 500, 502, 503, 504})

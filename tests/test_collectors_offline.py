@@ -185,7 +185,10 @@ class ServiceFingerprintTests(unittest.TestCase):
         self.assertIn("http.head_response", {item.kind for item in evidence})
         self.assertIn("http.header.server", {item.kind for item in evidence})
         self.assertTrue(any(item.value == "model-1" for item in evidence))
-        self.assertIn(b"HEAD / HTTP/1.0", sock.sent[0])
+        # Só a página inicial, sem credenciais nem cookies.
+        self.assertTrue(sock.sent[0].startswith(b"GET / HTTP/1.0\r\n"))
+        self.assertNotIn(b"Authorization", sock.sent[0])
+        self.assertNotIn(b"Cookie", sock.sent[0])
         self.assertTrue(sock.closed)
 
     def test_telnet_banner_requires_protocol_negotiation_evidence(self):
@@ -199,7 +202,8 @@ class ServiceFingerprintTests(unittest.TestCase):
         sock = FakeSocket([b"220 ready\r\n", b"211-Features\r\n AUTH TLS\r\n211 End\r\n"])
         with patch("berga_sentinel.service_fingerprint.socket.create_connection", return_value=sock):
             evidence = _read_banner(Device("198.51.100.10"), 21)
-        self.assertEqual([item.kind for item in evidence], ["ftp.features"])
+        self.assertEqual([item.kind for item in evidence], ["service.banner", "ftp.features"])
+        self.assertEqual(evidence[0].value, "220 ready")
         self.assertIn(b"FEAT\r\n", sock.sent)
         self.assertNotIn("USER", b"".join(sock.sent).decode("ascii"))
 

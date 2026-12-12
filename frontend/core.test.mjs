@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {networkEventText,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
+import {networkEventText,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -418,4 +418,15 @@ test('network change events read as one sentence each',()=>{
  assert.match(networkEventText({kind:'went_offline',ip:'192.168.0.9',detail:{last_seen_at:'2026-12-09T12:00:00+00:00'}}),/^192\.168\.0\.9 parou de responder \(visto por último .+\)$/);
  assert.equal(networkEventText({kind:'port_closed',ip:'192.168.0.1',detail:{port:80}}),'192.168.0.1: porta 80 fechou');
  assert.equal(networkEventText({kind:'unknown',ip:'192.168.0.1'}),'192.168.0.1: mudança registrada');
+});
+
+test('network v2 services and identification read as observed facts', () => {
+  const d={open_ports:[22,443,6379],device_type:'Linux/Unix provável',type_confidence:75,os_hint:'Linux (Ubuntu)',os_confidence:82,
+    services:[{port:22,name:'SSH',product:'OpenSSH 8.9p1 (Ubuntu)',detail:null,flags:[]},{port:443,name:'HTTPS',product:null,detail:'TLSv1.2',flags:['cert_self_signed','tls','tls_legacy']}]};
+  assert.deepEqual(serviceLines(d),['22 · OpenSSH 8.9p1 (Ubuntu)','443 · HTTPS · certificado autoassinado, aceita TLS antigo (1.0/1.1)','6379']);
+  assert.deepEqual(identificationLines(d),['Linux/Unix provável (75%)','Sistema: Linux (Ubuntu) (82%)']);
+  // network_scan.v1 devices: no confidence, no services; nothing is invented.
+  assert.deepEqual(serviceLines({open_ports:[80]}),['80']);
+  assert.deepEqual(identificationLines({device_type:null,os_hint:'Provável Windows',os_confidence:null}),['Sistema: Provável Windows']);
+  assert.deepEqual(identificationLines({}),['—']);
 });

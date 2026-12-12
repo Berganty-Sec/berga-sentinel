@@ -471,6 +471,16 @@ def validate_snapshot(raw):
 # mTLS identity as the agent installed on the auditor's computer. Read-only
 # observations only: no credentials, banners, payloads or remote configuration.
 NETWORK_SCAN_SCHEMA = 'network_scan.v1'
+# v2 only adds per-device identification: confidence of the inferred system and
+# type, the observed facts behind them and a per-port service summary (product,
+# short detail and closed flags), never raw banners, page bodies or credentials.
+NETWORK_SCAN_SCHEMA_V2 = 'network_scan.v2'
+NETWORK_SCAN_SCHEMAS = (NETWORK_SCAN_SCHEMA, NETWORK_SCAN_SCHEMA_V2)
+MAX_DEVICE_BASIS = 8
+SERVICE_FLAGS = frozenset({'tls', 'tls_legacy', 'cert_self_signed', 'cert_expired', 'smb1', 'rdp_nla_required',
+                           'rdp_nla_not_required', 'telnet', 'ftp_no_tls'})
+NETWORK_SERVICE_KEYS = frozenset({'port', 'name', 'product', 'detail', 'flags'})
+NETWORK_DEVICE_KEYS_V2_EXTRA = frozenset({'os_confidence', 'type_confidence', 'basis', 'services'})
 MAX_NETWORK_SCAN_BYTES = 1024 * 1024
 MAX_NETWORK_DEVICES = 4096
 MAX_DEVICE_PORTS = 64
@@ -523,8 +533,10 @@ def validate_network_scan(raw):
     """Strict structural validation; returns the canonical form (devices sorted by IP)."""
     import ipaddress
     import re
-    if not isinstance(raw, dict) or set(raw) != NETWORK_SCAN_KEYS or raw['schema_version'] != NETWORK_SCAN_SCHEMA:
+    if not isinstance(raw, dict) or set(raw) != NETWORK_SCAN_KEYS or raw['schema_version'] not in NETWORK_SCAN_SCHEMAS:
         raise ValueError('Invalid network scan contract')
+    v2 = raw['schema_version'] == NETWORK_SCAN_SCHEMA_V2
+    device_keys = NETWORK_DEVICE_KEYS | NETWORK_DEVICE_KEYS_V2_EXTRA if v2 else NETWORK_DEVICE_KEYS
     canonical_uuid(raw['scan_id'])
     canonical_uuid(raw['agent_id'])
     network = network_scope(raw['scope'])
@@ -542,7 +554,7 @@ def validate_network_scan(raw):
         raise ValueError('Invalid device list')
     result, seen = [], set()
     for device in devices:
-        if not isinstance(device, dict) or set(device) != NETWORK_DEVICE_KEYS:
+        if not isinstance(device, dict) or set(device) != device_keys:
             raise ValueError('Invalid device contract')
         ip = _scan_ipv4(device['ip'], network)
         if ip in seen:
@@ -563,12 +575,52 @@ def validate_network_scan(raw):
             raise ValueError('Invalid device role or state')
         if (device['role'] == 'gateway') != (ip == gateway) or (device['role'] == 'auditor') != (ip == local_ipv4):
             raise ValueError('Device role disagrees with scan metadata')
-        result.append({'ip': ip, 'mac': mac, 'vendor': _scan_text(device['vendor']),
-                       'hostname': _scan_text(device['hostname']), 'os_hint': _scan_text(device['os_hint']),
-                       'device_type': _scan_text(device['device_type']), 'open_ports': list(ports),
-                       'discovered_by': sorted(methods), 'role': device['role'], 'active': device['active']})
+        item = {'ip': ip, 'mac': mac, 'vendor': _scan_text(device['vendor']),
+                'hostname': _scan_text(device['hostname']), 'os_hint': _scan_text(device['os_hint']),
+                'device_type': _scan_text(device['device_type']), 'open_ports': list(ports),
+                'discovered_by': sorted(methods), 'role': device['role'], 'active': device['active']}
+        if v2:
+            item.update(_validate_identification(device, ports))
+        result.append(item)
     result.sort(key=lambda d: ipaddress.IPv4Address(d['ip']))
     return {**{k: raw[k] for k in NETWORK_SCAN_KEYS - {'devices'}}, 'devices': result}
+
+
+def _validate_identification(device, ports):
+    """network_scan.v2 additions; confidences are whole percentages or null."""
+    out = {}
+    for key in ('os_confidence', 'type_confidence'):
+        value = device[key]
+        if value is not None and (type(value) is not int or not 0 <= value <= 100):
+            raise ValueError('Invalid confidence')
+        out[key] = value
+    if device['os_hint'] is None and device['os_confidence'] is not None:
+        raise ValueError('Confidence without operating system')
+    if device['device_type'] is None and device['type_confidence'] is not None:
+        raise ValueError('Confidence without device type')
+    basis = device['basis']
+    if not isinstance(basis, list) or len(basis) > MAX_DEVICE_BASIS or len(set(basis)) != len(basis):
+        raise ValueError('Invalid identification basis')
+    out['basis'] = [_scan_text(text, optional=False) for text in basis]
+    services = device['services']
+    if not isinstance(services, list) or len(services) > MAX_DEVICE_PORTS:
+        raise ValueError('Invalid service list')
+    previous = 0
+    checked = []
+    for service in services:
+        if not isinstance(service, dict) or set(service) != NETWORK_SERVICE_KEYS:
+            raise ValueError('Invalid service contract')
+        port, flags = service['port'], service['flags']
+        if type(port) is not int or port not in ports or port <= previous:
+            raise ValueError('Service port must be an open port, in ascending order')
+        previous = port
+        if (not isinstance(flags, list) or flags != sorted(set(flags))
+                or any(not isinstance(flag, str) or flag not in SERVICE_FLAGS for flag in flags)):
+            raise ValueError('Invalid service flags')
+        checked.append({'port': port, 'name': _scan_text(service['name']), 'product': _scan_text(service['product']),
+                        'detail': _scan_text(service['detail']), 'flags': list(flags)})
+    out['services'] = checked
+    return out
 
 
 def canonical_network_scan(raw):
@@ -580,8 +632,11 @@ def canonical_network_scan(raw):
     return scan, content
 
 
-def network_scan_from_audit(audit, agent_id):
-    """Map the auditor's auditoria-completa.json (AuditResult.to_dict()) to network_scan.v1.
+def network_scan_from_audit(audit, agent_id, schema=NETWORK_SCAN_SCHEMA_V2):
+    """Map the auditor's auditoria-completa.json (AuditResult.to_dict()) to network_scan.v2 (or v1).
+
+    v1 is kept for servers not yet updated: the same audit maps to the same scan id
+    in both versions, and v2 only adds identification fields to each device.
 
     The scan id is derived from the installation and the local audit id, so sending
     the same audit twice is idempotent on the server.
@@ -598,11 +653,40 @@ def network_scan_from_audit(audit, agent_id):
     if not audit.get('completed_at'):
         raise ValueError('Only completed audits can be sent')
 
+    if schema not in NETWORK_SCAN_SCHEMAS:
+        raise ValueError('Unknown network scan schema')
+
     def text(value):
         if not isinstance(value, str):
             return None
+        value = ''.join(c for c in value if not (ord(c) < 32 or 0x7f <= ord(c) < 0xa0) or c in '\t\n\r')
         value = ' '.join(value.split())[:MAX_DEVICE_TEXT].strip()
         return None if not value or value.lower().startswith(_UNKNOWN_TEXT) else value
+
+    def percent(value, present):
+        if not present or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
+            return None
+        return round(value * 100)
+
+    def identification(device, ports, os_hint, device_type):
+        basis = []
+        for fact in device.get('identification_basis') or []:
+            fact = text(fact)
+            if fact and fact not in basis and len(basis) < MAX_DEVICE_BASIS:
+                basis.append(fact)
+        services, used = [], set()
+        for service in device.get('service_details') or []:
+            port = service.get('port') if isinstance(service, dict) else None
+            if type(port) is not int or port not in ports or port in used:
+                continue
+            used.add(port)
+            flags = sorted({f for f in service.get('flags') or [] if isinstance(f, str) and f in SERVICE_FLAGS})
+            services.append({'port': port, 'name': text(service.get('name')), 'product': text(service.get('product')),
+                             'detail': text(service.get('detail')), 'flags': flags})
+        services.sort(key=lambda item: item['port'])
+        return {'os_confidence': percent(device.get('operating_system_confidence'), os_hint),
+                'type_confidence': percent(device.get('device_type_confidence'), device_type),
+                'basis': basis, 'services': services}
 
     def mac(value):
         if not isinstance(value, str):
@@ -626,15 +710,18 @@ def network_scan_from_audit(audit, agent_id):
         ip = device.get('ip')
         methods = [m for m in device.get('discovered_by') or [] if m in DISCOVERY_METHODS]
         ports = sorted({p for p in device.get('open_ports') or [] if type(p) is int and 1 <= p <= 65535})
-        devices.append({
+        item = {
             'ip': ip, 'mac': mac(device.get('mac_address')), 'vendor': text(device.get('mac_vendor')),
             'hostname': text(device.get('hostname')), 'os_hint': text(device.get('operating_system')),
             'device_type': text(device.get('device_type')), 'open_ports': ports[:MAX_DEVICE_PORTS],
             'discovered_by': sorted(dict.fromkeys(methods)),
             'role': 'gateway' if ip == gateway else 'auditor' if ip == local_ipv4 else 'host',
-            'active': bool(device.get('is_active'))})
+            'active': bool(device.get('is_active'))}
+        if schema == NETWORK_SCAN_SCHEMA_V2:
+            item.update(identification(device, set(item['open_ports']), item['os_hint'], item['device_type']))
+        devices.append(item)
     return canonical_network_scan({
-        'schema_version': NETWORK_SCAN_SCHEMA,
+        'schema_version': schema,
         'scan_id': str(uuid5(NAMESPACE_URL, 'berga-sentinel:network-scan:' + agent_id + ':' + audit_id)),
         'agent_id': agent_id, 'scope': audit.get('scope'), 'started_at': audit.get('started_at'),
         'completed_at': audit.get('completed_at'), 'addresses_scanned': audit.get('addresses_scanned'),
