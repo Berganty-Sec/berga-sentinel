@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
+import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -385,4 +385,27 @@ test('report download accepts only a bounded PDF with the server file name',asyn
   await assert.rejects(fetchReport('/r',signal,fetcher),e=>e instanceof APIError&&e.status===503);
  for(const status of [401,404,503])
   await assert.rejects(fetchReport('/r',signal,async()=>new Response('{}',{status,headers:{'content-type':'application/json'}})),e=>e instanceof APIError&&e.status===status);
+});
+// Minimal DOM: matches tag names, .class and [attribute] selectors, enough for the
+// interaction keys. The drawer is rebuilt by every 10 s refresh and must keep its scroll.
+function fakeTree(scrollTop=0) {
+ const node=(tag,attrs={},...children)=>({tagName:tag.toUpperCase(),id:attrs.id??'',className:attrs.class??'',dataset:{},scrollTop:0,scrollLeft:0,children,
+  getAttribute:name=>attrs[name]??null,hasAttribute(name){return name==='data-interaction-key'?'interactionKey' in this.dataset:name in attrs;},textContent:attrs.text??''});
+ const drawer=node('section',{id:'device-profile',class:'surface device-profile','data-keep-scroll':''},node('button',{id:'close-detail',text:'Fechar'}));
+ drawer.scrollTop=scrollTop;
+ const list=node('section',{class:'surface list-panel'},node('button',{text:'DESKTOP'}));
+ const all=[drawer,...drawer.children,list,...list.children];
+ const matches=(n,sel)=>sel.split(',').some(part=>part.startsWith('.')?n.className.split(' ').includes(part.slice(1)):part.startsWith('[')?n.hasAttribute(part.slice(1,-1)):n.tagName===part.toUpperCase());
+ const root={ownerDocument:{activeElement:null},contains:()=>false,querySelectorAll:sel=>all.filter(n=>matches(n,sel))};
+ return {root,drawer};
+}
+test('inventory drawer keeps its scroll position when the refresh rebuilds it',()=>{
+ assert.ok(INTERACTION_SELECTOR.split(',').includes('[data-keep-scroll]'));
+ const old=fakeTree(400);
+ restoreInteraction(old.root,{focus:null,open:[],scroll:[]});
+ const state=captureInteraction(old.root);
+ assert.deepEqual(state.scroll,[['id:device-profile|0',0,400]]);
+ const rebuilt=fakeTree(0);
+ restoreInteraction(rebuilt.root,state);
+ assert.equal(rebuilt.drawer.scrollTop,400);
 });
