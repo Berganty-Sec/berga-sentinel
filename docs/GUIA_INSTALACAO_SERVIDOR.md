@@ -528,6 +528,27 @@ arquivo: `sudo rm -f /etc/berga-sentinel/operador-senha-inicial.txt`.
 Ubuntu com desktop, desligue o que o Sentinel não usa:
 `sudo systemctl disable --now avahi-daemon cups cups-browsed` **(não homologado)**.
 
+## Queda de energia e reinício
+
+O instalador deixa todos os serviços habilitados no boot: Keycloak, NGINX, os
+quatro serviços do Sentinel e os timers de backup e manutenção. Depois de uma
+queda de energia o servidor volta sozinho, sem ninguém logar. O laboratório
+`tests/server_install_lab.py` confere `systemctl is-enabled` de cada um e
+para tudo e sobe de novo pelos alvos de boot (`multi-user.target` e
+`timers.target`).
+
+Se o servidor for uma máquina virtual, ligue também a inicialização automática
+da VM no hipervisor (Hyper-V: "Ação de início automático: sempre iniciar";
+VMware ESXi: "Autostart"; Proxmox: "Start at boot"; VirtualBox num Windows:
+uma tarefa agendada no logon com `VBoxManage startvm <nome> --type headless`).
+Sem isso a VM fica desligada até alguém ligá-la, e os agentes guardam as
+coletas na fila local até o servidor voltar.
+
+Os agentes enviam tudo o que acumularam assim que o servidor responde, uma
+coleta por segundo. A fila guarda até 32 coletas (umas 8 horas com a tarefa a
+cada 15 minutos); numa queda mais longa, as coletas desse intervalo não são
+feitas até a fila esvaziar.
+
 ## Problemas comuns
 
 | Sintoma | Causa provável |

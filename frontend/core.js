@@ -127,9 +127,12 @@ export async function recoverPagination(task, reset, signal) {
     return await task(signal);
   }
 }
+// Nodes whose focus, open state or scroll survive a re-render. data-keep-scroll marks a
+// scroll container (the inventory drawer) that the 10 s refresh rebuilds.
+export const INTERACTION_SELECTOR='button,input,select,textarea,a,summary,details,pre,.table-scroll,[data-keep-scroll]';
 export function markInteractions(root) {
   const counts=new Map();
-  for(const node of root.querySelectorAll('button,input,select,textarea,a,summary,details,pre,.table-scroll')) {
+  for(const node of root.querySelectorAll(INTERACTION_SELECTOR)) {
     const base=node.id?'id:'+node.id:[node.tagName,node.getAttribute('aria-label')??node.getAttribute('name')??node.getAttribute('href')??(node.tagName==='DETAILS'?node.querySelector('summary')?.textContent:node.textContent)??'',node.className].join('|');
     const count=counts.get(base)??0;counts.set(base,count+1);node.dataset.interactionKey=base+'|'+count;
   }

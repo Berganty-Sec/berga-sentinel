@@ -108,12 +108,12 @@ function selectClient(value) {
   document.getElementById('scope-toggle')?.focus();
 }
 function selectDetail(value,view=s.view) {
-  s.detail=value;s.view=view;s.drawerOpen=!!value&&view==='devices';s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart();
+  s.detail=value;s.view=view;s.drawerOpen=!!value&&view==='devices';s.drawerShown=false;s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart();
   // The profile opens above the list: bring it into view instead of leaving it off-screen.
   if(value&&view==='devices')document.getElementById('device-profile')?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
   else window.scrollTo(0,0);
 }
-function nav(view) { s.view=view;s.drawerOpen=false; render(); }
+function nav(view) { s.view=view;s.drawerOpen=false;s.drawerShown=false; render(); }
 const card=(title,body)=>el('section',{class:'card'},el('h2',{},title),body);
 function table(headers,rows) { for(const row of rows)for(const [index,cell] of [...row.children].entries())cell.dataset.label=headers[index]??''; return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
 function timestamps(meta,analysis) {
@@ -342,7 +342,11 @@ function meter(percent,name) {
   return bar;
 }
 const adapterIcons={'Ethernet':'ethernet','Wi-Fi':'wifi','Bluetooth':'bluetooth'};
-function closeDetail() { s.drawerOpen=false;s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render(); }
+function drawerAttrs() {
+  const attrs={class:'surface device-profile'+(s.drawerShown?'':' drawer-enter'),id:'device-profile','data-keep-scroll':true};
+  s.drawerShown=true;return attrs;
+}
+function closeDetail() { s.drawerOpen=false;s.drawerShown=false;s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render(); }
 function inventoryDetail() {
   const meta=s.inventory?.metadata,record=s.records.find(r=>r.endpoint_id===s.detail);
   const profile=inventoryProfile(s.inventory?.items),w=profile.windows,hw=profile.hardware;
@@ -353,7 +357,7 @@ function inventoryDetail() {
       el('p',{},[windowsSummary(w),w.architecture].filter(Boolean).join(' · ')||'Sistema não informado'),el('small',{class:'mono'},s.detail)),
     el('div',{class:'profile-actions'},meta?el('div',{class:'badges'},badge(meta.collection_state),badge(meta.freshness)):null,
       el('div',{class:'buttons'},button('Ver segurança',()=>selectDetail(s.detail,'security')),close)));
-  if(!meta)return el('section',{class:'surface device-profile',id:'device-profile'},head,el('p',{class:'notice'},s.busy?'Consultando inventário…':'Inventário ausente ou não autorizado. Não representa configuração segura.'));
+  if(!meta)return el('section',drawerAttrs(),head,el('p',{class:'notice'},s.busy?'Consultando inventário…':'Inventário ausente ou não autorizado. Não representa configuração segura.'));
   const missing='Não informado';
   const tile=(title,iconName,main,lines)=>el('article',{class:'profile-tile'},el('p',{class:'tile-title'},icon(iconName),title),el('strong',{},main),...lines.filter(Boolean).map(text=>el('span',{},text)));
   const tiles=el('div',{class:'profile-tiles'},
@@ -373,7 +377,7 @@ function inventoryDetail() {
   const evidence=el('details',{class:'evidence-disclosure'},el('summary',{},`Evidência técnica (${s.inventory.items.length} observações)`),
     el('p',{class:'muted'},`Snapshot ${meta.snapshot_id} · ${meta.is_latest_received_snapshot?'último snapshot recebido':'há um recebimento posterior'}`),
     table(['Observação','Valor','Coleta','Procedência','Observado em','Frescor'],s.inventory.items.map(o=>el('tr',{},el('td',{},fieldLabel(o.field),el('small',{class:'mono field-path'},o.field)),el('td',{},observationValue(o)),el('td',{},badge(o.status)),el('td',{},o.source),el('td',{},date(o.observed_at)),el('td',{},badge(o.freshness))))));
-  return el('section',{class:'surface device-profile',id:'device-profile'},head,tiles,
+  return el('section',drawerAttrs(),head,tiles,
     el('div',{class:'profile-grid'},listCard('Discos',profile.disks.length,profile.disks,diskRow,'Nenhum disco local informado.'),listCard('Adaptadores de rede',profile.adapters.length,profile.adapters,adapterRow,'Nenhum adaptador físico informado.')),
     gaps,timestamps(meta,s.currentDetail),evidence);
 }

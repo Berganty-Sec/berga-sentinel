@@ -4,6 +4,11 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
+### Corrigido
+- Painel: o inventário do computador (painel lateral em Dispositivos) não volta
+  mais ao topo enquanto se rola; a atualização automática a cada 10 s mantém a
+  posição da rolagem e a animação de entrada só roda ao abrir o painel.
+
 ### Adicionado
 - Aba Rede mais precisa. A base de fabricantes por MAC passou de 52 para os
   35 mil prefixos do registro da IEEE (antes o roteador, PCs e muitos
@@ -192,6 +197,13 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   pacote offline Ubuntu.
 
 ### Corrigido
+- Agente: depois de uma queda do servidor, cada execução da tarefa (a cada 15
+  minutos) enviava só a coleta mais antiga da fila e fazia uma nova, então a
+  fila nunca diminuía e o painel ficava horas atrasado para sempre. Agora a
+  execução envia todas as coletas pendentes, uma por segundo, e para no
+  primeiro erro. A execução única (`--cycles`) sai com código 3 quando a
+  coleta falha ou algo fica sem enviar, para a tarefa agendada mostrar o
+  problema em vez de sempre 0.
 - Relatório PDF: os números da capa concordam com o texto no singular
   ("1 computador", "1 ponto de atenção") em vez de "1 computadores".
 - Renovação do certificado do agente instalado pelo .msi: depois de instalar o
@@ -231,6 +243,10 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   msgpack 1.2.3, opentelemetry-api 1.45.2, platformdirs 4.12.2).
 
 ### Testado
+- Início com o Windows e com o servidor depois de queda de energia: o
+  laboratório do .msi confere o gatilho de inicialização da tarefa (SYSTEM,
+  sem logon, recupera execuções perdidas) e o do servidor confere que todos os
+  serviços estão habilitados no boot e voltam pelos alvos de boot.
 - Laboratório do .msi no CI (`tests/agent_msi_windows_lab.py`) cobre a
   renovação de ponta a ponta: certificado com 20 dias, pedido com chave nova
   enquanto o atual ainda envia, segundo lote instalado sozinho, servidor
