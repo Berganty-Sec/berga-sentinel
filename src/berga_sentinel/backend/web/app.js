@@ -196,28 +196,33 @@ function overview() {
   const workerNames={pending:'Pendentes',unregistered:'Agentes não registrados',delayed:'Aguardando nova tentativa',active_leases:'Reservas ativas',completed_total:'Processamentos concluídos',partial_total:'Resultados parciais',not_analyzable_total:'Resultados não analisáveis',blocked_total:'Tarefas bloqueadas',exhausted_total:'Limite de tentativas atingido',total_attempts:'Tentativas realizadas',next_delay_seconds:'Próxima tentativa em segundos'};
   const worker=s.worker?el('details',{class:'worker-disclosure','data-disclosure':'worker'},el('summary',{id:'worker-details'},'Fluxo de processamento',el('span',{class:'neutral-count'},s.worker.metrics.pending,' pendentes, ',s.worker.metrics.delayed,' aguardando nova tentativa')),
     el('dl',{class:'facts'},Object.entries(workerNames).map(([key,title])=>el('div',{},el('dt',{},title),el('dd',{},s.worker.metrics[key]??'Não disponível'))))):null;
-  return [metrics,controlMatrix(),el('section',{class:'analytics','aria-label':'Distribuições da página'},evidence,posture),attention,
+  return [metrics,el('section',{class:'analytics','aria-label':'Distribuições da página'},evidence,posture),recommendations(),attention,
     el('footer',{class:'page-footer'},worker??el('span',{},'Métricas do processamento ausentes ou não autorizadas'),el('span',{},'A hora da consulta não é a hora da coleta. CPU e RAM são só descritivos.')),
     s.records.some(r=>r.analysisHasMore)?el('p',{class:'history-note'},'Históricos podem ter outras páginas. A avaliação atual é consultada separadamente.'):null,
     el('div',{class:'overview-pager'},pager())];
 }
-// One row per computer, one column per Windows control: the fleet at a glance.
-const matrixNames={firewall:'Firewall',defender:'Defender',antivirus:'Antivírus',updates:'Atualizações',bitlocker:'BitLocker',uac:'UAC',secure_boot:'Secure Boot',remote_desktop:'Acesso remoto',smb1:'SMBv1',guest:'Contas internas',local_accounts:'Admins locais'};
-const matrixMarks={ok:'✓',alert:'!',unknown:'?'};
-function controlMatrix() {
-  const rows=s.records.map(r=>({r,controls:r.analysis?securityControls(r.analysis).controls:null}));
-  const columns=rows.find(row=>row.controls)?.controls.map(c=>c.id)??Object.keys(matrixNames);
-  const alerts=rows.filter(row=>row.controls?.some(c=>c.tone==='alert')).length;
-  const body=rows.map(({r,controls})=>{
-    const name=r.name??'Endpoint '+shortId(r.endpoint_id),byId=new Map((controls??[]).map(c=>[c.id,c]));
-    return el('tr',{},el('th',{scope:'row'},el('button',{type:'button',class:'matrix-device',onclick:()=>selectDetail(r.endpoint_id,'security')},name)),
-      columns.map(id=>{const c=byId.get(id),tone=c?.tone??'none',text=c?`${matrixNames[id]}: ${toneText[c.tone]}. ${c.status}`:`${matrixNames[id]}: sem análise`;
-        return el('td',{class:'matrix-cell '+tone,title:text},el('span',{'aria-hidden':true},c?matrixMarks[c.tone]:'–'),el('span',{class:'visually-hidden'},text));}));
-  });
-  return el('section',{class:'surface control-matrix-panel','aria-label':'Controles por computador'},
-    el('div',{class:'panel-heading'},el('div',{},el('h2',{},'Controles por computador'),el('p',{class:'section-description'},rows.length?`${alerts} de ${rows.length} computadores com algum controle em atenção. Clique no nome para ver os detalhes.`:'Nenhum computador consultado ainda.')),
-      el('div',{class:'matrix-legend','aria-hidden':true},el('span',{class:'matrix-cell ok'},el('span',{},'✓')),'OK',el('span',{class:'matrix-cell alert'},el('span',{},'!')),'Atenção',el('span',{class:'matrix-cell unknown'},el('span',{},'?')),'Não verificado')),
-    rows.length?el('div',{class:'matrix-scroll'},el('table',{class:'control-matrix'},el('thead',{},el('tr',{},el('th',{scope:'col'},'Computador'),columns.map(id=>el('th',{scope:'col'},el('span',{},matrixNames[id]))))),el('tbody',{},body))):null);
+// "Top recommendations", as in the Defender and Intune consoles: each Windows control
+// that needs attention, with how many of the consulted computers it affects.
+function recommendations() {
+  const checked=s.records.filter(r=>r.analysis).map(r=>({r,controls:securityControls(r.analysis).controls}));
+  const byControl=new Map();
+  for(const {r,controls} of checked)for(const c of controls)if(c.tone==='alert'){
+    const entry=byControl.get(c.id)??{control:c,devices:[]};entry.devices.push(r);byControl.set(c.id,entry);}
+  const list=[...byControl.values()].sort((a,b)=>b.devices.length-a.devices.length||a.control.title.localeCompare(b.control.title));
+  const total=checked.length;
+  const row=({control,devices})=>{
+    const names=devices.map(r=>r.name??'Endpoint '+shortId(r.endpoint_id));
+    const share=svg('svg',{class:'impact',viewBox:'0 0 100 6',preserveAspectRatio:'none','aria-hidden':true});
+    share.append(svg('rect',{class:'impact-track',x:0,y:0,width:100,height:6,rx:3}),svg('rect',{class:'impact-fill',x:0,y:0,width:Math.max(4,devices.length/total*100),height:6,rx:3}));
+    return el('li',{class:'recommendation'},el('span',{class:'recommendation-icon','aria-hidden':true},icon(controlIcons[control.id])),
+      el('div',{class:'recommendation-text'},el('strong',{},control.title),el('span',{},devices.length===1?`${control.status} em ${names[0]}`:`${control.status} em ${names.join(', ')}`)),
+      el('div',{class:'recommendation-impact'},el('span',{},`${devices.length} de ${total} ${total===1?'computador':'computadores'}`),share),
+      el('button',{type:'button',class:'review-button','aria-label':`Ver ${control.title} em ${names[0]}`,onclick:()=>selectDetail(devices[0].endpoint_id,'security')},'Ver'));
+  };
+  return el('section',{class:'surface recommendations-panel','aria-label':'Principais recomendações'},
+    el('div',{class:'panel-heading'},el('div',{},el('h2',{},'Principais recomendações'),el('p',{class:'section-description'},'Controles do Windows que precisam de ajuste, ordenados pelo número de computadores afetados.')),
+      el('span',{class:'scope-label'},`${list.length} ${list.length===1?'recomendação':'recomendações'}`)),
+    list.length?el('ul',{class:'recommendation-list'},list.map(row)):el('p',{class:'empty'},total?'Nenhum controle em atenção nos computadores consultados.':'Ainda não há análises para recomendar ajustes.'));
 }
 function shortId(value) { return value?value.slice(0,8)+'…'+value.slice(-4):'não selecionado'; }
 function svg(tag,attrs={}) {const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value));return node;}

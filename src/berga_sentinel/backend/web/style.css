@@ -481,29 +481,20 @@ summary { cursor: pointer; }
 }
 @media (max-width: 900px) { .overview-shell .nav-item svg { display: none; } }
 
-/* Fleet grid: computers x Windows controls. */
-.overview-shell .control-matrix-panel { padding: 20px 24px 18px; margin-bottom: 18px; }
-.overview-shell .control-matrix-panel .panel-heading { align-items: flex-end; flex-wrap: wrap; }
-.overview-shell .matrix-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; color: var(--muted); }
-.overview-shell .matrix-legend .matrix-cell { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; border-radius: 4px; font-size: 12px; font-weight: 700; }
-.overview-shell .matrix-scroll { overflow-x: auto; margin-top: 14px; }
-.overview-shell .control-matrix { border-collapse: separate; border-spacing: 4px; font-size: 13px; }
-.overview-shell .control-matrix th, .overview-shell .control-matrix td { border: 0; background: none; }
-.overview-shell .control-matrix thead th { padding: 0 2px 4px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: normal; text-align: center; vertical-align: bottom; min-width: 62px; line-height: 1.25; }
-.overview-shell .control-matrix thead th:first-child { text-align: left; min-width: 150px; }
-.overview-shell .control-matrix tbody th { padding: 0 14px 0 0; text-align: left; white-space: nowrap; font-weight: 400; }
-.overview-shell .matrix-device { background: none; border: 0; padding: 0; min-height: 34px; color: var(--heading); font-size: 14px; font-weight: 600; text-align: left; }
-.overview-shell .matrix-device:hover { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
-.overview-shell .control-matrix td.matrix-cell { height: 34px; padding: 0; text-align: center; border-radius: 5px; font-size: 14px; font-weight: 700; }
-.overview-shell .matrix-cell.ok, .overview-shell .control-matrix td.matrix-cell.ok { background: var(--ok-bg); color: var(--ok); }
-.overview-shell .matrix-cell.alert, .overview-shell .control-matrix td.matrix-cell.alert { background: var(--alert-bg); color: var(--alert); box-shadow: inset 0 0 0 1px #7a3c20; }
-.overview-shell .matrix-cell.unknown, .overview-shell .control-matrix td.matrix-cell.unknown { background: var(--unknown-bg); color: var(--unknown); }
-.overview-shell .control-matrix td.matrix-cell.none { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
-.overview-shell .control-matrix tbody tr:hover th .matrix-device { color: var(--link); }
-.overview-shell .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-width: 600px) { .overview-shell .control-matrix-panel { padding-left: 16px; padding-right: 16px; } .overview-shell .control-matrix thead th:first-child { min-width: 110px; } }
 @media (min-width: 901px) { .overview-shell { background: linear-gradient(to right, var(--navy) 232px, var(--line) 232px, var(--line) 233px, var(--page) 233px); } }
-.overview-shell .control-matrix td.matrix-cell.ok { background: #12251c; color: #5fbf8a; }
-.overview-shell .control-matrix td.matrix-cell.alert { background: #4a2414; color: #ffc29f; box-shadow: inset 0 0 0 1px #b4572d; }
-.overview-shell .control-matrix td.matrix-cell, .overview-shell .matrix-scroll { position: relative; }
 @media (max-width: 600px) { .overview-shell .nav-item { padding: 0 5px; font-size: 12.5px; } }
+
+/* Top recommendations list (Defender/Intune pattern). */
+.overview-shell .recommendations-panel { padding: 20px 24px 8px; margin-bottom: 18px; }
+.overview-shell .recommendation-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.overview-shell .recommendation { display: grid; grid-template-columns: 36px minmax(0, 1fr) 200px auto; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-2); }
+.overview-shell .recommendation-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--r-control); background: var(--alert-bg); color: var(--alert); }
+.overview-shell .recommendation-icon svg { width: 18px; height: 18px; }
+.overview-shell .recommendation-text strong { display: block; font-size: 15px; font-weight: 600; color: var(--heading); }
+.overview-shell .recommendation-text span { display: block; font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+.overview-shell .recommendation-impact span { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.overview-shell .impact { width: 100%; height: 6px; }
+.overview-shell .impact-track { fill: var(--line); }
+.overview-shell .impact-fill { fill: var(--alert-mark); }
+@media (max-width: 900px) { .overview-shell .recommendation { grid-template-columns: 36px minmax(0, 1fr) auto; } .overview-shell .recommendation-impact { grid-column: 2 / -1; grid-row: 2; } }
+@media (max-width: 600px) { .overview-shell .recommendations-panel { padding-left: 16px; padding-right: 16px; } .overview-shell .recommendation .review-button { min-height: 44px; } }

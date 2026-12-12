@@ -6,9 +6,9 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 
 ### Adicionado
 - Visual novo do painel: tema escuro mais sóbrio, menu lateral com ícones e,
-  na visão geral, uma grade "Controles por computador" (cada computador numa
-  linha, cada controle do Windows numa coluna, OK, Atenção ou Não verificado),
-  com clique no nome para abrir a segurança daquele computador. Cor de situação
+  na visão geral, "Principais recomendações" no padrão do Microsoft Defender e
+  do Intune: cada controle do Windows em atenção, quantos computadores afeta e
+  um botão para abrir a segurança do computador. Cor de situação
   só aparece junto de uma marca ou palavra. Gravidade dos achados numa escala
   de um só tom e estados das análises com cores de situação, conferidas pelo
   validador de paleta (inclusive daltonismo). Textos sem rótulos em caixa
