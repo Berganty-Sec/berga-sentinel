@@ -2,86 +2,108 @@
 
 # Berga Sentinel
 
-**Read-only security visibility for Windows endpoints and small business networks.**
+**Read-only security visibility for Windows fleets and small-business networks.**
 
-Inventory, security posture and network discovery in one self-hosted dashboard,
-delivered over mutual TLS and built for Brazilian data-protection law (LGPD).
+Endpoint inventory, Windows security posture, network discovery and client-ready
+reports in one self-hosted platform, delivered over mutual TLS and designed for
+Brazil's data-protection law (LGPD).
 
 ![Version](https://img.shields.io/badge/version-0.2.0rc1-0f766e)
 ![Agent](https://img.shields.io/badge/agent-Windows%2010%20%7C%2011-1f6feb)
 ![Server](https://img.shields.io/badge/server-Ubuntu%2024.04-e95420)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
+![CI](https://img.shields.io/badge/CI-Windows%20%2B%20Ubuntu-2ea043)
 ![License](https://img.shields.io/badge/license-proprietary-555)
+
+[Product tour](#product-tour) · [Capabilities](#capabilities) · [Architecture](#architecture) · [Security](#security-model) · [Deployment](#deployment) · [Documentation](#documentation)
 
 </div>
 
-![Berga Sentinel dashboard: device profile](docs/images/dashboard-devices.png)
+![Berga Sentinel: overview with top recommendations](docs/images/dashboard-overview.png)
 
-## Overview
+## Why Sentinel
 
-Berga Sentinel gives IT teams and service providers a continuous, evidence-based
-view of the computers and devices they are responsible for, without remote
-access, credentials or changes on the audited systems.
+Small and mid-sized organizations rarely know, at any given moment, which of
+their computers have the disk unencrypted, the antivirus off or updates weeks
+behind, or which devices are plugged into their network. Sentinel answers those
+questions continuously, with evidence, and without remote access, credentials or
+changes on the audited systems.
 
-| Component | Runs on | What it does |
-| --- | --- | --- |
-| **Endpoint agent** | Windows 10/11, as a service | Collects inventory and security posture every cycle and sends it to the server. Survives outages and power loss with an encrypted local queue. |
-| **Network auditor** | Windows (desktop app or scheduled task) | Discovers every device on an authorized network, identifies services and produces client-ready reports. Sends each scan to the server. |
-| **Server and dashboard** | Ubuntu 24.04, hosted by the client | Receives data over mTLS, analyses it and presents it in a web dashboard with single sign-on and two-factor login. |
+- **Read-only by design.** No exploitation, login attempts, configuration
+  changes or remediation. Only systems the operator is authorized to assess.
+- **Evidence, not guesses.** Every finding shows what was observed, why it
+  matters and what to do. Missing or stale data is shown as *not verified*,
+  never as safe.
+- **The client keeps the data.** The server runs on the client's own
+  infrastructure; Berga CyberSec does not operate customer servers.
+- **Built to keep running.** Survives power loss and server outages without
+  losing what was already collected, and starts by itself with Windows and
+  with the server.
 
-Sentinel is **read-only by design**: it never exploits vulnerabilities, tries
-logins, changes settings or applies remediation. It is intended only for
-networks and systems the operator is authorized to assess.
+## Product tour
 
-## Features
+| | |
+| --- | --- |
+| ![Devices: inventory with detail drawer](docs/images/dashboard-devices.png) | ![Security: findings with recommendations](docs/images/dashboard-security.png) |
+| **Devices.** Fleet inventory with the issues of each computer; the detail panel shows Windows, hardware, every disk and every network adapter. | **Security.** Findings ordered by severity, each with the evidence behind it and a step-by-step recommendation. |
 
-### Endpoint inventory and posture
-- Windows edition, version, build and uptime; processor and memory; every disk
-  with usage and a low-space warning; every network adapter with type and state.
-- Security posture: Windows Firewall profiles, Microsoft Defender, pending
-  updates and UAC.
-- Collection groups are opt-in per deployment, so the client decides exactly
-  what is collected.
+![PDF security report: cover and executive summary](docs/images/report-pdf.png)
 
-### Security findings
-- Rules turn collected evidence into findings with severity, explained as
-  **what was found, why it matters and what to do**, with the evidence behind
-  each one.
-- Heuristic prioritization by confidence and context; partial or stale data is
-  never presented as proof of security.
+**Client report.** One click produces a PDF report in Portuguese for the
+selected client: key figures, executive summary, a control-by-computer matrix,
+details per computer and the devices found on the network.
+
+## Capabilities
+
+### Windows security posture (11 controls)
+
+| Control | What Sentinel checks |
+| --- | --- |
+| Windows Firewall | Every profile enabled and the effective default inbound action |
+| Microsoft Defender | Real-time protection, signature age, tamper protection, passive mode |
+| Antivirus | Products registered in Windows Security Center, enabled and up to date |
+| Windows Update | Last installation, pending updates, pending reboot, paused or disabled service |
+| BitLocker | Encryption of the system drive |
+| User Account Control | Enabled and prompt level for administrators |
+| Secure Boot | Enabled on UEFI systems |
+| Remote Desktop | Enabled, and whether Network Level Authentication is required |
+| SMBv1 | Legacy file-sharing protocol disabled |
+| Built-in accounts | Guest and built-in Administrator disabled |
+| Local accounts | Number of enabled local users and administrators (counts only, no names) |
+
+Each control feeds **findings with severity** (Critical, High, Medium, Low,
+Informational) and a recommendation, which drive the dashboard priorities, the
+PDF report and the alerts.
+
+### Endpoint inventory
+Windows edition, version, build and uptime; processor and memory; every disk
+with usage and a low-space warning; every network adapter with type and state.
+Collection groups are opt-in per deployment, so the client decides exactly what
+is collected.
 
 ### Network discovery
-- ICMP, cataloged TCP ports and ARP discovery of an authorized IPv4 range, with
-  extra probing for devices that sleep (phones in power saving).
-- Device names from reverse DNS, NetBIOS and mDNS; vendor from MAC address;
-  probable device type (computer, phone, printer, network equipment).
-- **Online / No response / Offline** status and "last seen" for every device,
-  tracked across the last 30 days of scans.
-- Technical, operational and client-facing reports in HTML and PDF, CSV
-  inventories and a comparison with the previous audit.
-
-### Dashboard
-- Overview, Devices, Network, Security and History views per client.
-- Last-contact tracking with warnings for late and silent agents.
-- Session lasts while a dashboard tab is open; closing every tab requires a new
-  login with second factor.
-
-![Berga Sentinel dashboard: security findings](docs/images/dashboard-security.png)
+- ICMP, cataloged TCP ports and ARP across an authorized IPv4 range, with extra
+  probing for devices that sleep, such as phones in power-saving mode.
+- Device names from reverse DNS, NetBIOS and mDNS; manufacturer from the full
+  IEEE MAC registry; device type (computer, phone, printer, router) from passive
+  listening to the announcements devices make on the network.
+- **Online / No response / Offline** status and *last seen* for every device,
+  across the last 30 days of scans.
 
 ### Operations
-- Online backup, integrity verification and restore of the server database.
-- Automatic retention (90 days by default, configurable from 7 to 3650).
 - Alerts by e-mail (TLS only) and HMAC-signed HTTPS webhook for silent agents
   and Critical or High findings.
-- Fleet enrollment and certificate renewal in batch.
+- Online backup, integrity check and restore; automatic retention (90 days by
+  default, configurable from 7 to 3650).
+- Fleet enrollment and automatic certificate renewal in batch.
 - Complete erasure of a decommissioned computer's data on request.
-- Versioned installs with one-command update and rollback on Windows and Ubuntu.
+- Versioned installs with one-command update and rollback.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A["Windows agent<br/>(service, encrypted queue)"] -->|"HTTPS + mTLS"| N["NGINX"]
+    A["Windows agent<br/>(scheduled task, encrypted queue)"] -->|"HTTPS + mTLS"| N["NGINX"]
     S["Network auditor"] -->|"HTTPS + mTLS"| N
     U["Operator browser"] -->|"HTTPS + SSO + 2FA"| N
     N -->|"verified identity<br/>over Unix socket"| B["Ingestion API"]
@@ -92,63 +114,83 @@ flowchart LR
     K["Keycloak<br/>(or the client's IdP)"] -.-> G
 ```
 
-The server is installed **on the client's own infrastructure**: monitoring data
-stays with the client, and Berga CyberSec does not operate customer servers.
+| Component | Runs on | Role |
+| --- | --- | --- |
+| **Endpoint agent** | Windows 10/11, signed `.msi`, scheduled task as SYSTEM | Collects inventory and posture every 15 minutes and sends it to the server. Keeps an encrypted local queue while the server is unreachable and sends the backlog when it returns. |
+| **Network auditor** | Windows, desktop app or scheduled task | Discovers the devices on an authorized network and sends each scan to the server. Also produces standalone HTML/PDF reports. |
+| **Server and dashboard** | Ubuntu 24.04, installed with one command | Receives data over mTLS, analyses it and serves the dashboard with single sign-on and two-factor login. |
 
 ## Security model
 
 | Layer | Protection |
 | --- | --- |
-| Agent identity | Mutual TLS with a per-agent certificate. The private key is a non-exportable Windows CNG key; only a CSR leaves the machine. |
-| Certificate authority | Offline root CA kept on encrypted removable media, optionally restricted with NameConstraints. Separate from the code-signing CA. |
+| Agent identity | Mutual TLS with a per-agent certificate. The private key is a non-exportable Windows CNG key; only a CSR leaves the machine. Certificates renew automatically 30 days before expiry. |
+| Certificate authority | Offline root CA on encrypted removable media, separate from the code-signing CA. |
 | Transport | NGINX terminates mTLS and forwards the verified identity to the API over a protected Unix socket; the API is never exposed to the network. |
-| Data validation | Strict, versioned schemas; network scans accepted only for private ranges, without banners or credentials. Idempotent ingestion with acknowledgement. |
+| Data validation | Strict, versioned schemas; network scans accepted only for private ranges, without banners or credentials; idempotent ingestion with acknowledgement. |
 | Data at rest on endpoints | Agent queue encrypted with DPAPI and protected by Windows ACLs. |
-| Operator access | OpenID Connect single sign-on with second factor, per-client read authorization, idle and absolute session limits. |
-| Software integrity | Installers and scripts signed with Sentinel's own code-signing CA; hash-locked dependencies and published SHA-256 checksums. |
-| Server hardening | Key-only SSH, identity-provider admin realm not reachable from outside, documented in the installation guide. |
+| Operator access | OpenID Connect single sign-on with a second factor, per-client read permissions, idle and absolute session limits. |
+| Software integrity | Installers and scripts signed by Sentinel's code-signing CA; hash-locked dependencies and published SHA-256 checksums. |
+| Server hardening | Key-only SSH; the identity provider's admin console is not reachable from outside. |
 
 A security self-assessment was carried out in December 2026 and its findings
-were fixed. It is not a substitute for an independent penetration test.
+were fixed. It does not replace an independent penetration test.
 
-## Validated
+## Resilience
 
-- Offline test suite of more than 900 tests, run in CI on Windows (Python 3.11
-  to 3.14) and Ubuntu (Python 3.12, with real Unix sockets) on every change,
-  plus wheel build and dependency-lock verification.
-- End to end on a real Ubuntu server with Keycloak, NGINX mTLS and the
-  production CA: agent delivery, dashboard login and network scans.
-- On real Windows hardware (HDD and SSD): a real power cut and repeated forced
-  kills with no data loss, and automatic resend after a backend outage.
+| Event | What happens |
+| --- | --- |
+| Power loss on a computer | The agent task starts with Windows, before anyone logs on, and catches up on missed runs. Data already collected is preserved (tested with real power cuts on HDD and SSD). |
+| Power loss on the server | Every server service and timer is enabled at boot and comes back on its own. |
+| Server unreachable | Agents keep collecting into the encrypted queue (up to 32 collections, about 8 hours) and send the whole backlog, one per second, as soon as the server answers. |
+| Certificate about to expire | The agent creates a new key and request 30 days before expiry and keeps sending with the current certificate until the new one is installed. |
 
-## Getting started
+## Quality
+
+Every change runs **8 CI jobs** on Windows and Ubuntu:
+
+- An offline suite of more than **1,000 tests** on Python 3.11 to 3.14, plus
+  Linux tests with real Unix sockets, dashboard logic tests, wheel build and
+  dependency-lock verification.
+- **Agent installer lab** on a clean Windows runner: builds and signs the real
+  `.msi`, installs it silently, enrolls the agent, delivers over mTLS to the
+  real ingestion service, renews the certificate end to end, checks start-up
+  with Windows and uninstalls.
+- **Server installer lab** on a clean Ubuntu 24.04 runner: runs the one-command
+  installer with real Keycloak, NGINX and systemd, enrolls an agent, logs in
+  with password change and TOTP, simulates a reboot and checks that everything
+  comes back.
+
+The full stack also runs in a real lab (Ubuntu server VM with the production CA
+and a Windows 11 endpoint).
+
+## Deployment
 
 | Step | Guide |
 | --- | --- |
-| 1. Create the offline CA | [docs/MTLS_PRODUCTION_CA.md](docs/MTLS_PRODUCTION_CA.md) |
-| 2. Install the server with one command (Keycloak, NGINX, services, first operator) | [docs/GUIA_INSTALACAO_SERVIDOR.md](docs/GUIA_INSTALACAO_SERVIDOR.md) |
-| 3. Install the agents (signed .msi, Intune/GPO) | [docs/GUIA_INSTALACAO_AGENTE.md](docs/GUIA_INSTALACAO_AGENTE.md) |
-| 4. Trust the code-signing root on client machines | [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) |
-| 5. Schedule network scans | [docs/INSTALLATION_OPERATIONS.md](docs/INSTALLATION_OPERATIONS.md) |
+| 1. Create the offline CA | [MTLS_PRODUCTION_CA](docs/MTLS_PRODUCTION_CA.md) |
+| 2. Install the server | [GUIA_INSTALACAO_SERVIDOR](docs/GUIA_INSTALACAO_SERVIDOR.md) |
+| 3. Deploy the agents (command line, Intune or GPO) | [GUIA_INSTALACAO_AGENTE](docs/GUIA_INSTALACAO_AGENTE.md) |
+| 4. Trust the code-signing root on client machines | [CODE_SIGNING](docs/CODE_SIGNING.md) |
+| 5. Schedule network scans | [INSTALLATION_OPERATIONS](docs/INSTALLATION_OPERATIONS.md) |
 
-Agent installer:
+**Server** (Ubuntu Server 24.04). The installer asks only for the domain and the
+administrator's e-mail, stops once to have the server certificate signed by the
+offline CA, and prints the ready-made agent command at the end:
 
-```powershell
-BergaSentinel-Agent-0.2.0rc1-x64.exe install --target C:\BergaSentinel --config agent.json
-BergaSentinel-Agent-0.2.0rc1-x64.exe status  --target C:\BergaSentinel
-BergaSentinel-Agent-0.2.0rc1-x64.exe update  --target C:\BergaSentinel
+```bash
+sha256sum -c SHA256SUMS.txt
+tar -xzf BergaSentinel-Ubuntu-*-amd64.tar.gz
+sudo bash berga-sentinel/deploy/instalar-servidor.sh
+sudo bash berga-sentinel/deploy/instalar-servidor.sh --certificado server.pem --ca ca.pem
 ```
 
-The configuration model is [deploy/agent.json.example](deploy/agent.json.example).
-It holds no keys or passwords.
-
-Network auditor, from source (Windows, Python 3.11+):
+**Agent** (administrator prompt, or the same properties in Intune/GPO):
 
 ```powershell
-python -m pip install -e .
-Copy-Item .\berga-sentinel.toml.example .\berga-sentinel.toml
-python -m berga_sentinel                       # desktop app
-python -m berga_sentinel scan-and-send --config .\berga-sentinel.toml --output .\scans   # scheduled, headless
+msiexec /i BergaSentinel-Agent-0.2.0rc1-x64.msi /qn SERVIDOR=agentes.empresa.local `
+  CLIENTE=<client-uuid> CA_SHA256=<ca-sha256> PASTA=\\files\sentinel `
+  RESPONSAVEL="Authorizing person" VALIDADE=2027-12-31
 ```
 
 <details>
@@ -157,48 +199,30 @@ python -m berga_sentinel scan-and-send --config .\berga-sentinel.toml --output .
 | Command | Purpose |
 | --- | --- |
 | `python -m berga_sentinel.backend.production_ca new-root \| sign-server \| sign-agents` | Offline CA operations |
-| `registry enroll-batch [--renew]`, `registry list` | Enroll or renew the fleet; list agents |
+| `registry register-signed`, `registry enroll-batch [--renew]`, `registry list` | Enroll or renew the fleet; list agents |
 | `admin backup \| verify \| restore` | Database backup and restore |
 | `admin maintenance`, `admin purge` | Retention and alerts |
 | `admin erase-endpoint` | Delete every record of a decommissioned computer |
-| `admin list-operators \| revoke-read \| disable-operator` | Dashboard operators |
-
-</details>
-
-<details>
-<summary>Network audit output</summary>
-
-Each run creates `output/<audit-id>/` with:
-
-| File | Contents |
-| --- | --- |
-| `relatorio-cliente.html` / `.pdf` | Plain-language summary for the client |
-| `relatorio-operacional.html` / `.pdf` | Inventory, findings and recommendations for follow-up |
-| `relatorio-tecnico.html` / `.pdf` | Detailed evidence and diagnostics |
-| `inventario-cliente.csv`, `inventario-detalhado.csv` | Simplified and technical inventory |
-| `auditoria-completa.json` | Complete run data (confidential, internal) |
-| `comparacao-anterior.html` | New, resolved and persistent findings since the previous audit |
-
-Share only the client report and client inventory with the client; the JSON and
-technical logs are internal artifacts.
+| `admin list-operators \| grant-read \| revoke-read \| disable-operator` | Dashboard operators |
 
 </details>
 
 ## Privacy and legal
 
 Sentinel is designed around the LGPD: the client is the data controller,
-collection is limited to what is configured, data stays on the client's server,
-retention is automatic and a computer's data can be fully erased.
-Ready-to-adapt documents in Portuguese are in [docs/legal/](docs/legal/README.md):
-licence agreement (EULA), data processing agreement, employee privacy notice and
-legitimate-interest assessment.
+collection is limited to what is configured and authorized (with the name of
+the person responsible and an expiry date in every submission), data stays on
+the client's server, retention is automatic and a computer's data can be fully
+erased. Documents in Portuguese ready to adapt are in
+[docs/legal/](docs/legal/README.md): licence agreement (EULA), data processing
+agreement, employee privacy notice and legitimate-interest assessment.
 
 ## Scope and limitations
 
 - Network discovery covers IPv4 ranges of up to 256 addresses and cataloged TCP
-  ports; there is no UDP scan, exploitation or credential testing.
-- Device type, vendor and operating system of network devices are inferences.
-  Silent or firewalled devices may not be found.
+  ports; there is no UDP scanning, exploitation or credential testing.
+- Device type, manufacturer and operating system of network devices are
+  inferences, shown with their level of confidence.
 - Windows configuration is collected only where the agent is installed.
 - Severities are Sentinel heuristics, not CVSS scores, and do not replace
   professional validation.
@@ -207,15 +231,15 @@ legitimate-interest assessment.
 
 Version **0.2.0rc1** is ready for **supervised pilots** with client-hosted
 servers. Before general availability: a publicly trusted code-signing
-certificate, integration with a customer's own identity provider, an independent
-penetration test and completion of the legal templates for each customer.
-Changes are listed in the [changelog](CHANGELOG.md).
+certificate, integration with each customer's own identity provider, an
+independent penetration test and legal review of the templates for each
+customer. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Documentation
 
 | Topic | Document |
 | --- | --- |
-| Server installation (Portuguese) | [GUIA_INSTALACAO_SERVIDOR](docs/GUIA_INSTALACAO_SERVIDOR.md) |
+| Server and agent installation (Portuguese) | [GUIA_INSTALACAO_SERVIDOR](docs/GUIA_INSTALACAO_SERVIDOR.md), [GUIA_INSTALACAO_AGENTE](docs/GUIA_INSTALACAO_AGENTE.md) |
 | Installation, collection groups and operation | [INSTALLATION_OPERATIONS](docs/INSTALLATION_OPERATIONS.md) |
 | Production CA and key custody | [MTLS_PRODUCTION_CA](docs/MTLS_PRODUCTION_CA.md) |
 | Code signing | [CODE_SIGNING](docs/CODE_SIGNING.md) |
@@ -239,5 +263,9 @@ must only target an explicitly authorized range.
 
 ---
 
-© 2026 Berga CyberSec. Proprietary software, licensed under the terms in
+<div align="center">
+
+© 2026 Berga CyberSec · Proprietary software, licensed under the terms in
 [docs/legal/LICENCA_DE_USO.md](docs/legal/LICENCA_DE_USO.md).
+
+</div>
