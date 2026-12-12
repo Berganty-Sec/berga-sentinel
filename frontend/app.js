@@ -293,8 +293,12 @@ function devices() {
   const rows=filterRecords(s.records,s.query,s.filter).map(r=>{
     const profile=inventoryProfile(r.inventory?.items),meta=r.inventory?.metadata,selected=r.endpoint_id===s.detail;
     const hardware=[profile.hardware.ram!=null?bytes(profile.hardware.ram)+' RAM':null,profile.storage?bytes(profile.storage.total)+' em disco':null].filter(Boolean).join(' · ');
+    const alerts=r.analysis?securityControls(r.analysis).alert:null;
+    const worst=(r.analysis?.findings??[]).map(f=>f.severity).sort((a,b)=>severityOrder.indexOf(a)-severityOrder.indexOf(b))[0]??null;
     return el('tr',{class:selected?'selected':null,'aria-selected':selected?'true':null},
       el('td',{},el('div',{class:'device-cell'},el('span',{class:'device-symbol','aria-hidden':true},icon('devices')),el('div',{},button(r.name??'Endpoint '+shortId(r.endpoint_id),()=>selectDetail(r.endpoint_id)),el('small',{class:'mono'},r.endpoint_id)))),
+      el('td',{},alerts==null?el('span',{class:'evidence-tag'},'Sem análise'):alerts?el('span',{class:'severity-tag'+(worst==='Crítica'?' critical-tag':'')},`${alerts} em atenção`):el('span',{class:'ok-tag'},'Sem alertas'),
+        el('small',{},worst?`Achado mais grave: ${worst}`:r.analysis?'Nenhum achado atual':'Aguardando análise')),
       el('td',{},el('span',{class:'cell-main'},windowsSummary(profile.windows)??'Não disponível'),el('small',{},hardware||'Hardware não disponível')),
       el('td',{},el('span',{class:'contact-state '+(r.contact_state??'unknown')},label(r.enabled?r.contact_state??'unknown':'not_available')),el('small',{class:'contact-line'},r.last_contact_at?'Último contato '+date(r.last_contact_at):r.enabled?'Nenhum snapshot recebido':'Registro desativado')),
       el('td',{},badge(r.analysis?.effective_state??'unknown'),el('small',{},`Inventário: ${label(meta?.collection_state)}`)),
@@ -306,12 +310,12 @@ function devices() {
     el('div',{},el('strong',{id:'contact-on-schedule'},contact?`${contact.onSchedule} / ${contact.enabled}`:'—'),el('span',{},'Enviando no horário')),
     el('div',{},el('strong',{id:'contact-late'},contact?.late??'—'),el('span',{},'Atrasados ou sem contato')),
     el('div',{},el('strong',{},overviewMetrics(s.records).attention.length),el('span',{},'Precisam de revisão'))),
-    s.detail?inventoryDetail():null,
+    s.detail?[el('div',{class:'drawer-backdrop','aria-hidden':true,onclick:closeDetail}),inventoryDetail()]:null,
     el('section',{class:'surface list-panel'},
       el('div',{class:'list-heading'},el('h2',{},'Computadores do cliente'),
         el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
           el('label',{},'Estado na página',el('select',{id:'status',onchange:e=>{s.filter=e.target.value;render();}},...['','completed','partial','not_analyzable','failed','unknown'].map(value=>el('option',{value,selected:s.filter===value},value?label(value):'Todos')))))),
-      rows.length?table(['Dispositivo','Sistema e hardware','Contato','Análise','Coleta'],rows):el('p',{class:'empty'},'Nenhum endpoint disponível nesta página ou filtro.')),
+      rows.length?table(['Dispositivo','Problemas','Sistema e hardware','Contato','Análise','Coleta'],rows):el('p',{class:'empty'},'Nenhum endpoint disponível nesta página ou filtro.')),
     pager()];
 }
 function networkView() {
@@ -338,11 +342,12 @@ function meter(percent,name) {
   return bar;
 }
 const adapterIcons={'Ethernet':'ethernet','Wi-Fi':'wifi','Bluetooth':'bluetooth'};
+function closeDetail() { s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render(); }
 function inventoryDetail() {
   const meta=s.inventory?.metadata,record=s.records.find(r=>r.endpoint_id===s.detail);
   const profile=inventoryProfile(s.inventory?.items),w=profile.windows,hw=profile.hardware;
   const name=profile.hostname??record?.name??'Endpoint '+shortId(s.detail);
-  const close=el('button',{type:'button',class:'ghost-button',id:'close-detail',onclick:()=>{s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render();}},'Fechar');
+  const close=el('button',{type:'button',class:'ghost-button',id:'close-detail',onclick:closeDetail},'Fechar');
   const head=el('div',{class:'profile-head'},el('span',{class:'device-symbol large','aria-hidden':true},icon('devices')),
     el('div',{class:'profile-title'},el('p',{class:'section-overline'},'Inventário do endpoint'),el('h2',{},name),
       el('p',{},[windowsSummary(w),w.architecture].filter(Boolean).join(' · ')||'Sistema não informado'),el('small',{class:'mono'},s.detail)),
@@ -411,11 +416,14 @@ function securityPriorities() {
   const items=s.records.flatMap(row=>row.analysis?.currentness==='current'&&row.analysis?.freshness==='fresh'?
     row.analysis.findings.map(f=>({row,f})):[]);
   items.sort((a,b)=>severityOrder.indexOf(a.f.severity)-severityOrder.indexOf(b.f.severity)||a.row.endpoint_id.localeCompare(b.row.endpoint_id));
-  return card('Achados desta página por gravidade',el('div',{},
-    el('p',{class:'muted'},'Só entram achados de análises atuais. Computadores com dados incompletos aparecem na visão geral; nenhum achado não prova que está tudo seguro.'),
-    items.length?items.map(({row,f})=>findingCard(f,{device:row.name??row.endpoint_id,actions:[
-      button('Ver postura do endpoint',()=>selectDetail(row.endpoint_id,'security')),
-      button('Ver inventário',()=>selectDetail(row.endpoint_id,'devices'))]})):
+  // Same shape as the Defender "Security recommendations" list: one row per finding, worst first.
+  return card('Achados de segurança',el('div',{},
+    el('p',{class:'muted'},'Só entram achados de análises atuais, do mais grave ao mais leve. Computadores com dados incompletos aparecem na visão geral; nenhum achado não prova que está tudo seguro.'),
+    items.length?table(['Achado','Computador','Gravidade','Recomendação','Ações'],items.map(({row,f})=>el('tr',{},
+      el('td',{},el('strong',{class:'cell-main'},f.title),el('small',{class:'mono'},f.rule_id)),
+      el('td',{},row.name??'Endpoint '+shortId(row.endpoint_id)),el('td',{},badge(f.severity)),
+      el('td',{class:'recommendation-cell'},f.recommendation??'Sem recomendação registrada'),
+      el('td',{},el('div',{class:'row-actions'},button('Ver detalhes',()=>selectDetail(row.endpoint_id,'security')),button('Inventário',()=>selectDetail(row.endpoint_id,'devices'))))))):
       el('p',{class:'notice'},'Nenhum achado atual disponível nesta página; verifique cobertura e lacunas.')));
 }
 
@@ -448,7 +456,8 @@ function render() {
 }
 window.addEventListener('pagehide',()=>poller.stop());
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&s.scopeOpen){s.scopeOpen=false;render();document.getElementById('scope-toggle')?.focus();}
-  else if(event.key==='Escape'&&s.reportOpen){s.reportOpen=false;render();document.getElementById('report-toggle')?.focus();}});
+  else if(event.key==='Escape'&&s.reportOpen){s.reportOpen=false;render();document.getElementById('report-toggle')?.focus();}
+  else if(event.key==='Escape'&&s.detail&&s.view==='devices')closeDetail();});
 matchMedia('(max-width:600px)').addEventListener('change',()=>{if(s.view==='overview')render();});
 const peer=tabPeer(typeof BroadcastChannel==='function'?new BroadcastChannel('berga-sentinel-tab'):null,sessionStorage);
 async function boot() {
