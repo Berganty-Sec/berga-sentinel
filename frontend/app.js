@@ -124,8 +124,8 @@ function timestamps(meta,analysis) {
 const stateNames={completed:'Completa e atual',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha de processamento',unknown:'Não verificada'};
 const stateTones={completed:'blue',partial:'amber',not_analyzable:'slate',failed:'red',unknown:'dim'};
 // Status tones (evidence states) and a single-hue ordinal ramp for severity; checked with the dataviz palette validator.
-const chartColors={blue:'#2f7d55',amber:'#c98a14',slate:'#8a96a3',red:'#b3261e',dim:'#c9d1da'};
-const severityColors=['#6e1f10','#9c3a16','#c25a22','#d9803f','#e3a77a'];
+const chartColors={blue:'#4caf7d',amber:'#d9a23a',slate:'#7d8b99',red:'#e0564c',dim:'#3a4857'};
+const severityColors=['#ffb889','#f09257','#d66f36','#b4572d','#8f4626'];
 const clientName=()=>s.client?'Cliente '+shortId(s.client):'Nenhum cliente autorizado';
 function overview() {
   const data=overviewMetrics(s.records),available=!!s.page,value=n=>available?n:'—';
@@ -142,7 +142,7 @@ function overview() {
 
   const donut=svg('svg',{id:'state-donut',viewBox:'0 0 220 220',role:'img','aria-label':available?Object.entries(data.states).map(([key,n])=>`${stateNames[key]??label(key)}: ${n}`).join('; '):'Análises ainda não consultadas'});
   const radius=78,circumference=2*Math.PI*radius;
-  donut.append(svg('circle',{cx:110,cy:110,r:radius,fill:'none',stroke:'#e6ebf0','stroke-width':17}));
+  donut.append(svg('circle',{cx:110,cy:110,r:radius,fill:'none',stroke:'#223040','stroke-width':17}));
   let offset=0;
   for(const [key,count] of Object.entries(data.states)) {
     if(!count)continue;const length=count/data.total*circumference,dash=Math.max(0,length-5);
@@ -196,15 +196,33 @@ function overview() {
   const workerNames={pending:'Pendentes',unregistered:'Agentes não registrados',delayed:'Aguardando nova tentativa',active_leases:'Reservas ativas',completed_total:'Processamentos concluídos',partial_total:'Resultados parciais',not_analyzable_total:'Resultados não analisáveis',blocked_total:'Tarefas bloqueadas',exhausted_total:'Limite de tentativas atingido',total_attempts:'Tentativas realizadas',next_delay_seconds:'Próxima tentativa em segundos'};
   const worker=s.worker?el('details',{class:'worker-disclosure','data-disclosure':'worker'},el('summary',{id:'worker-details'},'Fluxo de processamento',el('span',{class:'neutral-count'},s.worker.metrics.pending,' pendentes, ',s.worker.metrics.delayed,' aguardando nova tentativa')),
     el('dl',{class:'facts'},Object.entries(workerNames).map(([key,title])=>el('div',{},el('dt',{},title),el('dd',{},s.worker.metrics[key]??'Não disponível'))))):null;
-  return [metrics,el('section',{class:'analytics','aria-label':'Distribuições da página'},evidence,posture),attention,
+  return [metrics,controlMatrix(),el('section',{class:'analytics','aria-label':'Distribuições da página'},evidence,posture),attention,
     el('footer',{class:'page-footer'},worker??el('span',{},'Métricas do processamento ausentes ou não autorizadas'),el('span',{},'A hora da consulta não é a hora da coleta. CPU e RAM são só descritivos.')),
     s.records.some(r=>r.analysisHasMore)?el('p',{class:'history-note'},'Históricos podem ter outras páginas. A avaliação atual é consultada separadamente.'):null,
     el('div',{class:'overview-pager'},pager())];
 }
+// One row per computer, one column per Windows control: the fleet at a glance.
+const matrixNames={firewall:'Firewall',defender:'Defender',antivirus:'Antivírus',updates:'Atualizações',bitlocker:'BitLocker',uac:'UAC',secure_boot:'Secure Boot',remote_desktop:'Acesso remoto',smb1:'SMBv1',guest:'Contas internas',local_accounts:'Admins locais'};
+const matrixMarks={ok:'✓',alert:'!',unknown:'?'};
+function controlMatrix() {
+  const rows=s.records.map(r=>({r,controls:r.analysis?securityControls(r.analysis).controls:null}));
+  const columns=rows.find(row=>row.controls)?.controls.map(c=>c.id)??Object.keys(matrixNames);
+  const alerts=rows.filter(row=>row.controls?.some(c=>c.tone==='alert')).length;
+  const body=rows.map(({r,controls})=>{
+    const name=r.name??'Endpoint '+shortId(r.endpoint_id),byId=new Map((controls??[]).map(c=>[c.id,c]));
+    return el('tr',{},el('th',{scope:'row'},el('button',{type:'button',class:'matrix-device',onclick:()=>selectDetail(r.endpoint_id,'security')},name)),
+      columns.map(id=>{const c=byId.get(id),tone=c?.tone??'none',text=c?`${matrixNames[id]}: ${toneText[c.tone]}. ${c.status}`:`${matrixNames[id]}: sem análise`;
+        return el('td',{class:'matrix-cell '+tone,title:text},el('span',{'aria-hidden':true},c?matrixMarks[c.tone]:'–'),el('span',{class:'visually-hidden'},text));}));
+  });
+  return el('section',{class:'surface control-matrix-panel','aria-label':'Controles por computador'},
+    el('div',{class:'panel-heading'},el('div',{},el('h2',{},'Controles por computador'),el('p',{class:'section-description'},rows.length?`${alerts} de ${rows.length} computadores com algum controle em atenção. Clique no nome para ver os detalhes.`:'Nenhum computador consultado ainda.')),
+      el('div',{class:'matrix-legend','aria-hidden':true},el('span',{class:'matrix-cell ok'},el('span',{},'✓')),'OK',el('span',{class:'matrix-cell alert'},el('span',{},'!')),'Atenção',el('span',{class:'matrix-cell unknown'},el('span',{},'?')),'Não verificado')),
+    rows.length?el('div',{class:'matrix-scroll'},el('table',{class:'control-matrix'},el('thead',{},el('tr',{},el('th',{scope:'col'},'Computador'),columns.map(id=>el('th',{scope:'col'},el('span',{},matrixNames[id]))))),el('tbody',{},body))):null);
+}
 function shortId(value) { return value?value.slice(0,8)+'…'+value.slice(-4):'não selecionado'; }
 function svg(tag,attrs={}) {const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value));return node;}
 function icon(name) {
-  const paths={devices:'M3 4h18v12H3z M8 20h8 M12 16v4',shield:'M12 3l8 3v6c0 5-8 9-8 9S4 17 4 12V6z M9 12l2 2 4-4',attention:'M12 3L2 21h20z M12 9v5 M12 17v1',coverage:'M4 5h16v14H4z M8 9h8 M8 13h5',arrow:'M5 12h14 M14 7l5 5-5 5',scope:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8',history:'M4 8a9 9 0 1 1-1 7 M4 3v5h5 M12 7v6l4 2',processing:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',info:'M12 8v1 M12 12v5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',refresh:'M20 7a9 9 0 0 0-15-1L3 8 M3 3v5h5 M4 17a9 9 0 0 0 15 1l2-2 M16 16h5v5',windows:'M3 5l8-1v7H3z M13 4l8-1v8h-8z M3 13h8v7l-8-1z M13 13h8v8l-8-1z',cpu:'M7 7h10v10H7z M10 10h4v4h-4z M9 3v4 M15 3v4 M9 17v4 M15 17v4 M3 9h4 M3 15h4 M17 9h4 M17 15h4',disk:'M4 6c0-2 16-2 16 0v12c0 2-16 2-16 0z M4 6c0 2 16 2 16 0 M4 12c0 2 16 2 16 0',network:'M12 3v6 M5 15v-3h14v3 M3 15h4v5H3z M10 9h4v4h-4z M17 15h4v5h-4z',ethernet:'M4 6h16v12H4z M8 18v-4 M11 18v-4 M13 18v-4 M16 18v-4 M9 6v3h6V6',wifi:'M2 9a15 15 0 0 1 20 0 M5 12.5a10 10 0 0 1 14 0 M8.5 16a5 5 0 0 1 7 0 M12 19.5v.5',bluetooth:'M7 7l10 10-5 4V3l5 4L7 17',firewall:'M3 5h18v14H3z M3 10h18 M3 14h18 M9 5v5 M15 10v4 M9 14v5',uac:'M12 3l8 3v6c0 5-8 9-8 9S4 17 4 12V6z M12 8v5 M12 16v.5',lock:'M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2',user:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 8 0 0 1 16 0v2',share:'M3 6h7l2 2h9v11H3z M12 12v4 M10 14h4',virus:'M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10 M12 2v5 M12 17v5 M2 12h5 M17 12h5 M5 5l3.5 3.5 M15.5 15.5L19 19 M19 5l-3.5 3.5 M8.5 15.5L5 19',users:'M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M2 20v-1a7 7 0 0 1 14 0v1 M16 4a3.5 3.5 0 0 1 0 7 M18 13a7 7 0 0 1 4 6v1'};
+  const paths={overview:'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',devices:'M3 4h18v12H3z M8 20h8 M12 16v4',shield:'M12 3l8 3v6c0 5-8 9-8 9S4 17 4 12V6z M9 12l2 2 4-4',attention:'M12 3L2 21h20z M12 9v5 M12 17v1',coverage:'M4 5h16v14H4z M8 9h8 M8 13h5',arrow:'M5 12h14 M14 7l5 5-5 5',scope:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8',history:'M4 8a9 9 0 1 1-1 7 M4 3v5h5 M12 7v6l4 2',processing:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',info:'M12 8v1 M12 12v5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',refresh:'M20 7a9 9 0 0 0-15-1L3 8 M3 3v5h5 M4 17a9 9 0 0 0 15 1l2-2 M16 16h5v5',windows:'M3 5l8-1v7H3z M13 4l8-1v8h-8z M3 13h8v7l-8-1z M13 13h8v8l-8-1z',cpu:'M7 7h10v10H7z M10 10h4v4h-4z M9 3v4 M15 3v4 M9 17v4 M15 17v4 M3 9h4 M3 15h4 M17 9h4 M17 15h4',disk:'M4 6c0-2 16-2 16 0v12c0 2-16 2-16 0z M4 6c0 2 16 2 16 0 M4 12c0 2 16 2 16 0',network:'M12 3v6 M5 15v-3h14v3 M3 15h4v5H3z M10 9h4v4h-4z M17 15h4v5h-4z',ethernet:'M4 6h16v12H4z M8 18v-4 M11 18v-4 M13 18v-4 M16 18v-4 M9 6v3h6V6',wifi:'M2 9a15 15 0 0 1 20 0 M5 12.5a10 10 0 0 1 14 0 M8.5 16a5 5 0 0 1 7 0 M12 19.5v.5',bluetooth:'M7 7l10 10-5 4V3l5 4L7 17',firewall:'M3 5h18v14H3z M3 10h18 M3 14h18 M9 5v5 M15 10v4 M9 14v5',uac:'M12 3l8 3v6c0 5-8 9-8 9S4 17 4 12V6z M12 8v5 M12 16v.5',lock:'M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2',user:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 8 0 0 1 16 0v2',share:'M3 6h7l2 2h9v11H3z M12 12v4 M10 14h4',virus:'M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10 M12 2v5 M12 17v5 M2 12h5 M17 12h5 M5 5l3.5 3.5 M15.5 15.5L19 19 M19 5l-3.5 3.5 M8.5 15.5L5 19',users:'M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M2 20v-1a7 7 0 0 1 14 0v1 M16 4a3.5 3.5 0 0 1 0 7 M18 13a7 7 0 0 1 4 6v1'};
   const node=svg('svg',{viewBox:'0 0 24 24',width:20,height:20,'aria-hidden':'true',focusable:'false',class:'ov-icon'});
   node.append(svg('path',{d:paths[name]??paths.scope}));return node;
 }
@@ -244,12 +262,13 @@ function overviewTopbar() {
   const account=svg('svg',{viewBox:'0 0 24 24','aria-hidden':true});account.append(svg('path',{d:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2'}));
   return el('header',{class:'topbar'},el('div',{class:'topbar-inner'},
     el('a',{class:'brand',href:'/',onclick:e=>{e.preventDefault();nav('overview');},'aria-label':'Berga Sentinel, visão geral'},shield,el('strong',{},'Berga ',el('span',{},'Sentinel'))),
-    el('nav',{'aria-label':'Navegação principal'},Object.entries(views).filter(([id])=>id!=='session').map(([id,name])=>el('button',{type:'button',id:'nav-'+id,class:'nav-item '+(s.view===id?'active':''),'aria-current':s.view===id?'page':null,onclick:()=>nav(id)},name))),
+    el('nav',{'aria-label':'Navegação principal'},Object.entries(views).filter(([id])=>id!=='session').map(([id,name])=>el('button',{type:'button',id:'nav-'+id,class:'nav-item '+(s.view===id?'active':''),'aria-current':s.view===id?'page':null,onclick:()=>nav(id)},icon(navIcons[id]),el('span',{},name)))),
     el('div',{class:'account-controls'},matchMedia('(max-width:600px)').matches?overviewRefresh():null,
       el('button',{type:'button',class:'scope-button',id:'scope-toggle','aria-label':'Selecionar cliente autorizado','aria-expanded':String(s.scopeOpen),'aria-controls':'scope-menu',title:clientName(),onclick:()=>{s.scopeOpen=!s.scopeOpen;render();if(s.scopeOpen)document.getElementById('client')?.focus();}},icon('scope'),el('span',{},clientName()),el('span',{class:'chevron','aria-hidden':true},'⌄')),
       el('div',{class:'scope-menu',id:'scope-menu',hidden:!s.scopeOpen},el('label',{for:'client'},'Cliente autorizado'),el('select',{id:'client',onchange:e=>selectClient(e.target.value),'aria-label':'Cliente autorizado'},s.clients.map(c=>el('option',{value:c.client_id,selected:c.client_id===s.client},c.client_id))),el('p',{},'Somente clientes com permissões concedidas ao operador.')),
       el('button',{type:'button',class:'account-button',id:'nav-session','aria-label':'Clientes e sessão',title:'Clientes e sessão',onclick:()=>nav('session')},account))));
 }
+const navIcons={overview:'overview',devices:'devices',network:'network',security:'shield',history:'history'};
 const viewDescriptions={overview:'Postura de segurança e qualidade dos dados do cliente selecionado.',devices:'Computadores monitorados: Windows, hardware, discos e adaptadores de rede.',network:'Dispositivos encontrados pelo auditor de rede na última varredura enviada.',security:'Achados de configuração do Windows, fundamentados nas evidências coletadas.',history:'Linha do tempo das análises registradas de cada dispositivo.',session:'Sessão do operador, clientes autorizados e atualização automática.'};
 function overviewHeader(view='overview') {
   return [el('section',{class:'page-heading'},el('div',{},el('h1',{},views[view]),el('p',{class:'page-description'},viewDescriptions[view])),

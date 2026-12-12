@@ -5,14 +5,15 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
-- Visual novo do painel: tema claro com a mesma faixa azul-marinho, tintas e
-  cores de situação do relatório PDF, para o painel e o documento entregue ao
-  cliente parecerem um só produto. Cor de situação só aparece junto de uma
-  palavra (OK, Atenção, Alta...). Gravidade dos achados numa escala de um só tom
-  e estados das análises com cores de situação, conferidas pelo validador de
-  paleta (inclusive daltonismo). Textos sem rótulos em caixa alta, sem setas
-  decorativas e com linguagem mais simples ("Computadores", "Precisam de
-  atenção", "Revisar"). O CSS foi reescrito do zero, sem camadas antigas.
+- Visual novo do painel: tema escuro mais sóbrio, menu lateral com ícones e,
+  na visão geral, uma grade "Controles por computador" (cada computador numa
+  linha, cada controle do Windows numa coluna, OK, Atenção ou Não verificado),
+  com clique no nome para abrir a segurança daquele computador. Cor de situação
+  só aparece junto de uma marca ou palavra. Gravidade dos achados numa escala
+  de um só tom e estados das análises com cores de situação, conferidas pelo
+  validador de paleta (inclusive daltonismo). Textos sem rótulos em caixa
+  alta, sem setas decorativas e com linguagem mais simples ("Computadores",
+  "Precisam de atenção", "Revisar"). O CSS foi reescrito do zero.
 - Achados dos controles do agente 0.3.0: perfil do firewall que aceita entrada
   sem regra (Alta), nenhum antivírus ligado (Alta), antivírus com assinaturas
   desatualizadas (Média) e mais de uma conta administradora local ativa (Média),
