@@ -166,6 +166,13 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   pacote offline Ubuntu.
 
 ### Corrigido
+- Renovação do certificado do agente instalado pelo .msi: depois de instalar o
+  certificado, a cópia do pedido ficava em `C:\ProgramData\BergaSentinel\pedido`
+  e, 30 dias antes do vencimento, a tarefa a reaproveitava em vez de criar uma
+  chave nova; como a pasta de cadastro já tinha esse pedido em `processados`,
+  nada era enviado e o certificado vencia. Agora o pedido atendido é apagado e
+  a renovação gera chave e pedido novos (o log da tarefa diz "renovacao em
+  andamento").
 - Relatório PDF: a matriz de controles não quebra mais palavras no meio, o
   título dos achados não fica sozinho no fim da página, as evidências das
   regras aparecem em português ("desligado", "pendente") e a capa usa o
@@ -196,6 +203,10 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   msgpack 1.2.3, opentelemetry-api 1.45.2, platformdirs 4.12.2).
 
 ### Testado
+- Laboratório do .msi no CI (`tests/agent_msi_windows_lab.py`) cobre a
+  renovação de ponta a ponta: certificado com 20 dias, pedido com chave nova
+  enquanto o atual ainda envia, segundo lote instalado sozinho, servidor
+  aceitando a credencial nova e envio normal depois de desativar a antiga.
 - No Windows real: corte de energia em HDD e SSD sem perda de dados, kills
   forçados repetidos e reenvio depois de 90 s de backend fora do ar.
 - Servidor Ubuntu real com Keycloak, NGINX mTLS e CA de produção: envio real
