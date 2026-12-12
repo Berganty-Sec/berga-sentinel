@@ -245,6 +245,9 @@ function Install-SignedCertificate([string]$AgentId, $O, [string]$Current) {
  $installed = Get-InstalledCertificate $best[0].Thumbprint
  if (-not $installed) { throw 'Certificado instalado sem chave privada' }
  Write-Utf8 (Join-Path $AgentDir 'thumbprint.txt') $installed.Thumbprint
+ # The request is answered: drop it so the renewal 30 days before expiry makes a new key
+ # (a leftover copy would be found already processed and the renewal would never be sent).
+ foreach ($ext in '.csr', '.json') { Remove-Item -LiteralPath (Join-Path $RequestDir "$AgentId$ext") -ErrorAction SilentlyContinue }
  Write-Log ('certificado instalado ' + $installed.Thumbprint + ' valido ate ' + $installed.NotAfter.ToString('yyyy-MM-dd'))
  return $installed
 }
@@ -290,6 +293,7 @@ function Invoke-Agent {
  $cert = Get-InstalledCertificate $thumb
  $renew = (-not $cert) -or $cert.NotAfter -lt (Get-Date).AddDays(30)
  if ($renew) {
+  if ($cert) { Write-Log ('certificado vence em ' + $cert.NotAfter.ToString('yyyy-MM-dd') + ': renovacao em andamento') }
   $csr = Join-Path $RequestDir "$agentId.csr"
   if ((Test-Path -LiteralPath $csr) -and $cert -and (Get-Item -LiteralPath $csr).LastWriteTime -lt $cert.NotBefore) { Remove-Item -LiteralPath $csr }
   if (-not (Test-Path -LiteralPath $csr)) { New-CertificateRequest $agentId $O $endpointId }

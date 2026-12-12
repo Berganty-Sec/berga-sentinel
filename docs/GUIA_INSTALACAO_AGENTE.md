@@ -135,13 +135,22 @@ O estado mostra se a configuração existe, o `agent_id`, se há pedido pendente
 o thumbprint do certificado e a tarefa (usuário `SYSTEM`). Para rodar na hora,
 sem esperar os 15 minutos: `Start-ScheduledTask -TaskName "Berga Sentinel"`.
 
-## Renovação do certificado **(não homologado)**
+## Renovação do certificado
 
 Os certificados valem até 397 dias. A partir de 30 dias antes do vencimento a
-tarefa gera sozinha um pedido novo na pasta `pedidos`. Assine e registre esse
-lote como nos passos 2 e 3: o certificado novo entra ao lado do antigo, e o
-agente troca para ele sozinho. Depois desative o antigo com
-`registry --apply disable --fingerprint SHA256_ANTIGO`.
+tarefa gera sozinha uma chave nova e um pedido novo na pasta `pedidos` (o log
+mostra `renovacao em andamento`); enquanto isso o agente continua enviando com
+o certificado atual. Assine e registre esse lote como nos passos 2 e 3, numa
+pasta de lote nova (por exemplo `assinados\lote-2`): o servidor passa a
+aceitar os dois certificados e o agente troca para o novo sozinho na execução
+seguinte. Confira com `registry list` que o agente tem duas credenciais e,
+depois que o painel mostrar coletas novas, desative a antiga com
+`registry --apply disable --fingerprint SHA256_ANTIGO` (o SHA-256 antigo está
+no `enrollment.json` do lote anterior).
+
+Esse fluxo é testado a cada mudança no laboratório do .msi no CI
+(`tests/agent_msi_windows_lab.py`), com o .msi real, a tarefa como SYSTEM e
+envio por mTLS.
 
 ## Entrega manual (sem pasta de cadastro)
 

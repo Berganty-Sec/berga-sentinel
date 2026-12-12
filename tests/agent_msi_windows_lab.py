@@ -9,8 +9,10 @@ property aborts the installation without leaving anything; the task is registere
 SYSTEM; the first run leaves a CNG certificate request in the enrollment folder;
 `production_ca sign-agents --requests-dir` and `registry register-signed` enroll it;
 the next run installs the mTLS CA and the certificate, collects, and delivers a snapshot
-over mTLS to the real ingestion app; uninstalling removes the task and the program files
-and keeps the identity in ProgramData.
+over mTLS to the real ingestion app; inside the 30-day renewal window the task publishes a
+request with a new key while still delivering with the current certificate, a second signed
+batch is installed by itself, the server accepts the new credential and the old one can be
+disabled; uninstalling removes the task and the program files and keeps the identity in ProgramData.
 """
 import argparse
 import asyncio
@@ -19,6 +21,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -80,8 +83,10 @@ def msiexec(*args):
     return code
 
 
-def run_task():
+def run_task(new_collection=False):
     print(time.strftime('%H:%M:%S'), 'running the scheduled task', flush=True)
+    if new_collection:  # the agent collects once per 15-minute slot; forget the slot to collect now
+        (DATA / 'agente/control/schedule.json').unlink(missing_ok=True)
     before = powershell("(Get-ScheduledTaskInfo -TaskName 'Berga Sentinel').LastRunTime.Ticks")
     powershell("Start-ScheduledTask -TaskName 'Berga Sentinel'")
     deadline = time.monotonic() + 600
@@ -93,6 +98,24 @@ def run_task():
         if info['state'] == 'Ready' and info['ticks'] != before and info['result'] != 0x41301:  # 0x41301: still running
             return info['result']
     raise AssertionError('Scheduled task did not finish in 10 minutes: %s\n%s' % (info, log_text()))
+
+
+def deliveries(backend):
+    return backend.responses.count(('/v1/snapshots', 201))
+
+
+def sign_batch(ca_dir, share, batch, *extra):
+    from berga_sentinel.backend import production_ca
+    with patch('getpass.getpass', return_value=PASSWORD):
+        production_ca.main(['sign-agents', '--ca-dir', str(ca_dir), '--requests-dir', str(share / 'pedidos'),
+                            '--output', str(share / 'assinados' / batch), *extra])
+
+
+def register_batch(backend, share, batch):
+    from berga_sentinel.backend import registry
+    argv = ['registry', '--database', str(backend.database), '--apply', 'register-signed', '--signed-dir', str(share / 'assinados' / batch)]
+    with patch.object(sys, 'argv', argv), patch('builtins.input', return_value='APPLY REGISTRY'):
+        registry.main()
 
 
 def log_text():
@@ -268,13 +291,10 @@ def main():
     check('request_not_duplicated', result == 0 and len(list((share / 'pedidos').glob('*.json'))) == 1)
 
     # 6. Offline CA signs the folder; the server registers the signed folder.
-    with patch('getpass.getpass', return_value=PASSWORD):
-        production_ca.main(['sign-agents', '--ca-dir', str(ca_dir), '--requests-dir', str(share / 'pedidos'),
-                            '--output', str(share / 'assinados' / 'lote-1')])
+    # 20 days: already inside the 30-day renewal window, so step 8 can prove the renewal.
+    sign_batch(ca_dir, share, 'lote-1', '--days', '20')
     backend = Backend(work, ca_dir)
-    argv = ['registry', '--database', str(backend.database), '--apply', 'register-signed', '--signed-dir', str(share / 'assinados' / 'lote-1')]
-    with patch.object(sys, 'argv', argv), patch('builtins.input', return_value='APPLY REGISTRY'):
-        registry.main()
+    register_batch(backend, share, 'lote-1')
     hosts = SYSTEMROOT / 'System32/drivers/etc/hosts'
     original_hosts = hosts.read_bytes()
     hosts.write_bytes(original_hosts + ('\r\n127.0.0.1 %s\r\n' % HOST).encode('ascii'))
@@ -296,15 +316,54 @@ def main():
         check('mtls_ca_trusted_by_computer', powershell(
             "[bool](Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object { ([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData) | ForEach-Object { $_.ToString('x2') }) -join '' -eq '%s' })" % ca_sha) == 'True')
         check('snapshot_delivered_over_mtls', result == 0 and ('/v1/snapshots', 201) in backend.responses, (result, backend.responses, log))
-        import sqlite3
         with sqlite3.connect(backend.database) as db:
             stored = db.execute('SELECT count(*) FROM authenticated_snapshots').fetchone()[0]
         check('snapshot_stored_for_the_enrolled_agent', stored >= 1, stored)
+
+        # 8. Renewal. The certificate ends in 20 days: the next run creates a new CNG key and
+        # publishes its request, and still delivers with the current certificate meanwhile.
+        old = enrollment[0]
+        pending = share / 'pedidos' / (agent_id + '.csr')
+        delivered = deliveries(backend)
+        result = run_task(new_collection=True)
+        log = log_text()
+        check('renewal_request_published', result == 0 and pending.is_file() and (share / 'pedidos' / (agent_id + '.json')).is_file(), log)
+        renewal_key = x509.load_pem_x509_csr(pending.read_bytes()).public_key().public_numbers()
+        old_key = x509.load_pem_x509_certificate((share / 'assinados/lote-1' / (agent_id + '.pem')).read_bytes()).public_key().public_numbers()
+        check('renewal_uses_a_new_key', renewal_key != old_key)
+        check('current_certificate_still_delivers', deliveries(backend) > delivered, (backend.responses, log))
+        result = run_task()
+        check('renewal_request_not_duplicated', result == 0 and len(list((share / 'pedidos').glob('*.json'))) == 1, log_text())
+
+        sign_batch(ca_dir, share, 'lote-2')
+        register_batch(backend, share, 'lote-2')
+        new = json.loads((share / 'assinados/lote-2/enrollment.json').read_text())[0]
+        with sqlite3.connect(backend.database) as db:
+            credentials = {row[0] for row in db.execute('SELECT fingerprint FROM credentials WHERE agent_id=? AND enabled=1', (agent_id,))}
+        check('both_credentials_valid_during_switch', credentials == {old['fingerprint'], new['fingerprint']}, credentials)
+        delivered = deliveries(backend)
+        result = run_task(new_collection=True)
+        log = log_text()
+        thumbprint = (DATA / 'agente/thumbprint.txt').read_text(encoding='utf-8-sig').strip()
+        check('renewed_certificate_installed', thumbprint.lower() == new['thumbprint'], (thumbprint, log))
+        check('renewed_certificate_delivers', result == 0 and deliveries(backend) > delivered, (result, backend.responses, log))
+        with sqlite3.connect(backend.database) as db:
+            last = db.execute('SELECT credential FROM authenticated_snapshots ORDER BY received_at DESC LIMIT 1').fetchone()[0]
+        check('server_saw_the_new_credential', last == new['fingerprint'], last)
+        check('local_request_cleared', not (DATA / 'pedido' / (agent_id + '.csr')).exists())
+
+        argv = ['registry', '--database', str(backend.database), '--apply', 'disable', '--fingerprint', old['fingerprint']]
+        with patch.object(sys, 'argv', argv), patch('builtins.input', return_value='APPLY REGISTRY'):
+            registry.main()
+        delivered = deliveries(backend)
+        result = run_task(new_collection=True)
+        check('delivers_after_old_credential_disabled', result == 0 and deliveries(backend) > delivered, (result, backend.responses, log_text()))
+        check('no_new_request_after_renewal', not list((share / 'pedidos').glob('*.json')), log_text())
     finally:
         hosts.write_bytes(original_hosts)
         backend.close()
 
-    # 8. Uninstall: task and program gone, identity kept for a reinstall.
+    # 9. Uninstall: task and program gone, identity kept for a reinstall.
     code = msiexec('/x', str(msi), '/qn', '/l*v', str(work / 'uninstall.log'))
     check('msi_uninstalls', code == 0, code)
     powershell("if (Get-ScheduledTask -TaskName 'Berga Sentinel' -ErrorAction SilentlyContinue) { exit 9 }")

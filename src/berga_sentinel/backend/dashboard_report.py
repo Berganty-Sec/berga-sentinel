@@ -796,11 +796,15 @@ def render_report(data, *, company, tz, generated):
     story.append(table(facts, [38, 140], header=False, styles=[('BACKGROUND', (0, 0), (0, -1), zebra)]))
     story.append(Spacer(1, 10 * mm))
 
-    def kpi(number, caption, color):
+    def kpi(number, captions, color):
+        caption = captions[0] if number == 1 else captions[1]  # "1 computador", "0 computadores"
         return [Paragraph(f'<font color="{color}">{escape(js_text(number))}</font>', kpi_number), p(caption, small_muted)]
-    kpis = Table([[kpi(len(rows), 'computadores', '#10243a'), kpi(total_ok, 'verificações OK', '#1b6b43'),
-                   kpi(total_alert, 'pontos de atenção', '#a3400f'), kpi(len(findings), 'achados das regras', '#10243a'),
-                   kpi(presence.get('online', 0) if network else '—', 'dispositivos online na rede', '#10243a')]],
+    kpis = Table([[kpi(len(rows), ('computador', 'computadores'), '#10243a'),
+                   kpi(total_ok, ('verificação OK', 'verificações OK'), '#1b6b43'),
+                   kpi(total_alert, ('ponto de atenção', 'pontos de atenção'), '#a3400f'),
+                   kpi(len(findings), ('achado das regras', 'achados das regras'), '#10243a'),
+                   kpi(presence.get('online', 0) if network else '—',
+                       ('dispositivo online na rede', 'dispositivos online na rede'), '#10243a')]],
                  colWidths=[35.6 * mm] * 5)
     kpis.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), 0.5, line), ('INNERGRID', (0, 0), (-1, -1), 0.5, line),
                               ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('TOPPADDING', (0, 0), (-1, -1), 7),
