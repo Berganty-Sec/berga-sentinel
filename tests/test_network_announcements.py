@@ -75,10 +75,23 @@ class AnnouncementParserTests(unittest.TestCase):
         self.assertEqual(parse_mdns_announcement(b"\x00\x00\x84\x00\x00\x00\x00\x05\x00\x00\x00\x00\xff"), [])
         self.assertEqual(parse_mdns_announcement(b""), [])
 
-    def test_browse_query_asks_printer_services_with_unicast_bit(self):
+    def test_browse_query_asks_printer_services_with_and_without_unicast_bit(self):
         packet = mdns_browse_query()
         self.assertEqual(struct.unpack(">H", packet[4:6])[0], len(scanner.MDNS_BROWSE))
         self.assertIn(_name("_ipp._tcp.local") + b"\x00\x0c\x80\x01", packet)
+        self.assertIn(_name("_ipp._tcp.local") + b"\x00\x0c\x00\x01", mdns_browse_query(False))
+
+    def test_reverse_name_only_counts_when_the_device_speaks_about_itself(self):
+        packets = scanner.mdns_reverse_queries([f"192.168.1.{i}" for i in range(1, 15)])
+        self.assertEqual([struct.unpack(">H", p[4:6])[0] for p in packets], [12, 2])
+        self.assertIn(_name("14.1.168.192.in-addr.arpa") + b"\x00\x0c\x00\x01", packets[1])
+        answer = _record("102.1.168.192.in-addr.arpa", 12, _name("Android_RY8OTIXT.local"))
+        reply = struct.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 0) + answer
+        self.assertEqual(parse_mdns_announcement(reply, "192.168.1.102"),
+                         [("announce.mdns.name", "Android_RY8OTIXT")])
+        self.assertEqual(parse_mdns_announcement(reply, "192.168.1.50"), [])  # outro aparelho repetindo cache
+        self.assertEqual(parse_announcement("mDNS", 5353, reply, "192.168.1.102"),
+                         [("announce.mdns.name", "Android_RY8OTIXT")])
 
     def test_ssdp_router_reply_and_windows_browser_search(self):
         router = parse_ssdp_announcement(ROUTER_SSDP)
@@ -151,7 +164,8 @@ class ListenerTests(unittest.TestCase):
         with patch("berga_sentinel.scanner._open_listener", side_effect=lambda port, group, local: listeners.get(port)), \
              patch("berga_sentinel.scanner.socket.socket", return_value=asker), \
              patch("select.select", side_effect=fake_select):
-            heard = listen_for_announcements(network, "192.168.1.100", 0.3, rounds=1)
+            heard = listen_for_announcements(network, "192.168.1.100", 0.3, rounds=1,
+                                             reverse_targets=["192.168.1.1", "192.168.1.100", "10.0.0.1"])
         self.assertEqual(set(heard), {"192.168.1.1", "192.168.1.50"})  # nem o próprio PC nem fora do escopo
         self.assertIn(("announce.mdns.service", "_ipp._tcp"), heard["192.168.1.50"])
         self.assertEqual(asker.bound, ("192.168.1.100", 0))
@@ -159,6 +173,10 @@ class ListenerTests(unittest.TestCase):
                        scanner.socket.inet_aton("192.168.1.100")), asker.options)
         self.assertEqual({target for _, target in asker.sent},
                          {("224.0.0.251", 5353), ("239.255.255.250", 1900), ("239.255.255.250", 3702)})
+        reverse = [data for data, _ in asker.sent if b"in-addr" in data]
+        self.assertEqual(len(reverse), 1)  # só o .1: nem o próprio PC nem fora do escopo
+        self.assertIn(_name("1.1.168.192.in-addr.arpa"), reverse[0])
+        self.assertNotIn(b"100\x01" + b"1\x03168", reverse[0])
         self.assertTrue(ssdp.closed and mdns.closed and asker.closed)
 
     def test_listener_stops_on_cancel(self):
@@ -201,7 +219,12 @@ class ListenerTests(unittest.TestCase):
         self.assertEqual((calls[0].target, calls[0].path), (("192.168.1.1", 49153), ("GET", "/gatedesc.xml")))
         self.assertIn(("announce.upnp.friendlyname", "Roteador Sala"), found)
         self.assertIn(("announce.upnp.modelname", "G-1425G-A"), found)
-        self.assertEqual(announced_name(found), ("Roteador Sala", "UPnP"))
+        # Fabricante + modelo vence o nome amigável (genérico em roteador de operadora).
+        self.assertEqual(announced_name(found), ("Nokia G-1425G-A", "UPnP"))
+        self.assertEqual(announced_name([("announce.upnp.friendlyname", "Sala")]), ("Sala", "UPnP"))
+        self.assertEqual(announced_name([("announce.upnp.manufacturer", "HP"),
+                                         ("announce.upnp.modelname", "HP LaserJet M404")]),
+                         ("HP LaserJet M404", "UPnP"))
 
 
 class ScanIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -225,6 +248,7 @@ class ScanIntegrationTests(unittest.IsolatedAsyncioTestCase):
             snapshot = await _scan_async(profile.network, network_profile=profile)
         self.assertEqual(listen.call_args.args[1], "192.168.1.100")
         self.assertEqual(listen.call_args.args[2], 45.0)
+        self.assertEqual(listen.call_args.args[5], ["192.168.1.1", "192.168.1.3", "192.168.1.5"])
         self.assertEqual(snapshot.observations[3].discovery_methods, [])  # .4 nada disse nem respondeu
         result = build_inventory(snapshot)
         with patch("berga_sentinel.evidence.collect_service_fingerprints", return_value=None):

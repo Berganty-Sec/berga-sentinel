@@ -290,10 +290,26 @@ def _short(text: str) -> str:
     return text[:MAX_ANNOUNCEMENT_TEXT]
 
 
-def mdns_browse_query() -> bytes:
-    """Pergunta PTR com bit QU (resposta unicast) pelos tipos de serviço usuais."""
+def mdns_browse_query(unicast: bool = True) -> bytes:
+    """Pergunta PTR pelos tipos de serviço usuais; com bit QU a resposta vem unicast.
+
+    Celulares Android costumam ignorar o QU vindo de porta efêmera e responder só
+    em multicast (visto no PC do dono), por isso cada rodada manda as duas formas.
+    """
+    qclass = b"\x80\x01" if unicast else b"\x00\x01"
     return (b"\x00\x00\x00\x00" + len(MDNS_BROWSE).to_bytes(2, "big") + b"\x00\x00\x00\x00\x00\x00"
-            + b"".join(_dns_name(name) + b"\x00\x0c\x80\x01" for name in MDNS_BROWSE))
+            + b"".join(_dns_name(name) + b"\x00\x0c" + qclass for name in MDNS_BROWSE))
+
+
+def mdns_reverse_queries(ips: list[str], per_packet: int = 12) -> list[bytes]:
+    """Perguntas PTR reversas em multicast (QM) para os IPs já vistos no ARP."""
+    packets = []
+    for start in range(0, len(ips), per_packet):
+        batch = ips[start:start + per_packet]
+        packets.append(b"\x00\x00\x00\x00" + len(batch).to_bytes(2, "big") + b"\x00\x00\x00\x00\x00\x00"
+                       + b"".join(_dns_name(".".join(reversed(ip.split("."))) + ".in-addr.arpa")
+                                  + b"\x00\x0c\x00\x01" for ip in batch))
+    return packets
 
 
 def wsd_probe(message_id: str) -> bytes:
@@ -307,7 +323,7 @@ def wsd_probe(message_id: str) -> bytes:
             '<soap:Body><wsd:Probe/></soap:Body></soap:Envelope>').encode("ascii")
 
 
-def parse_mdns_announcement(data: bytes) -> list[tuple[str, str]]:
+def parse_mdns_announcement(data: bytes, source: str | None = None) -> list[tuple[str, str]]:
     """Serviços (PTR), nome do aparelho (A) e modelo (TXT ty/product/usb_MDL) de uma resposta mDNS.
 
     De uma pergunta mDNS guarda só os tipos de serviço procurados (announce.mdns.query).
@@ -337,6 +353,11 @@ def parse_mdns_announcement(data: bytes) -> list[tuple[str, str]]:
             rdata = data[offset:offset + length]
             if record_type == 0x0C:
                 target, _ = _read_dns_name(data, offset)
+                # Nome reverso só vale quando o próprio aparelho fala de si mesmo.
+                if source and owner.lower() == ".".join(reversed(source.split("."))) + ".in-addr.arpa":
+                    name = _clean_local_name(target)
+                    if name and ("announce.mdns.name", name) not in found:
+                        found.append(("announce.mdns.name", name))
                 service = re.search(r"(_[\w-]+\._(?:tcp|udp))\.local$", owner.lower())
                 if service and service.group(1) != "_services._dns-sd._udp":
                     found.append(("announce.mdns.service", service.group(1)))
@@ -414,9 +435,9 @@ def parse_netbios_announcement(data: bytes, port: int) -> list[tuple[str, str]]:
     return [("netbios.announcement", name)] if name else []
 
 
-def parse_announcement(protocol: str, port: int, data: bytes) -> list[tuple[str, str]]:
+def parse_announcement(protocol: str, port: int, data: bytes, source: str | None = None) -> list[tuple[str, str]]:
     if protocol == "mDNS":
-        return parse_mdns_announcement(data)
+        return parse_mdns_announcement(data, source)
     if protocol == "SSDP":
         return parse_ssdp_announcement(data)
     if protocol == "WSD":
@@ -430,7 +451,7 @@ def parse_announcement(protocol: str, port: int, data: bytes) -> list[tuple[str,
         return parse_ssdp_announcement(data)
     if b"discovery" in data[:2048]:
         return parse_wsd_announcement(data)
-    return parse_mdns_announcement(data)
+    return parse_mdns_announcement(data, source)
 
 
 def _open_listener(port: int, group: str | None, local_ipv4: str) -> socket.socket | None:
@@ -450,10 +471,12 @@ def _open_listener(port: int, group: str | None, local_ipv4: str) -> socket.sock
         return None
 
 
-def _send_discovery_questions(sock: socket.socket) -> None:
+def _send_discovery_questions(sock: socket.socket, reverse_targets: list[str] = ()) -> None:
     import uuid
-    for packet, target in ((mdns_browse_query(), (MDNS_GROUP, MDNS_PORT)), (SSDP_SEARCH, (SSDP_GROUP, 1900)),
-                           (wsd_probe(str(uuid.uuid4())), (SSDP_GROUP, 3702))):
+    questions = [(mdns_browse_query(True), (MDNS_GROUP, MDNS_PORT)), (mdns_browse_query(False), (MDNS_GROUP, MDNS_PORT)),
+                 (SSDP_SEARCH, (SSDP_GROUP, 1900)), (wsd_probe(str(uuid.uuid4())), (SSDP_GROUP, 3702))]
+    questions += [(packet, (MDNS_GROUP, MDNS_PORT)) for packet in mdns_reverse_queries(list(reverse_targets))]
+    for packet, target in questions:
         try:
             sock.sendto(packet, target)
         except OSError as exc:
@@ -462,8 +485,13 @@ def _send_discovery_questions(sock: socket.socket) -> None:
 
 def listen_for_announcements(network: ipaddress.IPv4Network, local_ipv4: str, duration: float,
                              cancel_event: threading.Event | None = None,
-                             rounds: int = 3) -> dict[str, list[tuple[str, str]]]:
-    """Escuta anúncios por `duration` segundos e devolve, por IP do escopo, o que cada aparelho disse."""
+                             rounds: int = 3, reverse_targets: list[str] = ()) -> dict[str, list[tuple[str, str]]]:
+    """Escuta anúncios por `duration` segundos e devolve, por IP do escopo, o que cada aparelho disse.
+
+    `reverse_targets`: IPs já vistos (ARP) cujo nome é perguntado por PTR reversa em multicast.
+    """
+    reverse_targets = [ip for ip in reverse_targets if ip != local_ipv4
+                       and ipaddress.IPv4Address(ip) in network][:MAX_ADDRESSES]
     import select
     import time
     heard: dict[str, list[tuple[str, str]]] = {}
@@ -491,7 +519,7 @@ def listen_for_announcements(network: ipaddress.IPv4Network, local_ipv4: str, du
         while time.monotonic() < deadline and not (cancel_event and cancel_event.is_set()):
             if asker and question_times and time.monotonic() >= question_times[0]:
                 question_times.pop(0)
-                _send_discovery_questions(asker)
+                _send_discovery_questions(asker, reverse_targets)
             ready, _, _ = select.select(list(sockets), [], [], 0.5) if sockets else ([], [], [])
             if not sockets:
                 time.sleep(0.5)
@@ -508,7 +536,7 @@ def listen_for_announcements(network: ipaddress.IPv4Network, local_ipv4: str, du
                     continue
                 protocol, port = sockets[sock]
                 items = heard.setdefault(source, [])
-                for item in parse_announcement(protocol, port, data):
+                for item in parse_announcement(protocol, port, data, source):
                     if item not in items and len(items) < MAX_ANNOUNCEMENTS_PER_HOST:
                         items.append(item)
     finally:
@@ -544,12 +572,22 @@ def fetch_upnp_description(ip: str, location: str, timeout: float = 2.0) -> list
 
 
 def announced_name(items: list[tuple[str, str]]) -> tuple[str, str] | None:
-    """Melhor nome anunciado: NetBIOS, depois mDNS, depois nome amigável UPnP."""
-    for kind, source in (("netbios.announcement", "NetBIOS"), ("announce.mdns.name", "mDNS"),
-                         ("announce.upnp.friendlyname", "UPnP")):
-        for item_kind, value in items:
-            if item_kind == kind and value:
-                return value, source
+    """Melhor nome anunciado: NetBIOS, mDNS, depois UPnP (fabricante + modelo vence o nome amigável,
+    que em roteador de operadora costuma ser genérico como "Internet Home Gateway Device")."""
+    values = {}
+    for kind, value in items:
+        values.setdefault(kind, value)
+    for kind, source in (("netbios.announcement", "NetBIOS"), ("announce.mdns.name", "mDNS")):
+        if values.get(kind):
+            return values[kind], source
+    model = values.get("announce.upnp.modelname", "")
+    maker = values.get("announce.upnp.manufacturer", "")
+    if model:
+        first = maker.split()[0] if maker.split() else ""
+        name = model if not first or first.lower() in model.lower() else f"{first} {model}"
+        return _short(name), "UPnP"
+    if values.get("announce.upnp.friendlyname"):
+        return values["announce.upnp.friendlyname"], "UPnP"
     return None
 
 async def _probe_host(ip: str, global_limit: asyncio.Semaphore, ping_limit: asyncio.Semaphore,
@@ -672,7 +710,8 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
                  scan_config.passive_listen_seconds)
         listener = asyncio.create_task(asyncio.to_thread(
             listen_for_announcements, network, network_profile.ipv4,
-            float(scan_config.passive_listen_seconds), cancel_event))
+            float(scan_config.passive_listen_seconds), cancel_event, 3,
+            sorted(initial_neighbors, key=ipaddress.IPv4Address)))
     global_limit = asyncio.Semaphore(scan_config.tcp_workers)
     ping_limit = asyncio.Semaphore(scan_config.icmp_workers)
     done = 0
