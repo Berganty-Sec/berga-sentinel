@@ -452,6 +452,11 @@ de varreduras de rede (só acrescenta; nada existente muda) e o NGINX precisa
 ganhar a rota nova: gere de novo `/etc/nginx/conf.d/berga-sentinel.conf` como na
 seção 6 e rode `sudo nginx -t && sudo systemctl reload nginx`. Sem isso o envio
 do auditor recebe 404 e o resto continua funcionando.
+Ao atualizar de uma versão sem o histórico de dispositivos da rede, o
+`install.py update` cria as tabelas `network_assets` e `network_events` (só
+acrescenta) e reconstrói o histórico a partir das varreduras já guardadas; a
+rota do NGINX não muda. A primeira varredura guardada é a linha de base e não
+gera eventos de "aparelho novo".
 O script `deploy/atualizar-para-rede.sh` faz essa atualização inteira (backup
 do banco e do NGINX, `install.py update`, rota nova copiada do bloco de
 `/v1/snapshots`, `nginx -t` com volta automática) e desfaz com `--desfazer`.

@@ -1,6 +1,6 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> Versão 1.4 (dezembro de 2026; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
+> Versão 1.5 (dezembro de 2026; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
 > usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
@@ -70,7 +70,11 @@ altera nada neles. Esses dados ficam no computador da equipe de TI, nos
 relatórios internos e[, com o envio ao servidor ligado,] no servidor do
 Sentinel da Empresa, visíveis só à equipe de TI autorizada no painel e
 apagados pelo mesmo prazo de retenção abaixo (a varredura mais recente fica
-até ser substituída). Se a Empresa oferece Wi-Fi a visitantes, este aviso
+até ser substituída). O servidor também guarda, para cada dispositivo, quando
+ele foi visto pela primeira e pela última vez, e uma lista das mudanças
+observadas (aparelho novo, voltou ou saiu da rede, troca de IP ou de nome,
+porta aberta ou fechada); um dispositivo que não aparece mais é apagado pelo
+mesmo prazo. Se a Empresa oferece Wi-Fi a visitantes, este aviso
 também é mostrado a eles.]
 
 ## O que NÃO é coletado

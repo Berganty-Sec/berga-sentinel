@@ -330,7 +330,8 @@ class DashboardNetworkTests(unittest.IsolatedAsyncioTestCase):
                          (latest['scan_id'], 3, 2, '192.168.0.0/24', '192.168.0.1', self.principal.endpoint_id, 2))
         self.assertEqual([d['ip'] for d in body['items']], ['192.168.0.1', '192.168.0.10'])
         self.assertEqual(body['items'][0], {**latest['devices'][0], 'presence': 'online',
-                                            'last_seen_at': latest['completed_at']})
+                                            'last_seen_at': latest['completed_at'],
+                                            'first_seen_at': '2026-12-09T20:01:30+00:00'})
         following = await self.client.get(self.url, headers=self.headers, params={'cursor': body['page']['next_cursor']})
         self.assertEqual([d['ip'] for d in following.json()['items']], ['192.168.0.23'])
         self.assertIsNone(following.json()['page']['next_cursor'])
@@ -380,8 +381,9 @@ class DashboardNetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((by_ip['192.168.0.23']['presence'], by_ip['192.168.0.23']['last_seen_at']),
                          ('no_response', None))  # never answered: no last-seen
         meta = body['metadata']
-        self.assertEqual((meta['presence_counts'], meta['history']['scans_compared'], meta['listed_count']),
-                         ({'online': 1, 'no_response': 2, 'offline': 1}, 1, 4))
+        self.assertEqual((meta['presence_counts'], meta['history']['source'], meta['listed_count']),
+                         ({'online': 1, 'no_response': 2, 'offline': 1}, 'assets', 4))
+        self.assertEqual(by_ip['192.168.0.114']['first_seen_at'], '2026-12-09T19:00:00+00:00')
         # A device that changed IP is matched by MAC, not listed twice.
         third = audit(audit_id='aaaaaaaaaaa4', started_at='2026-12-09T18:00:00+00:00', completed_at='2026-12-09T21:00:00+00:00')
         third['devices'].append(json.loads(json.dumps(asdict(Device(

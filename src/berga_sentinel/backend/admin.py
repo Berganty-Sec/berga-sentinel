@@ -101,12 +101,20 @@ def purge_expired(repository,retention_days=DEFAULT_RETENTION_DAYS,*,now=None,ap
         network_where=('''FROM network_scans s WHERE s.received_at<? AND s.scan_id!=(SELECT n.scan_id FROM network_scans n
             WHERE n.client_id=s.client_id ORDER BY n.received_at DESC,n.scan_id DESC LIMIT 1)''')
         network=db.execute('SELECT count(*) '+network_where,(cutoff,)).fetchone()[0] if 'network_scans' in tables else 0
+        # Asset history: events older than the cutoff, and devices not seen since it.
+        network_events=db.execute('SELECT count(*) FROM network_events WHERE occurred_at<?',(cutoff,)).fetchone()[0] if 'network_events' in tables else 0
+        asset_where="FROM network_assets WHERE COALESCE(last_seen_at,first_seen_at)<?"
+        network_assets=db.execute('SELECT count(*) '+asset_where,(cutoff,)).fetchone()[0] if 'network_assets' in tables else 0
         if apply:
             for key in keys:
                 for name in deleted:
                     deleted[name]+=db.execute(f'DELETE FROM "{name}" WHERE client_id=? AND agent_id=? AND snapshot_id=?',key).rowcount
             if network:
                 deleted['network_scans']=db.execute('DELETE FROM network_scans WHERE rowid IN (SELECT s.rowid '+network_where+')',(cutoff,)).rowcount
+            if network_events:
+                deleted['network_events']=db.execute('DELETE FROM network_events WHERE occurred_at<?',(cutoff,)).rowcount
+            if network_assets:
+                deleted['network_assets']=db.execute('DELETE '+asset_where,(cutoff,)).rowcount
             if legacy:
                 legacy=db.execute('''DELETE FROM snapshots WHERE received_at<? AND snapshot_id!=(
                     SELECT n.snapshot_id FROM snapshots n WHERE n.agent_id=snapshots.agent_id
@@ -115,7 +123,7 @@ def purge_expired(repository,retention_days=DEFAULT_RETENTION_DAYS,*,now=None,ap
         else:
             db.rollback()
     return {'retention_days':days,'cutoff':cutoff,'snapshots':len(keys),'legacy_snapshots':legacy,'network_scans':network,
-            'more_pending':len(keys)==limit,'changes_applied':apply,'deleted_rows':deleted if apply else None}
+            'network_events':network_events,'network_assets':network_assets,'more_pending':len(keys)==limit,'changes_applied':apply,'deleted_rows':deleted if apply else None}
 
 # --- Erasure of an endpoint's data -------------------------------------------
 ERASURE_SCHEMA='sentinel-endpoint-erasure.v1'
@@ -181,7 +189,7 @@ def erase_endpoints(repository,client_id,endpoint_id=None,*,apply=False,audit_lo
                 'SELECT 1 FROM worker_tasks WHERE client_id=? AND agent_id=? AND state IN (?,?) LIMIT 1',
                 (client_id,a['agent_id'],*_ACTIVE_TASK_STATES)).fetchone() for a in agents):
             raise ErasureRefused('worker_busy')
-        scoped=[n for n in (*_SNAPSHOT_CHILDREN,'authenticated_snapshots','network_scans') if n in tables]
+        scoped=[n for n in (*_SNAPSHOT_CHILDREN,'authenticated_snapshots','network_scans','network_events','network_assets') if n in tables]
         plan={n:0 for n in (*scoped,*(('snapshots',) if 'snapshots' in tables else ()),'credentials','agents')}
         for a in agents:
             for name in scoped:

@@ -1,6 +1,6 @@
 # Acordo de Tratamento de Dados Pessoais (Anexo à Licença) — Berga Sentinel
 
-> Versão 1.4 (dezembro de 2026; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
+> Versão 1.5 (dezembro de 2026; 1.5 inclui o histórico de cada dispositivo da rede e das mudanças observadas; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). Aplica-se somente quando o Licenciante hospeda ou
 > opera o servidor do Sentinel, ou acessa os dados do Cliente para suporte
@@ -111,7 +111,11 @@ ativo, para o painel mostrar o estado atual. Quando um Endpoint é desativado ou
 o Cliente pede a eliminação, o Operador elimina todos os dados desse Endpoint,
 inclusive o último snapshot, em até [30] dias. As varreduras de rede seguem o
 mesmo prazo, guardando a mais recente de cada Cliente e no máximo 100 por
-Cliente; elas são eliminadas junto com o Endpoint que as enviou.
+Cliente; elas são eliminadas junto com o Endpoint que as enviou. O histórico
+de cada dispositivo da rede (primeira e última vez visto, IPs e nomes
+recentes, portas) e a lista de mudanças observadas seguem o mesmo prazo,
+contado da última vez que o dispositivo foi visto ou da data da mudança, e
+são eliminados junto com o Endpoint que enviou as varreduras.
 
 5.2. Backups seguem o mesmo prazo, mais no máximo [30] dias de rotação.
 
