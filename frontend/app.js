@@ -108,12 +108,12 @@ function selectClient(value) {
   document.getElementById('scope-toggle')?.focus();
 }
 function selectDetail(value,view=s.view) {
-  s.detail=value;s.view=view;s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart();
+  s.detail=value;s.view=view;s.drawerOpen=!!value&&view==='devices';s.analysisCursor=null;s.inventory=null;s.analyses=null;s.currentDetail=null;restart();
   // The profile opens above the list: bring it into view instead of leaving it off-screen.
   if(value&&view==='devices')document.getElementById('device-profile')?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
   else window.scrollTo(0,0);
 }
-function nav(view) { s.view=view; render(); }
+function nav(view) { s.view=view;s.drawerOpen=false; render(); }
 const card=(title,body)=>el('section',{class:'card'},el('h2',{},title),body);
 function table(headers,rows) { for(const row of rows)for(const [index,cell] of [...row.children].entries())cell.dataset.label=headers[index]??''; return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
 function timestamps(meta,analysis) {
@@ -310,7 +310,7 @@ function devices() {
     el('div',{},el('strong',{id:'contact-on-schedule'},contact?`${contact.onSchedule} / ${contact.enabled}`:'—'),el('span',{},'Enviando no horário')),
     el('div',{},el('strong',{id:'contact-late'},contact?.late??'—'),el('span',{},'Atrasados ou sem contato')),
     el('div',{},el('strong',{},overviewMetrics(s.records).attention.length),el('span',{},'Precisam de revisão'))),
-    s.detail?[el('div',{class:'drawer-backdrop','aria-hidden':true,onclick:closeDetail}),inventoryDetail()]:null,
+    s.detail&&s.drawerOpen?[el('div',{class:'drawer-backdrop','aria-hidden':true,onclick:closeDetail}),inventoryDetail()]:null,
     el('section',{class:'surface list-panel'},
       el('div',{class:'list-heading'},el('h2',{},'Computadores do cliente'),
         el('div',{class:'toolbar'},el('label',{},'Busca na página',el('input',{id:'search',type:'search',value:s.query,placeholder:'Nome ou identificador',oninput:e=>{s.query=e.target.value;render();}})),
@@ -342,7 +342,7 @@ function meter(percent,name) {
   return bar;
 }
 const adapterIcons={'Ethernet':'ethernet','Wi-Fi':'wifi','Bluetooth':'bluetooth'};
-function closeDetail() { s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render(); }
+function closeDetail() { s.drawerOpen=false;s.detail=null;s.inventory=null;s.analyses=null;s.currentDetail=null;render(); }
 function inventoryDetail() {
   const meta=s.inventory?.metadata,record=s.records.find(r=>r.endpoint_id===s.detail);
   const profile=inventoryProfile(s.inventory?.items),w=profile.windows,hw=profile.hardware;
@@ -457,7 +457,7 @@ function render() {
 window.addEventListener('pagehide',()=>poller.stop());
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&s.scopeOpen){s.scopeOpen=false;render();document.getElementById('scope-toggle')?.focus();}
   else if(event.key==='Escape'&&s.reportOpen){s.reportOpen=false;render();document.getElementById('report-toggle')?.focus();}
-  else if(event.key==='Escape'&&s.detail&&s.view==='devices')closeDetail();});
+  else if(event.key==='Escape'&&s.drawerOpen&&s.view==='devices')closeDetail();});
 matchMedia('(max-width:600px)').addEventListener('change',()=>{if(s.view==='overview')render();});
 const peer=tabPeer(typeof BroadcastChannel==='function'?new BroadcastChannel('berga-sentinel-tab'):null,sessionStorage);
 async function boot() {
