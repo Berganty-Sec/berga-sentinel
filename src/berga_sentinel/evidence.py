@@ -6,6 +6,13 @@ from .fingerprints import classify_device
 from .service_fingerprint import collect_service_fingerprints
 from .service_catalog import COMMON_PORTS
 
+ANNOUNCEMENT_SOURCES = {
+    "mdns": "Anúncio mDNS/DNS-SD do aparelho", "ssdp": "Anúncio SSDP/UPnP do aparelho",
+    "wsd": "Mensagem WS-Discovery do aparelho", "llmnr": "Pergunta LLMNR feita pelo aparelho",
+    "upnp": "Descrição UPnP publicada pelo aparelho", "announcement": "Nome NetBIOS anunciado em broadcast",
+}
+
+
 def collect_network_evidence(result: AuditResult, snapshot: ScanSnapshot,
                              config: SentinelConfig = DEFAULT_CONFIG) -> None:
     by_ip = {device.ip: device for device in result.devices}
@@ -27,11 +34,12 @@ def collect_network_evidence(result: AuditResult, snapshot: ScanSnapshot,
             ))
         if observation.hostname != "Não identificado":
             device.evidence.append(Evidence(
-                kind={"NetBIOS": "netbios.name", "mDNS": "mdns.name"}.get(
+                kind={"NetBIOS": "netbios.name", "mDNS": "mdns.name", "UPnP": "upnp.name"}.get(
                     observation.hostname_source, "dns.reverse_name"),
                 value=observation.hostname,
                 source={"NetBIOS": "Nome NetBIOS anunciado pelo aparelho",
-                        "mDNS": "Nome mDNS anunciado pelo aparelho"}.get(
+                        "mDNS": "Nome mDNS anunciado pelo aparelho",
+                        "UPnP": "Nome UPnP anunciado pelo aparelho"}.get(
                     observation.hostname_source, "Resolução DNS reversa"),
                 confidence=0.65 if observation.hostname_source in ("", "DNS reverso") else 0.8,
                 host_ip=observation.ip,
@@ -41,6 +49,12 @@ def collect_network_evidence(result: AuditResult, snapshot: ScanSnapshot,
                 kind="network.mac_address", value=observation.mac_address,
                 source=f"Tabela local de vizinhos ARP ({observation.mac_state})", confidence=0.9,
                 host_ip=observation.ip, technical_details={"neighbor_state": observation.mac_state},
+            ))
+        for kind, value in observation.announcements:
+            device.evidence.append(Evidence(
+                kind=kind, value=value, source=ANNOUNCEMENT_SOURCES.get(kind.split(".")[1] if "." in kind else kind,
+                                                                        "Anúncio na rede local"),
+                confidence=0.8, host_ip=observation.ip,
             ))
         for port in observation.open_ports:
             service = COMMON_PORTS.get(port, "serviço desconhecido")

@@ -1,6 +1,6 @@
 # Acordo de Tratamento de Dados Pessoais (Anexo à Licença) — Berga Sentinel
 
-> Versão 1.3 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
+> Versão 1.4 (dezembro de 2026; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Texto revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). Aplica-se somente quando o Licenciante hospeda ou
 > opera o servidor do Sentinel, ou acessa os dados do Cliente para suporte
@@ -66,10 +66,11 @@ dos Endpoints pelo agente, contas de usuário do Windows nem lista de programas
 instalados.
 Dados pessoais sensíveis (art. 5º, II, da LGPD) não são tratados.
 
-2.5. O auditor de rede, quando usado, registra IP, MAC, fabricante, nome e
-portas abertas dos dispositivos da rede auditada, inclusive celulares e
+2.5. O auditor de rede, quando usado, registra IP, MAC, fabricante, nome,
+portas abertas e o tipo e o modelo anunciados pelos dispositivos da rede auditada, inclusive celulares e
 dispositivos de visitantes. O nome vem do DNS reverso ou do nome que o próprio
-dispositivo anuncia na rede local (NetBIOS ou mDNS), só em redes privadas e sem
+dispositivo anuncia na rede local (NetBIOS, mDNS, LLMNR, SSDP/UPnP ou
+WS-Discovery), só em redes privadas e sem
 login. Esses dados ficam no computador do auditor e nos
 relatórios entregues ao Cliente. Se o Cliente ligar o envio ao servidor, cada
 varredura concluída também é enviada ao servidor pela identidade mTLS do agente

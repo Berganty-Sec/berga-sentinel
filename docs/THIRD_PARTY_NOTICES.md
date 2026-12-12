@@ -48,6 +48,11 @@ O pacote leva as wheels abaixo, instaladas num venv privado.
 | typing_extensions | 4.16.0 | PSF-2.0 |
 | uvicorn | 0.54.0 | BSD-3-Clause |
 
+## Dados embutidos
+| Dado | Origem | Licença |
+|---|---|---|
+| `src/berga_sentinel/data/oui.csv` (fabricantes por prefixo de MAC, 35 mil MA-L) | Registro público MA-L da IEEE Registration Authority, na cópia do pacote `netaddr` 1.3.0 (`netaddr/eui/oui.txt`) | Registro público da IEEE; a cópia do `netaddr` é distribuída sob BSD-3-Clause. Só nome do fabricante e prefixo são mantidos (sem endereço postal) |
+
 ## Pontos de atenção
 - Quase tudo é permissivo (MIT, BSD, Apache-2.0, PSF): basta manter os avisos
   de copyright e licença, que já vêm dentro de cada wheel (`*.dist-info`).

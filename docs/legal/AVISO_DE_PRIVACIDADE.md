@@ -1,6 +1,6 @@
 # Aviso de Privacidade — Monitoramento de segurança dos computadores (modelo)
 
-> Versão 1.3 (dezembro de 2026; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
+> Versão 1.4 (dezembro de 2026; 1.4 inclui o tipo e o modelo que os aparelhos anunciam na rede; 1.1 inclui o envio da varredura de rede ao servidor; 1.2 inclui os controles de proteção do Windows; 1.3 inclui a regra de entrada do firewall, a contagem de contas locais e os antivírus registrados). Modelo revisado com base na legislação
 > brasileira vigente em dezembro de 2026, **sem revisão de advogado** (veja
 > [README.md](README.md)). A empresa cliente adapta e divulga este aviso aos
 > usuários dos computadores **antes** de instalar o agente. Apague as linhas dos
@@ -58,11 +58,13 @@ informação pode identificar você.
 
 [Se a Empresa usa o auditor de rede do Sentinel: periodicamente a equipe de TI
 faz uma varredura autorizada da rede da Empresa, que registra endereço IP,
-endereço MAC, fabricante da placa de rede, nome e portas abertas dos
-dispositivos conectados, inclusive celulares ligados ao Wi-Fi da Empresa. O
+endereço MAC, fabricante da placa de rede, nome, portas abertas e o tipo e o
+modelo que o aparelho anuncia na rede (por exemplo, "impressora HP LaserJet")
+dos dispositivos conectados, inclusive celulares ligados ao Wi-Fi da Empresa. O
 nome de um celular pode conter o nome do dono (por exemplo, "iPhone de Ana").
 O nome vem do DNS da rede ou do nome que o próprio aparelho anuncia na rede
-local (NetBIOS ou mDNS), perguntado diretamente a ele.
+local (NetBIOS, mDNS, LLMNR, SSDP/UPnP ou WS-Discovery), perguntado
+diretamente a ele ou ouvido nos anúncios que ele mesmo faz.
 A varredura não acessa o conteúdo dos dispositivos, não tenta senhas e não
 altera nada neles. Esses dados ficam no computador da equipe de TI, nos
 relatórios internos e[, com o envio ao servidor ligado,] no servidor do
