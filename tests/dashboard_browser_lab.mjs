@@ -40,7 +40,7 @@ try {
  check(await page.getByText('11 acessíveis ao operador em todos os clientes',{exact:true}).count()===1);
  check(await page.locator('.worker-disclosure').getAttribute('open')===null);
  check(!(await page.locator('main').innerText()).includes('active_leases'));
- check(await page.getByText('Consulta recente ≠ coleta recente · CPU e RAM são descritivos',{exact:true}).count()===1);
+ check(await page.getByText('A hora da consulta não é a hora da coleta. CPU e RAM são só descritivos.',{exact:true}).count()===1);
  await page.locator('nav').getByRole('button',{name:'Dispositivos'}).click();
  check(await page.locator('#client').count()===1);
  for(const [name,width,height] of [['desktop',1440,1000],['mobile',390,844]]) {
