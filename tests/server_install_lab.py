@@ -176,6 +176,10 @@ def main():
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline and any(sudo('systemctl', 'is-active', u, expect=None).stdout.strip() != 'active' for u in units):
         time.sleep(3)
+    # Keycloak is "active" long before it answers; the gateway must recover by itself once it does.
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline and sudo('curl', '-fs', '-o', '/dev/null', 'http://127.0.0.1:9000/health/ready', expect=None).returncode:
+        time.sleep(3)
     check('boot_targets_restart_everything', all(sudo('systemctl', 'is-active', u, expect=None).stdout.strip() == 'active' for u in units),
           {u: sudo('systemctl', 'is-active', u, expect=None).stdout.strip() for u in units})
     client_id = sudo('cat', '/etc/berga-sentinel/cliente-id.txt').stdout.strip()
