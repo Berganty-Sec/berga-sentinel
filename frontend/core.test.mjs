@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
+import {networkEventText,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -408,4 +408,14 @@ test('inventory drawer keeps its scroll position when the refresh rebuilds it',(
  const rebuilt=fakeTree(0);
  restoreInteraction(rebuilt.root,state);
  assert.equal(rebuilt.drawer.scrollTop,400);
+});
+test('network change events read as one sentence each',()=>{
+ assert.equal(networkEventText({kind:'new_device',ip:'192.168.0.50',detail:{hostname:null,vendor:'Fabricante X'}}),'Dispositivo novo na rede: 192.168.0.50 · Fabricante X');
+ assert.equal(networkEventText({kind:'port_opened',ip:'192.168.0.1',detail:{port:22}}),'192.168.0.1: porta 22 abriu');
+ assert.equal(networkEventText({kind:'ip_changed',ip:'192.168.0.41',detail:{before:'192.168.0.40',after:'192.168.0.41'}}),'Mudou de IP: 192.168.0.40 para 192.168.0.41');
+ assert.equal(networkEventText({kind:'hostname_changed',ip:'192.168.0.10',detail:{before:'A',after:'B'}}),'192.168.0.10 mudou de nome: A para B');
+ assert.equal(networkEventText({kind:'back_online',ip:'192.168.0.9',detail:{}}),'192.168.0.9 voltou a responder');
+ assert.match(networkEventText({kind:'went_offline',ip:'192.168.0.9',detail:{last_seen_at:'2026-12-09T12:00:00+00:00'}}),/^192\.168\.0\.9 parou de responder \(visto por último .+\)$/);
+ assert.equal(networkEventText({kind:'port_closed',ip:'192.168.0.1',detail:{port:80}}),'192.168.0.1: porta 80 fechou');
+ assert.equal(networkEventText({kind:'unknown',ip:'192.168.0.1'}),'192.168.0.1: mudança registrada');
 });

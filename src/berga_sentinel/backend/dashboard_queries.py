@@ -475,7 +475,8 @@ class DashboardReader:
     # Presence across scans: devices seen answering earlier scans of the same scope
     # within this window, but absent or silent in the latest one, are listed as offline.
     NETWORK_HISTORY_DAYS = 30
-    NETWORK_HISTORY_SCANS = 50
+    NETWORK_HISTORY_SCANS = 50  # only without the asset history (network schema 1)
+    NETWORK_RECENT_EVENTS = 30
 
     def network(self, context, client_id, *, limit=20, cursor=None, reference_time=None):
         """Devices of the client's latest network auditor scan (network_scan.v1), with presence.
@@ -491,7 +492,7 @@ class DashboardReader:
         import re
         from datetime import timedelta
         from ..agent.models import validate_network_scan
-        from .authenticated_storage import network_schema_present, require_network_schema
+        from .authenticated_storage import network_assets_present, network_schema_present, require_network_schema
         self._limit(limit)
         reference = _reference(reference_time)
 
@@ -537,29 +538,63 @@ class DashboardReader:
                 raise DashboardNotAvailable('Resource not available')
             scan = load(row)
             since = (timestamp(scan['completed_at']) - timedelta(days=self.NETWORK_HISTORY_DAYS)).isoformat()
-            history = db.execute(joined + ''' AND n.scope=? AND n.scan_id!=? AND n.completed_at<=?
-                AND n.completed_at>=? ORDER BY n.completed_at DESC,n.scan_id DESC LIMIT ?''',
-                (client_id, scan['scope'], scan['scan_id'], scan['completed_at'], since,
-                 self.NETWORK_HISTORY_SCANS)).fetchall()
-            last_seen, earlier = {}, {}
-            for old_row in history:  # newest first
-                old = load(old_row)
-                for device in old['devices']:
-                    if device['active']:
-                        key = identity(device)
-                        last_seen.setdefault(key, old['completed_at'])
-                        earlier.setdefault(key, device)
-            current = {identity(d) for d in scan['devices']}
-            current_ips = {d['ip'] for d in scan['devices']}
-            listed = []
-            for device in scan['devices']:
-                seen = scan['completed_at'] if device['active'] else last_seen.get(identity(device))
-                listed.append({**device, 'presence': 'online' if device['active'] else 'no_response',
-                               'last_seen_at': seen})
-            for key, device in earlier.items():
-                if key in current or (not device['mac'] and device['ip'] in current_ips):
-                    continue
-                listed.append({**device, 'active': False, 'presence': 'offline', 'last_seen_at': last_seen[key]})
+            events = []
+            if network_assets_present(db):
+                # Asset history (schema 2): first/last seen and offline come from every scan
+                # ever received, not only from the scans still kept.
+                assets = {a['asset_key']: a for a in db.execute(
+                    'SELECT * FROM network_assets WHERE client_id=? AND agent_id=? AND scope=?',
+                    (client_id, row['agent_id'], scan['scope']))}
+                listed = []
+                for device in scan['devices']:
+                    asset = assets.get(identity(device))
+                    seen = scan['completed_at'] if device['active'] else (asset['last_seen_at'] if asset else None)
+                    listed.append({**device, 'presence': 'online' if device['active'] else 'no_response',
+                                   'last_seen_at': seen, 'first_seen_at': asset['first_seen_at'] if asset else None})
+                current = {identity(d) for d in scan['devices']}
+                current_ips = {d['ip'] for d in scan['devices']}
+                for key, asset in assets.items():
+                    if (key in current or asset['last_seen_at'] is None
+                            or timestamp(asset['last_seen_at']) < timestamp(since)
+                            or (not asset['mac'] and asset['last_ip'] in current_ips)):
+                        continue
+                    listed.append({'ip': asset['last_ip'], 'mac': asset['mac'], 'vendor': asset['vendor'],
+                                   'hostname': asset['hostname'], 'os_hint': asset['os_hint'],
+                                   'device_type': asset['device_type'], 'open_ports': json.loads(asset['ports']),
+                                   'discovered_by': [], 'role': 'host', 'active': False, 'presence': 'offline',
+                                   'last_seen_at': asset['last_seen_at'], 'first_seen_at': asset['first_seen_at']})
+                history_meta = {'days': self.NETWORK_HISTORY_DAYS, 'source': 'assets', 'assets_known': len(assets)}
+                recent = db.execute('SELECT * FROM network_events WHERE client_id=? AND agent_id=? AND scope=? '
+                                    'ORDER BY event_id DESC LIMIT ?',
+                                    (client_id, row['agent_id'], scan['scope'], self.NETWORK_RECENT_EVENTS))
+                for event in recent:
+                    events.append({'kind': event['kind'], 'occurred_at': event['occurred_at'], 'ip': event['ip'],
+                                   'asset': event['asset_key'], 'detail': json.loads(event['detail'])})
+            else:
+                history = db.execute(joined + ' AND n.scope=? AND n.scan_id!=? AND n.completed_at<=? '
+                                     'AND n.completed_at>=? ORDER BY n.completed_at DESC,n.scan_id DESC LIMIT ?',
+                                     (client_id, scan['scope'], scan['scan_id'], scan['completed_at'], since,
+                                      self.NETWORK_HISTORY_SCANS)).fetchall()
+                last_seen, earlier = {}, {}
+                for old_row in history:  # newest first
+                    old = load(old_row)
+                    for device in old['devices']:
+                        if device['active']:
+                            key = identity(device)
+                            last_seen.setdefault(key, old['completed_at'])
+                            earlier.setdefault(key, device)
+                current = {identity(d) for d in scan['devices']}
+                current_ips = {d['ip'] for d in scan['devices']}
+                listed = []
+                for device in scan['devices']:
+                    seen = scan['completed_at'] if device['active'] else last_seen.get(identity(device))
+                    listed.append({**device, 'presence': 'online' if device['active'] else 'no_response',
+                                   'last_seen_at': seen})
+                for key, device in earlier.items():
+                    if key in current or (not device['mac'] and device['ip'] in current_ips):
+                        continue
+                    listed.append({**device, 'active': False, 'presence': 'offline', 'last_seen_at': last_seen[key]})
+                history_meta = {'days': self.NETWORK_HISTORY_DAYS, 'source': 'scans', 'scans_compared': len(history)}
             keyed = sorted((('%010d' % int(ipaddress.IPv4Address(d['ip']))) + '|' + identity(d), d) for d in listed)
             entries = []
             for key, device in keyed:
@@ -579,7 +614,7 @@ class DashboardReader:
                         'device_count': len(scan['devices']),
                         'active_count': sum(d['active'] for d in scan['devices']),
                         'presence_counts': counts, 'listed_count': len(listed),
-                        'history': {'days': self.NETWORK_HISTORY_DAYS, 'scans_compared': len(history)},
+                        'history': history_meta, 'events': events,
                         'freshness': _freshness(scan['completed_at'], reference, policy),
                         'scans_stored': db.execute('SELECT count(*) FROM network_scans WHERE client_id=?',
                                                    (client_id,)).fetchone()[0],
