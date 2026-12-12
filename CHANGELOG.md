@@ -5,6 +5,20 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Aba Rede mais precisa. A base de fabricantes por MAC passou de 52 para os
+  35 mil prefixos do registro da IEEE (antes o roteador, PCs e muitos
+  aparelhos ficavam "não identificado"). O auditor também escuta, por 45 s em
+  paralelo à varredura, os anúncios que os aparelhos fazem na rede (mDNS/DNS-SD,
+  SSDP/UPnP, WS-Discovery, LLMNR e NetBIOS) e faz as perguntas de descoberta
+  padrão pela interface auditada; da descrição UPnP anunciada pelo próprio
+  aparelho lê nome, fabricante e modelo. Novos tipos: "Roteador (gateway da
+  rede)", "Roteador ou ponto de acesso Wi-Fi provável", "TV ou aparelho de
+  mídia provável" e "Computador provável (Windows com firewall)" para o PC que
+  não responde a nada mas tem MAC de placa-mãe ou notebook. Impressoras passam
+  a ser reconhecidas também pelo serviço anunciado (IPP, LPD, JetDirect, WSD) e
+  o Windows também pelo nome padrão (DESKTOP-/LAPTOP-) e pelos anúncios.
+  `passive_listen_seconds` na seção `[scan]` (0 desliga). O contrato
+  `network_scan.v1` enviado ao servidor não muda.
 - Visual novo do painel: tema escuro mais sóbrio, menu lateral com ícones e,
   na visão geral, "Principais recomendações" no padrão do Microsoft Defender e
   do Intune: cada controle do Windows em atenção, quantos computadores afeta e

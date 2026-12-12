@@ -261,6 +261,297 @@ async def _resolve_name(ip: str, timeout: float = DNS_TIMEOUT) -> tuple[str, str
         return hostname, "DNS reverso"
     return await _resolve_local_name(ip, timeout)
 
+
+# ---------------------------------------------------------------------------
+# Anúncios na rede local. Um Windows com firewall ligado não responde a ping nem
+# a portas, mas impressoras, roteadores e computadores anunciam nome e serviços
+# por multicast. A escuta só lê pacotes que chegam a este computador; as únicas
+# mensagens enviadas são perguntas de descoberta padrão (mDNS, SSDP, WS-Discovery)
+# para grupos multicast locais (TTL 1), mais um GET da descrição UPnP que o
+# próprio aparelho anunciou, sempre dentro do escopo autorizado.
+MDNS_GROUP, LLMNR_GROUP, SSDP_GROUP = "224.0.0.251", "224.0.0.252", "239.255.255.250"
+LISTEN_PORTS = (("mDNS", MDNS_PORT, MDNS_GROUP), ("LLMNR", 5355, LLMNR_GROUP), ("SSDP", 1900, SSDP_GROUP),
+                ("WSD", 3702, SSDP_GROUP), ("NetBIOS", NETBIOS_PORT, None), ("NetBIOS", 138, None))
+MDNS_BROWSE = ("_services._dns-sd._udp.local", "_ipp._tcp.local", "_ipps._tcp.local", "_printer._tcp.local",
+               "_pdl-datastream._tcp.local", "_uscan._tcp.local", "_workstation._tcp.local",
+               "_device-info._tcp.local", "_smb._tcp.local", "_googlecast._tcp.local", "_airplay._tcp.local")
+SSDP_SEARCH = (b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
+               b"MX: 2\r\nST: ssdp:all\r\n\r\n")
+MAX_ANNOUNCEMENTS_PER_HOST = 24
+MAX_ANNOUNCEMENT_TEXT = 200
+_SSDP_HEADERS = ("server", "user-agent", "st", "nt", "location")
+_WSD_TYPES = re.compile(rb"<(?:[\w-]+:)?Types>([^<]{1,400})</(?:[\w-]+:)?Types>")
+_WSD_ACTION = re.compile(rb"<(?:[\w-]+:)?Action[^>]*>[^<]*/discovery/(\w+)</(?:[\w-]+:)?Action>")
+_XML_FIELD = re.compile(r"<(friendlyName|manufacturer|modelName|modelDescription|deviceType)>([^<]{1,120})<")
+
+
+def _short(text: str) -> str:
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    return text[:MAX_ANNOUNCEMENT_TEXT]
+
+
+def mdns_browse_query() -> bytes:
+    """Pergunta PTR com bit QU (resposta unicast) pelos tipos de serviço usuais."""
+    return (b"\x00\x00\x00\x00" + len(MDNS_BROWSE).to_bytes(2, "big") + b"\x00\x00\x00\x00\x00\x00"
+            + b"".join(_dns_name(name) + b"\x00\x0c\x80\x01" for name in MDNS_BROWSE))
+
+
+def wsd_probe(message_id: str) -> bytes:
+    return ('<?xml version="1.0" encoding="utf-8"?><soap:Envelope'
+            ' xmlns:soap="http://www.w3.org/2003/05/soap-envelope"'
+            ' xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing"'
+            ' xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery"><soap:Header>'
+            '<wsa:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>'
+            '<wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>'
+            f'<wsa:MessageID>urn:uuid:{message_id}</wsa:MessageID></soap:Header>'
+            '<soap:Body><wsd:Probe/></soap:Body></soap:Envelope>').encode("ascii")
+
+
+def parse_mdns_announcement(data: bytes) -> list[tuple[str, str]]:
+    """Serviços (PTR), nome do aparelho (A) e modelo (TXT ty/product/usb_MDL) de uma resposta mDNS.
+
+    De uma pergunta mDNS guarda só os tipos de serviço procurados (announce.mdns.query).
+    """
+    found: list[tuple[str, str]] = []
+    try:
+        if len(data) < 12:
+            return found
+        counts = [int.from_bytes(data[i:i + 2], "big") for i in (4, 6, 8, 10)]
+        offset = 12
+        for _ in range(min(counts[0], 32)):
+            question, offset = _read_dns_name(data, offset)
+            offset += 4
+            # Pergunta: só o tipo de serviço procurado (aparelhos Apple procuram serviços próprios).
+            service = re.search(r"(_[\w-]+\._(?:tcp|udp))\.local$", question.lower())
+            if not data[2] & 0x80 and service and service.group(1) != "_services._dns-sd._udp":
+                item = ("announce.mdns.query", service.group(1))
+                if item not in found:
+                    found.append(item)
+        if not data[2] & 0x80:
+            return found
+        for _ in range(min(sum(counts[1:]), 64)):
+            owner, offset = _read_dns_name(data, offset)
+            record_type = int.from_bytes(data[offset:offset + 2], "big")
+            length = int.from_bytes(data[offset + 8:offset + 10], "big")
+            offset += 10
+            rdata = data[offset:offset + length]
+            if record_type == 0x0C:
+                target, _ = _read_dns_name(data, offset)
+                service = re.search(r"(_[\w-]+\._(?:tcp|udp))\.local$", owner.lower())
+                if service and service.group(1) != "_services._dns-sd._udp":
+                    found.append(("announce.mdns.service", service.group(1)))
+                elif owner.lower().startswith("_services._dns-sd."):
+                    found.append(("announce.mdns.service", target.lower().removesuffix(".local")))
+            elif record_type == 0x01 and length == 4:
+                name = _clean_local_name(owner)
+                if name:
+                    found.append(("announce.mdns.name", name))
+            elif record_type == 0x10:
+                index = 0
+                while index < len(rdata):
+                    size = rdata[index]
+                    item = rdata[index + 1:index + 1 + size].decode("utf-8", "replace")
+                    index += 1 + size
+                    key, _, value = item.partition("=")
+                    if key.lower() in ("ty", "product", "usb_mdl", "md", "model") and value.strip():
+                        found.append(("announce.mdns.model", _short(value.strip("() "))))
+            offset += length
+    except (IndexError, ValueError):
+        pass
+    return found
+
+
+def parse_ssdp_announcement(data: bytes) -> list[tuple[str, str]]:
+    """Cabeçalhos SERVER/USER-AGENT/ST/NT/LOCATION de NOTIFY, M-SEARCH ou resposta SSDP."""
+    text = data[:4096].decode("utf-8", "replace")
+    lines = text.split("\r\n")
+    if not lines or not lines[0].upper().startswith(("NOTIFY", "M-SEARCH", "HTTP/1.1 200")):
+        return []
+    headers = {}
+    for line in lines[1:]:
+        key, sep, value = line.partition(":")
+        if sep and key.strip().lower() in _SSDP_HEADERS and value.strip():
+            headers.setdefault(key.strip().lower(), _short(value.strip()))
+    found = [("announce.ssdp." + key, headers[key]) for key in _SSDP_HEADERS
+             if key in headers and key != "location"]
+    if "location" in headers:
+        found.append(("announce.ssdp.location", headers["location"]))
+    return found
+
+
+def parse_wsd_announcement(data: bytes) -> list[tuple[str, str]]:
+    """Tipo de aparelho (Types) de Hello/ProbeMatches e sondas Probe (feitas pelo Windows)."""
+    action = _WSD_ACTION.search(data[:16384])
+    found = []
+    if action and action.group(1) == b"Probe":
+        found.append(("announce.wsd.probe", "Procura dispositivos via WS-Discovery"))
+    types = _WSD_TYPES.search(data[:16384])
+    if types:
+        found.append(("announce.wsd.types", _short(types.group(1).decode("utf-8", "replace"))))
+    return found
+
+
+def _netbios_decode(data: bytes, offset: int) -> str | None:
+    if len(data) < offset + 34 or data[offset] != 0x20:
+        return None
+    raw = data[offset + 1:offset + 33]
+    if any(not 0x41 <= c <= 0x50 for c in raw):
+        return None
+    decoded = bytes(((raw[i] - 0x41) << 4) | (raw[i + 1] - 0x41) for i in range(0, 32, 2))
+    if decoded[15] not in (0x00, 0x20):  # estação ou servidor, não nomes de grupo/serviço
+        return None
+    return _clean_local_name(decoded[:15].decode("ascii", "replace"))
+
+
+def parse_netbios_announcement(data: bytes, port: int) -> list[tuple[str, str]]:
+    """Nome próprio em registro de nome (UDP 137, opcode 5/8) ou datagrama (UDP 138)."""
+    if port == 138 and len(data) >= 14 + 34 and data[0] in (0x10, 0x11, 0x12):
+        name = _netbios_decode(data, 14)
+    elif port == NETBIOS_PORT and len(data) >= 12 + 34 and (data[2] >> 3) & 0x0F in (5, 8, 9):
+        name = _netbios_decode(data, 12)
+    else:
+        return []
+    return [("netbios.announcement", name)] if name else []
+
+
+def parse_announcement(protocol: str, port: int, data: bytes) -> list[tuple[str, str]]:
+    if protocol == "mDNS":
+        return parse_mdns_announcement(data)
+    if protocol == "SSDP":
+        return parse_ssdp_announcement(data)
+    if protocol == "WSD":
+        return parse_wsd_announcement(data)
+    if protocol == "LLMNR":
+        return [("announce.llmnr", "Pergunta nomes por LLMNR")] if len(data) >= 12 else []
+    if protocol == "NetBIOS":
+        return parse_netbios_announcement(data, port)
+    # Resposta unicast às nossas perguntas: identifica o protocolo pelo conteúdo.
+    if data[:4].upper() == b"HTTP":
+        return parse_ssdp_announcement(data)
+    if b"discovery" in data[:2048]:
+        return parse_wsd_announcement(data)
+    return parse_mdns_announcement(data)
+
+
+def _open_listener(port: int, group: str | None, local_ipv4: str) -> socket.socket | None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", port))
+        if group:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                            socket.inet_aton(group) + socket.inet_aton(local_ipv4))
+        sock.setblocking(False)
+        return sock
+    except OSError as exc:
+        # NetBIOS costuma pertencer ao próprio Windows; seguimos sem ele.
+        LOG.info("Escuta UDP/%s indisponível: %s", port, exc)
+        sock.close()
+        return None
+
+
+def _send_discovery_questions(sock: socket.socket) -> None:
+    import uuid
+    for packet, target in ((mdns_browse_query(), (MDNS_GROUP, MDNS_PORT)), (SSDP_SEARCH, (SSDP_GROUP, 1900)),
+                           (wsd_probe(str(uuid.uuid4())), (SSDP_GROUP, 3702))):
+        try:
+            sock.sendto(packet, target)
+        except OSError as exc:
+            LOG.info("Pergunta de descoberta para %s não enviada: %s", target, exc)
+
+
+def listen_for_announcements(network: ipaddress.IPv4Network, local_ipv4: str, duration: float,
+                             cancel_event: threading.Event | None = None,
+                             rounds: int = 3) -> dict[str, list[tuple[str, str]]]:
+    """Escuta anúncios por `duration` segundos e devolve, por IP do escopo, o que cada aparelho disse."""
+    import select
+    import time
+    heard: dict[str, list[tuple[str, str]]] = {}
+    sockets: dict[socket.socket, tuple[str, int]] = {}
+    for protocol, port, group in LISTEN_PORTS:
+        sock = _open_listener(port, group, local_ipv4)
+        if sock:
+            sockets[sock] = (protocol, port)
+    asker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    try:
+        asker.bind((local_ipv4, 0))
+        # Pela interface auditada: sem isso o Windows pode mandar pela placa do VirtualBox.
+        asker.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ipv4))
+        asker.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        asker.setblocking(False)
+        sockets[asker] = ("resposta", 0)
+    except OSError as exc:
+        LOG.info("Perguntas de descoberta desligadas: %s", exc)
+        asker.close()
+        asker = None
+    start = time.monotonic()
+    deadline = start + duration
+    question_times = [start + duration * i / max(1, rounds) for i in range(max(1, rounds))]
+    try:
+        while time.monotonic() < deadline and not (cancel_event and cancel_event.is_set()):
+            if asker and question_times and time.monotonic() >= question_times[0]:
+                question_times.pop(0)
+                _send_discovery_questions(asker)
+            ready, _, _ = select.select(list(sockets), [], [], 0.5) if sockets else ([], [], [])
+            if not sockets:
+                time.sleep(0.5)
+            for sock in ready:
+                try:
+                    data, (source, _source_port) = sock.recvfrom(9000)
+                except OSError:
+                    continue
+                try:
+                    address = ipaddress.IPv4Address(source)
+                except ValueError:
+                    continue
+                if source == local_ipv4 or address not in network:
+                    continue
+                protocol, port = sockets[sock]
+                items = heard.setdefault(source, [])
+                for item in parse_announcement(protocol, port, data):
+                    if item not in items and len(items) < MAX_ANNOUNCEMENTS_PER_HOST:
+                        items.append(item)
+    finally:
+        for sock in sockets:
+            sock.close()
+    return {ip: items for ip, items in heard.items() if items}
+
+
+def fetch_upnp_description(ip: str, location: str, timeout: float = 2.0) -> list[tuple[str, str]]:
+    """GET da descrição UPnP anunciada pelo próprio aparelho (só http no mesmo IP)."""
+    import http.client
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(location)
+        if parts.scheme != "http" or parts.hostname != ip or not _local_name_allowed(ip):
+            return []
+        connection = http.client.HTTPConnection(ip, parts.port or 80, timeout=timeout)
+        try:
+            connection.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
+                               headers={"Connection": "close"})
+            response = connection.getresponse()
+            body = response.read(65536).decode("utf-8", "replace") if response.status == 200 else ""
+        finally:
+            connection.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return []
+    found: list[tuple[str, str]] = []
+    for key, value in _XML_FIELD.findall(body):
+        item = ("announce.upnp." + key.lower(), _short(value))
+        if item[1] and item not in found:
+            found.append(item)
+    return found[:12]
+
+
+def announced_name(items: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """Melhor nome anunciado: NetBIOS, depois mDNS, depois nome amigável UPnP."""
+    for kind, source in (("netbios.announcement", "NetBIOS"), ("announce.mdns.name", "mDNS"),
+                         ("announce.upnp.friendlyname", "UPnP")):
+        for item_kind, value in items:
+            if item_kind == kind and value:
+                return value, source
+    return None
+
 async def _probe_host(ip: str, global_limit: asyncio.Semaphore, ping_limit: asyncio.Semaphore,
                       host_limit: asyncio.Semaphore,
                       config: SentinelConfig = DEFAULT_CONFIG) -> ScanObservation:
@@ -307,6 +598,29 @@ async def _probe_host_safely(ip: str, global_limit: asyncio.Semaphore, ping_limi
         return ScanObservation(ip=ip, icmp_reachable=False,
                                error="Falha de coleta; detalhes no log técnico.")
 
+async def _apply_announcements(by_ip: dict[str, ScanObservation], heard: dict[str, list[tuple[str, str]]],
+                               timeout: float) -> None:
+    """Junta os anúncios às observações; busca a descrição UPnP anunciada e usa o nome anunciado."""
+    async def describe(ip: str, items: list[tuple[str, str]]) -> None:
+        location = next((value for kind, value in items if kind == "announce.ssdp.location"), None)
+        if location:
+            try:
+                extra = await asyncio.wait_for(asyncio.to_thread(fetch_upnp_description, ip, location, timeout),
+                                               timeout=timeout + 1)
+            except asyncio.TimeoutError:
+                extra = []
+            items.extend(item for item in extra if item not in items)
+    await asyncio.gather(*(describe(ip, items) for ip, items in heard.items() if ip in by_ip))
+    for ip, items in heard.items():
+        observation = by_ip.get(ip)
+        if observation is None:
+            continue
+        observation.announcements = list(items)
+        name = announced_name(items)
+        if name and observation.hostname == "Não identificado":
+            observation.hostname, observation.hostname_source = name
+
+
 async def _scan_async(network: ipaddress.IPv4Network, progress=None,
                       network_profile: NetworkInterface | None = None,
                       config: SentinelConfig = DEFAULT_CONFIG,
@@ -351,6 +665,14 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
             LOG.exception("Sonda ARP ativa falhou; continuará com cache local, ICMP e TCP")
     else:
         LOG.info("ARP ativo não aplicável; serão usados cache local, ICMP e TCP")
+    listener: asyncio.Task | None = None
+    if (scan_config.passive_listen_seconds > 0 and network_profile and network_profile.network == network
+            and not (cancel_event and cancel_event.is_set())):
+        LOG.info("Escuta de anúncios na rede por %.0f s (mDNS, SSDP, WS-Discovery, LLMNR, NetBIOS)",
+                 scan_config.passive_listen_seconds)
+        listener = asyncio.create_task(asyncio.to_thread(
+            listen_for_announcements, network, network_profile.ipv4,
+            float(scan_config.passive_listen_seconds), cancel_event))
     global_limit = asyncio.Semaphore(scan_config.tcp_workers)
     ping_limit = asyncio.Semaphore(scan_config.icmp_workers)
     done = 0
@@ -452,6 +774,24 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
         await asyncio.gather(*(ping_again(item) for item in cached))
         LOG.info("Nova tentativa ICMP para %d entrada(s) só no cache: %d responderam", len(cached),
                  sum(item.icmp_reachable for item in cached))
+    heard: dict[str, list[tuple[str, str]]] = {}
+    if listener is not None:
+        try:
+            heard = await listener
+        except Exception as exc:
+            snapshot.discovery_errors.append(f"Escuta de anúncios: {type(exc).__name__}: {exc}")
+            LOG.exception("Falha na escuta de anúncios; a varredura segue sem ela")
+        LOG.info("Escuta de anúncios: %d aparelho(s) se anunciaram", len(heard))
+        # Quem se anunciou está ligado agora: mais uma pergunta ARP confirma a presença.
+        quiet = [ip for ip in heard if ip not in active_neighbors]
+        if quiet and not cancelled and network_profile and platform.system().lower() in {"windows", "linux"}:
+            try:
+                found = await asyncio.to_thread(probe_arp_network, str(network), network_profile.ipv4,
+                                                network_profile.name, scan_config.arp_workers, 2, 1.0, quiet)
+                active_neighbors.update(found)
+                initial_neighbors.update(found)
+            except (OSError, ValueError, RuntimeError) as exc:
+                snapshot.discovery_errors.append(f"ARP dos anunciantes: {type(exc).__name__}: {exc}")
     LOG.info("Enriquecendo inventário com tabela local de vizinhos após ICMP/TCP")
     neighbor_map = dict(initial_neighbors)
     if not cancelled:
@@ -486,6 +826,8 @@ async def _scan_async(network: ipaddress.IPv4Network, progress=None,
     if hostname_lookups and not cancelled:
         await asyncio.gather(*(resolve_arp_hostname(observation, ip)
                                for observation, ip in hostname_lookups))
+    if heard:
+        await _apply_announcements(by_ip, heard, scan_config.fingerprint_timeout_seconds)
     if network_profile and network_profile.ipv4 in by_ip:
         local = by_ip[network_profile.ipv4]
         local.discovery_methods.append("LOCAL HOST")
