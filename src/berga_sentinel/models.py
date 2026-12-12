@@ -99,6 +99,8 @@ class ScanObservation:
     icmp_timeout: bool = False
     tcp_timeouts: int = 0
     error: str = ""
+    # (tipo, valor) ouvidos na escuta de anúncios: mDNS, SSDP, WS-Discovery, LLMNR, NetBIOS, UPnP.
+    announcements: list[tuple[str, str]] = field(default_factory=list)
     observed_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 @dataclass

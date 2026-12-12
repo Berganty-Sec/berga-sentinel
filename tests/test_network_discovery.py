@@ -129,8 +129,10 @@ class FailureHandlingTests(unittest.IsolatedAsyncioTestCase):
         with patch("berga_sentinel.scanner.platform.system", return_value="Windows"), \
              patch("berga_sentinel.scanner.read_neighbor_table", return_value={}), \
              patch("berga_sentinel.scanner.probe_arp_network", return_value={"198.51.100.2": ("AA:BB:CC:DD:EE:FF", "Respondendo")}), \
+             patch("berga_sentinel.scanner.listen_for_announcements", return_value={}) as listen, \
              patch("berga_sentinel.scanner._probe_host_safely", new=AsyncMock(side_effect=responses)):
             snapshot = await _scan_async(profile.network, network_profile=profile)
+        listen.assert_called_once()
         inventory = build_inventory(snapshot)
         by_ip = {device.ip: device for device in inventory.devices}
         self.assertIn("ARP", by_ip["198.51.100.2"].discovered_by)

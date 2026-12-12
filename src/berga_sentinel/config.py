@@ -27,6 +27,9 @@ class ScanConfig:
     arp_workers: int = 64
     fingerprint_workers: int = 24
     ports: tuple[int, ...] = field(default_factory=lambda: tuple(COMMON_PORTS))
+    # Escuta de anúncios mDNS/SSDP/WS-Discovery/LLMNR/NetBIOS durante a varredura;
+    # 0 desliga. Corre em paralelo às sondas, então quase não alonga a varredura.
+    passive_listen_seconds: float = 45.0
 
     def __post_init__(self) -> None:
         for name in (
@@ -49,6 +52,10 @@ class ScanConfig:
             "fingerprint_timeout_seconds",
         )):
             raise ValueError("Timeouts não podem exceder 30 segundos.")
+        if (isinstance(self.passive_listen_seconds, bool)
+                or not isinstance(self.passive_listen_seconds, (int, float))
+                or not 0 <= self.passive_listen_seconds <= 300):
+            raise ValueError("passive_listen_seconds deve estar entre 0 (desligado) e 300 segundos.")
         if not isinstance(self.ports, (tuple, list)) or not self.ports:
             raise ValueError("ports deve ser uma lista de portas e não pode ser vazia.")
         if any(isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
@@ -152,7 +159,7 @@ def load_config(path: Path | None = None) -> SentinelConfig:
         "connect_timeout_seconds", "icmp_timeout_seconds", "dns_timeout_seconds",
         "fingerprint_timeout_seconds", "max_hosts", "host_workers",
         "tcp_workers", "tcp_workers_per_host", "icmp_workers", "dns_workers", "arp_workers",
-        "fingerprint_workers", "ports",
+        "fingerprint_workers", "ports", "passive_listen_seconds",
     })
     rule_values = _section(raw, "rules", {"severity_thresholds", "enabled_rule_ids"})
     report_values = _section(raw, "reports", {"formats", "profiles"})

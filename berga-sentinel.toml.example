@@ -11,6 +11,8 @@ icmp_workers = 32
 dns_workers = 32
 arp_workers = 64
 fingerprint_workers = 24
+# Seconds listening for mDNS/SSDP/WS-Discovery/LLMNR/NetBIOS announcements (names, printers, routers); 0 = off.
+passive_listen_seconds = 45
 ports = [20, 21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 443, 445, 515, 554, 631, 1433, 3306, 3389, 5432, 5555, 5900, 5985, 5986, 5357, 8000, 8080, 8443, 9100]
 
 [rules]

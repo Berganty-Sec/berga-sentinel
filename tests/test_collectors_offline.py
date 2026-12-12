@@ -153,7 +153,7 @@ class ClassificationAndOuiTests(unittest.TestCase):
             (Device("198.51.100.1", operating_system="Provável Windows", open_ports=[445]), "Windows provável"),
             (Device("198.51.100.2", hostname="android-phone", mac_vendor="Samsung Electronics"), "Android provável"),
             (Device("198.51.100.3", open_ports=[9100]), "Impressora de rede provável"),
-            (Device("198.51.100.4", mac_vendor="Ubiquiti"), "Equipamento de rede provável"),
+            (Device("198.51.100.4", mac_vendor="Ubiquiti"), "Roteador ou ponto de acesso Wi-Fi provável"),
         ]
         for device, expected in cases:
             with self.subTest(expected=expected):
