@@ -4,6 +4,29 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
+### Adicionado
+- Aba Rede com mapa da rede no padrão Lansweeper/CrowdStrike: blocos por tipo
+  de aparelho que filtram o mapa e a tabela; o gateway no centro e os aparelhos
+  agrupados por tipo, com a situação na borda (achado, online, offline) e
+  marca para os novos nos últimos 7 dias; busca e filtros rápidos; painel
+  lateral do aparelho selecionado; mudanças recentes e serviços expostos por
+  grupo de portas. Sem rota nova: usa a mesma leitura da rede.
+- Nova Visão geral no padrão dos consoles de segurança (Microsoft Defender,
+  Tenable): pontuação de conformidade (verificações aprovadas sobre as
+  avaliadas; as não verificadas ficam à parte e nunca contam como falha), com a
+  variação desde ontem e o gráfico de evolução de 7 ou 30 dias, em que a maior
+  queda vem anotada com a mudança que a causou; computadores por exposição
+  (achado mais grave), achados atuais por gravidade, cobertura da coleta,
+  principais recomendações (computadores afetados, gravidade, ganho na
+  pontuação e há quanto tempo está aberta, mais os achados da rede),
+  computadores mais expostos e mudanças recentes (controles que entraram em
+  atenção ou voltaram ao normal, e o histórico da rede).
+- Rota `GET /dashboard/v1/clients/{id}/posture?days=7|30&utc_offset=MIN`
+  (permissões `endpoints:read` e `analyses:read`): calcula a evolução diária a
+  partir das análises que o servidor já guarda, sem tabela nova; cada dia usa a
+  última coleta analisada de cada computador até aquele dia, com as mesmas
+  regras dos cartões. O gateway aceita só `days` e `utc_offset` nessa rota.
+
 ### Corrigido
 - Painel: o inventário do computador (painel lateral em Dispositivos) não volta
   mais ao topo enquanto se rola; a atualização automática a cada 10 s mantém a

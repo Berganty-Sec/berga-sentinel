@@ -23,8 +23,9 @@ from .operator_storage import resolve_operator, UnauthorizedOperator
 SESSION_COOKIE = '__Host-berga_session'
 FLOW_COOKIE = '__Host-berga_oidc'
 SCHEMA = 'gateway.v1'
-ROUTE = re.compile(r'/dashboard/v1/clients/([0-9a-f-]{36})/(endpoints|worker|network|report|endpoints/([0-9a-f-]{36})/(inventory|analyses(?:/current)?))')
+ROUTE = re.compile(r'/dashboard/v1/clients/([0-9a-f-]{36})/(endpoints|worker|network|report|posture|endpoints/([0-9a-f-]{36})/(inventory|analyses(?:/current)?))')
 # The PDF report is the only non-JSON response; it gets its own size and time budget.
+# The posture trend reads one analysis per computer and day, so it shares the report's time budget.
 REPORT_MAX_BYTES = 16 * 1024 * 1024
 REPORT_TIMEOUT_SECONDS = 25
 REPORT_FILENAME = re.compile(r'attachment; filename="relatorio-seguranca-[a-z0-9-]{1,48}-\d{8}\.pdf"')
@@ -55,7 +56,7 @@ class InternalDashboard:
     async def close(self):
         await self.client.aclose()
 
-    async def read(self, path, query, session, *, report=False):
+    async def read(self, path, query, session, *, report=False, slow=False):
         protected_socket(self.config.api_socket)
         headers = {'X-Berga-Operator-Proxy-Token': self.config.gateway_secret,
                    'X-Berga-Operator-Verified': 'SUCCESS', 'X-Berga-Operator-Issuer': session['issuer'],
@@ -63,7 +64,7 @@ class InternalDashboard:
                    'Accept': 'application/pdf, application/json' if report else 'application/json',
                    'Accept-Encoding': 'identity'}
         limit = REPORT_MAX_BYTES if report else self.config.max_response_bytes
-        timeout = max(self.config.request_timeout_seconds, REPORT_TIMEOUT_SECONDS) if report else self.config.request_timeout_seconds
+        timeout = max(self.config.request_timeout_seconds, REPORT_TIMEOUT_SECONDS) if report or slow else self.config.request_timeout_seconds
         # No browser header, cookie, Authorization or arbitrary URL is forwarded.
         async with self.client.stream('GET', 'http://internal' + path, params=query, headers=headers,
                                       timeout=timeout) as response:
@@ -298,12 +299,15 @@ def create_gateway_app(config, *, oidc=None, internal=None, clock=time.time):
         if origins and (len(origins) != 1 or not same_origin(origins[0], config.public_origin)):
             return error('cross_origin_rejected', 403)
         report = bool(match and match[2] == 'report')
-        allowed = {'company', 'utc_offset'} if report else {'limit', 'cursor'}
+        trend = bool(match and match[2] == 'posture')
+        allowed = {'company', 'utc_offset'} if report else {'days', 'utc_offset'} if trend else {'limit', 'cursor'}
         if len(request.scope.get('query_string', b'')) > 4096 or set(request.query_params) - allowed:
             return error('invalid_request', 400)
         try:
             if report:
                 return await internal.read('/' + path, request.query_params.multi_items(), session, report=True)
+            if trend:
+                return await internal.read('/' + path, request.query_params.multi_items(), session, slow=True)
             return await internal.read('/' + path, request.query_params.multi_items(), session)
         except Exception:
             return error('dashboard_unavailable', 503)

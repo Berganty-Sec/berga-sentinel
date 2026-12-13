@@ -128,8 +128,9 @@ export async function recoverPagination(task, reset, signal) {
   }
 }
 // Nodes whose focus, open state or scroll survive a re-render. data-keep-scroll marks a
-// scroll container (the inventory drawer) that the 10 s refresh rebuilds.
-export const INTERACTION_SELECTOR='button,input,select,textarea,a,summary,details,pre,.table-scroll,[data-keep-scroll]';
+// scroll container (the inventory drawer) that the 10 s refresh rebuilds; data-network-node
+// is a focusable device on the network map (SVG, so not matched by the tag names).
+export const INTERACTION_SELECTOR='button,input,select,textarea,a,summary,details,pre,.table-scroll,[data-keep-scroll],[data-network-node]';
 export function markInteractions(root) {
   const counts=new Map();
   for(const node of root.querySelectorAll(INTERACTION_SELECTOR)) {
@@ -508,6 +509,7 @@ export function filterNetworkDevices(items,f={}) {
     &&(!f.os||networkSystem(d)===f.os)&&(!f.presence||(d.presence??(d.active?'online':'no_response'))===f.presence)
     &&(!f.severity||(f.severity==='none'?!(d.findings??[]).length
       :(d.findings??[]).some(x=>order.indexOf(x.severity)<=order.indexOf(f.severity))))
+    &&(!f.recent||isRecentDevice(d,f.reference,f.baseline))
     &&(!query||[d.ip,d.hostname,d.mac,d.vendor,d.device_type].some(v=>(v??'').toLowerCase().includes(query))));
 }
 export const FINDING_BASIS_TEXT={'observado':'Observado','a investigar':'A investigar','mudança':'Mudança recente'};
@@ -534,4 +536,148 @@ export function networkEventText(e) {
     case 'port_closed': return `${e.ip}: porta ${d.port} fechou`;
     default: return `${who}: mudança registrada`;
   }
+}
+// Overview: compliance score, exposure, recommendations and changes (Defender/Tenable pattern).
+// The score is approved checks over evaluated checks; checks that could not be verified are
+// counted apart and never turn into failures.
+export const CONTROL_NAMES=Object.freeze({firewall:'Firewall do Windows',defender:'Microsoft Defender',updates:'Windows Update',bitlocker:'BitLocker',uac:'UAC',secure_boot:'Secure Boot',remote_desktop:'Área de Trabalho Remota',smb1:'SMBv1',guest:'Contas internas',antivirus:'Antivírus',local_accounts:'Contas administradoras'});
+const CONTROL_ACTIONS=Object.freeze({firewall:'Ativar o Firewall do Windows em todos os perfis',defender:'Reativar a proteção do Microsoft Defender',updates:'Instalar as atualizações do Windows',bitlocker:'Ligar o BitLocker no disco do sistema',uac:'Reativar o Controle de Conta de Usuário',secure_boot:'Ativar o Secure Boot',remote_desktop:'Restringir a Área de Trabalho Remota',smb1:'Desativar o compartilhamento antigo SMBv1',guest:'Desativar as contas internas Convidado e Administrador',antivirus:'Manter um antivírus ativo e atualizado',local_accounts:'Reduzir as contas administradoras'});
+export function postureCounts(records) {
+  let ok=0,alert=0,unknown=0,computers=0;
+  for(const r of records??[]) { if(!r.analysis)continue; const c=securityControls(r.analysis);ok+=c.ok;alert+=c.alert;unknown+=c.unknown;computers++; }
+  return {ok,alert,unknown,computers,score:ok+alert?Math.round(ok*100/(ok+alert)):null};
+}
+// One step per point of the series: the change from the previous day with a score.
+export function scoreDelta(series) {
+  const scored=(series??[]).filter(d=>d.score!=null);
+  return scored.length>1&&scored.at(-1).date===series.at(-1).date?scored.at(-1).score-scored.at(-2).score:null;
+}
+const exposureRank={'Crítica':'high','Alta':'high','Média':'medium','Baixa':'low','Informativa':'low'};
+export const EXPOSURE_LEVELS=Object.freeze([['high','Alta'],['medium','Média'],['low','Baixa'],['none','Sem achados'],['unanalysed','Sem análise']]);
+export function exposureLevel(record) {
+  if(!record?.analysis)return 'unanalysed';
+  const levels=(record.analysis.findings??[]).map(f=>exposureRank[f.severity]??'low');
+  return ['high','medium','low'].find(l=>levels.includes(l))??'none';
+}
+export function exposureCounts(records) {
+  const counts=Object.fromEntries(EXPOSURE_LEVELS.map(([k])=>[k,0]));
+  for(const r of records??[])counts[exposureLevel(r)]++;
+  return counts;
+}
+export function findingCounts(records) {
+  const counts=Object.fromEntries(severityOrder.map(s=>[s,0]));
+  for(const r of records??[])for(const f of r.analysis?.findings??[])if(f.severity in counts)counts[f.severity]++;
+  return counts;
+}
+const isoDay=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value)?value:null;
+export function daysSince(day,today) {
+  const a=Date.parse(isoDay(day)+'T00:00:00Z'),b=Date.parse(isoDay(today)+'T00:00:00Z');
+  return Number.isFinite(a)&&Number.isFinite(b)?Math.round((b-a)/86400000):null;
+}
+export function openSinceText(entry,today,windowDays) {
+  if(!entry)return 'Sem histórico';
+  const days=daysSince(entry.since,today);
+  if(days==null)return 'Sem histórico';
+  if(entry.before_window)return `Há ${windowDays} dias ou mais`;
+  return days===0?'Nova hoje':days===1?'Aberta desde ontem':`Aberta há ${days} dias`;
+}
+// "Top recommendations": one row per control in attention, the computers it affects, the most
+// severe finding behind it and how many points of the score fixing it would add.
+export function topRecommendations(records,{evaluated=0,openSince=[],today=null,windowDays=7}={}) {
+  const byControl=new Map();
+  for(const r of records??[]) {
+    if(!r.analysis)continue;
+    for(const c of securityControls(r.analysis).controls) if(c.tone==='alert') {
+      const entry=byControl.get(c.id)??{id:c.id,title:CONTROL_ACTIONS[c.id]??c.title,control:c.title,statuses:[],devices:[],severity:null};
+      entry.devices.push(r);entry.statuses.push(c.status);
+      const worst=/gravidade (\S+?)\)/.exec(c.rule??'')?.[1]??null;
+      if(worst&&(entry.severity==null||severityOrder.indexOf(worst)<severityOrder.indexOf(entry.severity)))entry.severity=worst;
+      byControl.set(c.id,entry);
+    }
+  }
+  const rank=s=>s==null?severityOrder.length:severityOrder.indexOf(s);
+  return [...byControl.values()].map(e=>{
+    const ids=new Set(e.devices.map(r=>r.endpoint_id));
+    const since=(openSince??[]).filter(o=>o.control_id===e.id&&ids.has(o.endpoint_id)).sort((a,b)=>a.since<b.since?-1:a.since>b.since?1:0)[0]??null;
+    return {...e,gain:evaluated?Math.round(e.devices.length*1000/evaluated)/10:null,since,sinceText:today?openSinceText(since,today,windowDays):null};
+  }).sort((a,b)=>rank(a.severity)-rank(b.severity)||b.devices.length-a.devices.length||a.title.localeCompare(b.title));
+}
+// Per-computer change of one control between two days, in one sentence.
+export function postureEventText(e,name) {
+  const control=CONTROL_NAMES[e?.control_id]??'Controle';
+  return e?.change==='ok'?`${control} voltou ao normal em ${name}`:`${control} em atenção em ${name}`;
+}
+// The day the score fell the most, with the change that explains it, to annotate the chart.
+export function biggestDrop(series,events) {
+  let found=null;
+  for(let i=1;i<(series??[]).length;i++) {
+    const before=series[i-1].score,after=series[i].score;
+    if(before==null||after==null||after>=before)continue;
+    if(!found||before-after>found.drop)found={index:i,drop:before-after,date:series[i].date};
+  }
+  if(!found)return null;
+  const event=(events??[]).find(e=>e.date===found.date&&e.change==='alert');
+  return {...found,event:event??null};
+}
+// Network map (Lansweeper / CrowdStrike asset graph pattern): the gateway in the middle and
+// the other devices grouped by probable type around it. Lines say "seen on this network",
+// not cabling: the scan does not observe the physical topology.
+export const NETWORK_MAP_GROUPS=Object.freeze(['Computador','Roteador ou Wi-Fi','Impressora','Celular ou tablet','TV ou mídia','Outro']);
+const RECENT_DAYS=7;
+export function networkNodeStatus(d) {
+  const order=['Crítica','Alta','Média','Baixa','Informativa'];
+  const worst=(d?.findings??[]).map(f=>f.severity).sort((a,b)=>order.indexOf(a)-order.indexOf(b))[0];
+  if(worst==='Crítica'||worst==='Alta')return 'high';
+  if(worst)return 'medium';
+  const presence=d?.presence??(d?.active?'online':'no_response');
+  return presence==='online'?'ok':'offline';
+}
+// First seen in the last 7 days of the scan (not of the viewer's clock). Devices found by the
+// first scan of this network are the baseline, not "new": pass that time as baseline.
+export function isRecentDevice(d,reference,baseline) {
+  const first=Date.parse(d?.first_seen_at),at=Date.parse(reference),base=Date.parse(baseline);
+  if(Number.isFinite(base)&&first-base<3600000)return false;
+  return Number.isFinite(first)&&Number.isFinite(at)&&at-first<=RECENT_DAYS*86400000&&at>=first;
+}
+export function networkBaseline(items) {
+  const times=(items??[]).map(d=>Date.parse(d.first_seen_at)).filter(Number.isFinite);
+  return times.length?new Date(Math.min(...times)).toISOString():null;
+}
+export function networkCategoryCounts(items) {
+  const counts=Object.fromEntries(NETWORK_MAP_GROUPS.map(c=>[c,0]));
+  for(const d of items??[])counts[networkCategory(d)]++;
+  return counts;
+}
+const SERVICE_GROUPS=Object.freeze([['Compartilhamento de arquivos (SMB)',[445,139]],['Páginas web (HTTP/HTTPS)',[80,443,8080,8443]],['Windows RPC',[135]],
+  ['Impressão',[631,9100,515]],['Acesso remoto',[3389,22,23,5900]],['Bancos de dados',[3306,5432,1433,1521,27017,6379]]]);
+export function exposedServices(items) {
+  const rows=SERVICE_GROUPS.map(([name,ports])=>({name,ports,devices:(items??[]).filter(d=>(d.open_ports??[]).some(p=>ports.includes(p))).length}));
+  const known=new Set(SERVICE_GROUPS.flatMap(([,p])=>p));
+  rows.push({name:'Outras portas',ports:[],devices:(items??[]).filter(d=>(d.open_ports??[]).some(p=>!known.has(p))).length});
+  return rows.filter(r=>r.devices);
+}
+export function networkMapLayout(items) {
+  const gateway=(items??[]).find(d=>d.role==='gateway')??null;
+  const groups=NETWORK_MAP_GROUPS.map(category=>({category,items:(items??[]).filter(d=>d!==gateway&&networkCategory(d)===category)
+    .sort((a,b)=>String(a.ip).localeCompare(String(b.ip),undefined,{numeric:true}))})).filter(g=>g.items.length);
+  const CELL_X=118,CELL_Y=96;
+  const sized=groups.map(g=>{const cols=Math.ceil(Math.sqrt(g.items.length)),rows=Math.ceil(g.items.length/cols);return {...g,cols,rows,halfW:(cols-1)*CELL_X/2,halfH:(rows-1)*CELL_Y/2};});
+  const nodes=[],hubs=[];
+  sized.forEach((g,i)=>{
+    const angle=Math.PI+i*2*Math.PI/Math.max(1,sized.length);
+    // Each group sits just far enough out for its own grid; the map is wider than tall.
+    const R=Math.max(150,Math.hypot(g.halfW,g.halfH)+130);
+    const hx=Math.round(Math.cos(angle)*R*1.35),hy=Math.round(Math.sin(angle)*R);
+    // A group of several devices gets a frame; one line runs from the gateway to the frame's edge,
+    // so lines never cross the device labels inside it.
+    const many=g.items.length>1,fw=2*g.halfW+120,fh=2*g.halfH+104,fx=hx-fw/2,fy=hy-g.halfH-40;
+    let jx=hx,jy=hy;
+    if(many){const dx=-hx,dy=-(hy+12),k=Math.min(Math.abs(dx)?(fw/2)/Math.abs(dx):Infinity,Math.abs(dy)?(fh/2)/Math.abs(dy):Infinity);jx=Math.round(hx+dx*k);jy=Math.round(hy+12+dy*k);}
+    hubs.push({category:g.category,x:jx,y:jy,count:g.items.length,labelX:hx,labelY:many?fy-12:hy-g.halfH-48,frame:many?{x:fx,y:fy,w:fw,h:fh}:null});
+    g.items.forEach((d,k)=>{const col=k%g.cols,row=Math.floor(k/g.cols);
+      nodes.push({d,category:g.category,x:hx-g.halfW+col*CELL_X,y:hy-g.halfH+row*CELL_Y,grouped:many});});
+  });
+  const xs=[0,...nodes.map(n=>n.x)],ys=[0,...nodes.map(n=>n.y),...hubs.map(h=>h.labelY)];
+  const minX=Math.min(...xs)-80,maxX=Math.max(...xs)+80,minY=Math.min(...ys)-30,maxY=Math.max(...ys)+70;
+  return {gateway,nodes,hubs,viewBox:[minX,minY,maxX-minX,maxY-minY]};
 }

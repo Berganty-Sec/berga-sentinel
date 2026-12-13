@@ -51,6 +51,55 @@ consultar mais páginas. Ausência, erro e análise parcial não representam seg
 IdP externo, certificados reais, implantação Ubuntu e carga operacional precisam
 de homologação separada.
 
+## Visão geral e evolução da pontuação
+
+A Visão geral segue o padrão dos consoles de segurança (Microsoft Defender,
+Tenable): pontuação de conformidade, evolução diária, computadores por
+exposição, achados por gravidade, cobertura da coleta, principais
+recomendações, computadores mais expostos e mudanças recentes.
+
+- **Pontuação**: verificações aprovadas ÷ verificações avaliadas × 100, somando
+  os 11 controles do Windows de cada computador. Controles não verificados
+  aparecem à parte e não reduzem a pontuação. Meta exibida: 90.
+- **Evolução**: `GET /dashboard/v1/clients/{id}/posture?days=7|30&utc_offset=MIN`
+  (`endpoints:read` e `analyses:read`). Para cada computador ativo (até 50) e
+  cada dia local da janela, vale a última coleta analisada até o fim daquele
+  dia; antes da primeira coleta na janela o computador não entra no dia. Cada
+  coleta é lida com `dashboard_report.security_controls`, a mesma leitura dos
+  cartões. A resposta traz a série diária, desde quando cada controle em
+  atenção está aberto (`open_since`) e as mudanças entre dias (`events`, até
+  40). Não há tabela nova: usa as análises mantidas pelo prazo de retenção
+  (`retention_days`, padrão 90). O painel lê a evolução só na Visão geral e no
+  máximo a cada 5 minutos.
+- **Ganho na pontuação** de uma recomendação: pontos que a pontuação sobe se
+  o controle for corrigido em todos os computadores afetados.
+
+## Mapa da rede
+
+A aba Rede segue o padrão de mapa de ativos (Lansweeper, CrowdStrike Falcon):
+
+- **Tipos**: um bloco por tipo provável (computadores, roteadores e Wi-Fi,
+  impressoras, celulares e tablets, TVs e mídia, outros) com a contagem; clicar
+  num bloco filtra o mapa e a tabela.
+- **Mapa**: o gateway no centro e os aparelhos agrupados pelo tipo provável ao
+  redor. A borda de cada aparelho mostra a situação (achado alto ou crítico,
+  achado médio ou baixo, online sem achados, offline); um anel tracejado azul
+  marca o que apareceu pela primeira vez nos últimos 7 dias, sem contar os
+  aparelhos da primeira varredura da rede. As linhas só agrupam por tipo: a
+  varredura não observa cabos nem a topologia física. Busca e filtros rápidos
+  (com achados, novos em 7 dias, offline) apagam os aparelhos que não batem,
+  sem mudar a posição dos outros.
+- **Painel lateral**: o aparelho selecionado (por padrão o de achado mais
+  grave, ou o gateway), com IP, MAC, fabricante, tipo e sistema prováveis,
+  achados e portas abertas; "Abrir ficha completa" abre a ficha já existente.
+- **Mudanças na rede** e **Serviços expostos**: as mudanças mais recentes do
+  histórico de ativos e quantos aparelhos têm portas abertas por grupo (SMB,
+  web, RPC, impressão, acesso remoto, bancos de dados, outras).
+
+Tudo é calculado no navegador a partir da mesma leitura
+`GET /dashboard/v1/clients/{id}/network`; não há rota nova. No celular o mapa
+rola para o lado.
+
 ## Último contato dos endpoints
 
 A lista de endpoints traz `last_contact_at` e `contact_state` para cada endpoint, e
