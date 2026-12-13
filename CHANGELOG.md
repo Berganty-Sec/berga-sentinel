@@ -10,6 +10,15 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
   posição da rolagem e a animação de entrada só roda ao abrir o painel.
 
 ### Adicionado
+- Aba Rede com painel por aparelho e filtros. O botão "Detalhes" abre um painel
+  lateral com identificação (tipo e sistema com confiança e o "por quê"),
+  serviços por porta (programa e detalhe observados), achados com a
+  recomendação e o histórico (primeira e última vez visto, IPs e nomes
+  anteriores, mudanças recentes). Filtros por categoria (computador, celular,
+  impressora, roteador/Wi-Fi, TV/mídia, outro), fabricante, sistema, situação e
+  achados, além de busca por IP, nome, MAC ou fabricante (filtram a página
+  carregada, de até 50 aparelhos). O relatório PDF ganhou a tabela "Achados da
+  rede" e a contagem por severidade no resumo executivo.
 - Achados e alertas de rede. A aba Rede ganhou o quadro "Achados da rede" e
   cada aparelho mostra quantos achados tem e o pior. As regras usam o que a
   varredura observou: Telnet, FTP sem TLS, SMBv1 e Área de Trabalho Remota sem

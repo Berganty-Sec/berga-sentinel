@@ -292,6 +292,18 @@ class ReportRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('1 de 3: RECEPCAO-01', text)
         self.assertIn('1 de 3: NOTEBOOK-VENDAS', text)
 
+    async def test_report_lists_network_findings_with_their_basis(self):
+        self.add_computer('RECEPCAO-01')
+        flagged = network_fixtures.audit()
+        flagged['devices'][0].update(
+            open_ports=[23, 80, 443, 3306],
+            service_details=[{'port': 23, 'name': 'Telnet', 'product': '', 'detail': '', 'flags': ['telnet']}])
+        self.store_scan(devices=flagged['devices'])
+        text = ' '.join(pdf_text((await self.fetch()).content).split())
+        for expected in ('Achados da rede', 'Telnet sem criptografia ativo', 'Banco de dados acessível pela rede',
+                         'porta 23', 'Observado', 'A investigar', 'Achados da rede por severidade: Alta: 1, Média: 1'):
+            self.assertIn(expected, text)
+
     async def test_report_through_the_gateway_route_rules(self):
         from berga_sentinel.backend.gateway_api import ROUTE, REPORT_FILENAME
         client_id = self.principal.client_id

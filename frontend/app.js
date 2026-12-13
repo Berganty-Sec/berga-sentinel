@@ -1,7 +1,7 @@
-import {networkEventText,deviceFindingSummary,networkFindingWhere,FINDING_BASIS_TEXT,serviceLines,identificationLines,label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
+import {networkEventText,networkCategory,networkKey,networkSystem,networkFilterValues,filterNetworkDevices,NETWORK_CATEGORIES,deviceFindingSummary,networkFindingWhere,FINDING_BASIS_TEXT,serviceLines,identificationLines,label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
 
 const root=document.getElementById('app');
-const s={session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,reportOpen:false,reportBusy:false,reportMessage:null,reportCompany:'',last:null,error:null,busy:true};
+const s={netFilter:{},netDevice:null,netDrawerShown:false,session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,reportOpen:false,reportBusy:false,reportMessage:null,reportCompany:'',last:null,error:null,busy:true};
 const views={overview:'Visão geral',devices:'Dispositivos',network:'Rede',security:'Segurança',history:'Histórico',session:'Clientes e sessão'};
 function el(tag,attrs={},...children) {
   const node=document.createElement(tag);
@@ -104,7 +104,7 @@ function restart({clear=false}={}) {
 }
 function selectClient(value) {
   if(value===s.client){s.scopeOpen=false;render();}
-  else {s.client=value;s.reportOpen=false;s.reportMessage=null;s.reportCompany='';s.cursor=null;s.back=[];s.detail=null;s.analysisCursor=null;s.networkCursor=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
+  else {s.client=value;s.reportOpen=false;s.reportMessage=null;s.reportCompany='';s.cursor=null;s.back=[];s.detail=null;s.analysisCursor=null;s.networkCursor=null;s.netFilter={};s.netDevice=null;s.priorityFilter='all';s.expanded=false;s.scopeOpen=false;restart({clear:true});}
   document.getElementById('scope-toggle')?.focus();
 }
 function selectDetail(value,view=s.view) {
@@ -113,7 +113,7 @@ function selectDetail(value,view=s.view) {
   if(value&&view==='devices')document.getElementById('device-profile')?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
   else window.scrollTo(0,0);
 }
-function nav(view) { s.view=view;s.drawerOpen=false;s.drawerShown=false; render(); }
+function nav(view) { s.view=view;s.drawerOpen=false;s.drawerShown=false;s.netDevice=null;s.netDrawerShown=false; render(); }
 const card=(title,body)=>el('section',{class:'card'},el('h2',{},title),body);
 function table(headers,rows) { for(const row of rows)for(const [index,cell] of [...row.children].entries())cell.dataset.label=headers[index]??''; return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
 function timestamps(meta,analysis) {
@@ -332,7 +332,8 @@ function networkFindingsCard(meta) {
 function networkView() {
   const meta=s.network?.metadata,items=s.network?.items??[];
   if(!meta)return [card('Rede do cliente',el('p',{class:'notice'},'Nenhuma varredura de rede recebida, ou sem permissão de inventário. Rode o auditor de rede com o envio ao servidor ligado.'))];
-  const rows=items.map(d=>el('tr',{},el('td',{},el('strong',{class:'mono'},d.ip),el('small',{},roleNames[d.role]??d.role),deviceFindingSummary(d)?el('small',{},badge(deviceFindingSummary(d).worst),' ',deviceFindingSummary(d).text):null),el('td',{},d.hostname??'Sem nome'),el('td',{class:'mono'},d.mac??'—'),el('td',{},d.vendor??'—'),
+  const shown=filterNetworkDevices(items,s.netFilter),open=s.netDevice?items.find(d=>networkKey(d)===s.netDevice):null;
+  const rows=shown.map(d=>el('tr',{class:s.netDevice===networkKey(d)?'selected':''},el('td',{},el('strong',{class:'mono'},d.ip),el('small',{},roleNames[d.role]??d.role),deviceFindingSummary(d)?el('small',{},badge(deviceFindingSummary(d).worst),' ',deviceFindingSummary(d).text):null,el('button',{type:'button',class:'ghost-button small-button','data-network-device':networkKey(d),onclick:()=>openNetworkDevice(networkKey(d))},'Detalhes')),el('td',{},d.hostname??'Sem nome'),el('td',{class:'mono'},d.mac??'—'),el('td',{},d.vendor??'—'),
     el('td',{title:d.basis?.length?`Por quê: ${d.basis.join('; ')}`:null},...identificationLines(d).map((line,i)=>i?el('small',{},line):line)),el('td',{},...(d.open_ports.length?serviceLines(d).map(line=>el('small',{class:'service-line'},line)):['Nenhuma da lista'])),el('td',{},d.discovered_by.join(', ')||'—'),el('td',{},badge(d.presence??(d.active?'online':'no_response')),el('small',{},d.last_seen_at?`Visto por último: ${date(d.last_seen_at)}`:'Nunca respondeu'),d.first_seen_at?el('small',{},`Primeira vez: ${date(d.first_seen_at)}`):null)));
   return [el('section',{class:'scope-strip','aria-label':'Resumo da varredura de rede'},
     el('div',{},el('strong',{id:'network-devices'},meta.device_count),el('span',{},'Dispositivos encontrados')),
@@ -342,12 +343,59 @@ function networkView() {
     el('div',{},el('strong',{class:'compact'},date(meta.completed_at)),el('span',{},'Varredura concluída')),
     el('div',{},el('strong',{class:'compact'},badge(meta.freshness)),el('span',{},'Frescor da varredura'))),
     el('p',{class:'muted view-note'},`Observações do auditor de rede (IP, MAC, fabricante, nome e portas abertas). Gateway: ${meta.gateway??'não identificado'} · computador do auditor: ${meta.local_ipv4??'não identificado'} · recebida em ${date(meta.received_at)}. Tipo e sistema são palpites; um aparelho só no cache ARP pode estar desligado. Offline: respondeu nos últimos ${meta.history?.days??30} dias e não agora.${meta.history?.source==='assets'?` Histórico de ${meta.history.assets_known} ${meta.history.assets_known===1?'aparelho':'aparelhos'} desde a primeira varredura.`:''}`),
+    open?[el('div',{class:'drawer-backdrop','aria-hidden':true,onclick:closeNetworkDevice}),networkDetail(open,meta)]:null,
     networkFindingsCard(meta),
-    card('Dispositivos na rede',rows.length?table(['Endereço','Nome','MAC','Fabricante','Tipo provável','Portas abertas','Descoberto por','Situação'],rows):el('p',{class:'muted'},'A varredura não encontrou dispositivos.')),
+    card('Dispositivos na rede',[networkFilters(items),shown.length<items.length?el('p',{class:'muted',id:'network-filtered'},`Mostrando ${shown.length} de ${items.length} aparelhos desta página.`):null,shown.length?table(['Endereço','Nome','MAC','Fabricante','Tipo provável','Portas abertas','Descoberto por','Situação'],rows):el('p',{class:'muted'},items.length?'Nenhum aparelho com estes filtros.':'A varredura não encontrou dispositivos.')]),
     el('div',{class:'pager'},button('Início da lista',()=>{s.networkCursor=null;restart();},s.busy||!s.networkCursor),button('Mais dispositivos',()=>{s.networkCursor=s.network.page.next_cursor;restart();},!s.network?.page.next_cursor||s.busy)),
     meta.history?.source==='assets'?card('Mudanças na rede',(meta.events??[]).length?el('ol',{class:'event-list',id:'network-events'},meta.events.map(e=>el('li',{},el('span',{},networkEventText(e)),el('small',{},date(e.occurred_at))))):el('p',{class:'muted'},'Nenhuma mudança registrada desde a primeira varredura desta rede.')):null];
 }
 const roleNames={gateway:'Gateway',auditor:'Computador do auditor',host:'Dispositivo'};
+function openNetworkDevice(key) { s.netDevice=key;s.netDrawerShown=false;render(); }
+function closeNetworkDevice() { s.netDevice=null;s.netDrawerShown=false;render(); }
+function networkFilters(items) {
+  const v=networkFilterValues(items),f=s.netFilter;
+  const pick=(id,text,key,options)=>el('label',{},text,el('select',{id,onchange:e=>{s.netFilter={...s.netFilter,[key]:e.target.value};render();}},
+    el('option',{value:''},'Todos'),options.map(([value,name])=>el('option',{value,selected:f[key]===value},name))));
+  return el('div',{class:'toolbar network-filters'},
+    el('label',{},'Busca',el('input',{id:'network-search',type:'search',value:f.query??'',placeholder:'IP, nome, MAC ou fabricante',oninput:e=>{s.netFilter={...s.netFilter,query:e.target.value};render();}})),
+    pick('network-category','Categoria','category',v.categories.map(c=>[c,c])),
+    pick('network-vendor','Fabricante','vendor',v.vendors.map(c=>[c,c])),
+    pick('network-os','Sistema','os',v.systems.map(c=>[c,c])),
+    pick('network-presence','Situação','presence',[['online','Online'],['no_response','Sem resposta'],['offline','Offline']]),
+    pick('network-severity','Achados','severity',[['Alta','Alta ou mais grave'],['Média','Média ou mais grave'],['Informativa','Qualquer achado'],['none','Sem achados']]));
+}
+function networkDetail(d,meta) {
+  const attrs={class:'surface device-profile network-profile'+(s.netDrawerShown?'':' drawer-enter'),id:'network-profile','data-keep-scroll':true};
+  s.netDrawerShown=true;
+  const key=networkKey(d),findings=(meta.findings??[]).filter(f=>f.ip===d.ip&&f.asset===key);
+  const events=(meta.events??[]).filter(e=>e.asset===key);
+  const close=el('button',{type:'button',class:'ghost-button',id:'close-network-device',onclick:closeNetworkDevice},'Fechar');
+  const head=el('div',{class:'profile-head'},el('span',{class:'device-symbol large','aria-hidden':true},icon('network')),
+    el('div',{class:'profile-title'},el('p',{class:'section-overline'},`${networkCategory(d)} · ${roleNames[d.role]??d.role}`),el('h2',{},d.hostname??d.ip),
+      el('p',{},[d.ip,d.vendor].filter(Boolean).join(' · ')),el('small',{class:'mono'},d.mac??'MAC não observado')),
+    el('div',{class:'profile-actions'},el('div',{class:'badges'},badge(d.presence??(d.active?'online':'no_response'))),el('div',{class:'buttons'},close)));
+  const item=(label,value)=>value==null||value===''?null:el('li',{},el('span',{class:'muted'},label),' ',el('strong',{},value));
+  const ident=el('article',{class:'profile-card'},el('div',{class:'card-heading'},el('h3',{},'Identificação')),
+    el('ul',{class:'fact-list'},item('Tipo provável',d.device_type?`${d.device_type}${d.type_confidence!=null?` (${d.type_confidence}%)`:''}`:'Não identificado'),
+      item('Sistema',`${networkSystem(d)}${d.os_confidence!=null?` (${d.os_confidence}%)`:''}`),item('Fabricante da placa',d.vendor),
+      item('Descoberto por',d.discovered_by.join(', ')||null)),
+    d.basis?.length?[el('p',{class:'tile-title'},'Por quê (fatos observados)'),el('ul',{class:'basis-list',id:'network-basis'},d.basis.map(b=>el('li',{},b)))]
+      :el('p',{class:'muted'},'Sem fatos detalhados: varredura antiga (v1) ou nada além das portas.'));
+  const byPort=new Map((d.services??[]).map(x=>[x.port,x]));
+  const services=el('article',{class:'profile-card'},el('div',{class:'card-heading'},el('h3',{},'Serviços'),el('span',{class:'neutral-count'},d.open_ports.length)),
+    d.open_ports.length?table(['Porta','Serviço','Programa','Detalhe'],d.open_ports.map(p=>{const x=byPort.get(p);
+      return el('tr',{},el('td',{class:'mono'},p),el('td',{},x?.name??'—'),el('td',{},x?.product??'—'),el('td',{},x?.detail??'—'));}))
+      :el('p',{class:'empty'},'Nenhuma porta da lista respondeu.'));
+  const found=el('article',{class:'profile-card'},el('div',{class:'card-heading'},el('h3',{},'Achados'),el('span',{class:'neutral-count'},findings.length)),
+    findings.length?el('ol',{class:'finding-list'},findings.map(f=>el('li',{},el('div',{class:'finding-head'},badge(f.severity),el('strong',{},f.title),el('small',{},FINDING_BASIS_TEXT[f.basis]??f.basis)),
+      el('p',{},f.evidence),el('p',{class:'muted'},`O que fazer: ${f.recommendation}`))))
+      :el('p',{class:'empty'},d.active?'Nenhum achado para este aparelho.':'Achados só são avaliados para aparelhos que responderam à última varredura.'));
+  const history=el('article',{class:'profile-card'},el('div',{class:'card-heading'},el('h3',{},'Histórico')),
+    el('ul',{class:'fact-list'},item('Primeira vez',d.first_seen_at?date(d.first_seen_at):null),item('Visto por último',d.last_seen_at?date(d.last_seen_at):'Nunca respondeu'),
+      item('IPs anteriores',(d.known_ips??[]).filter(ip=>ip!==d.ip).join(', ')||null),item('Nomes anteriores',(d.known_hostnames??[]).filter(n=>n!==d.hostname).join(', ')||null)),
+    events.length?el('ol',{class:'event-list'},events.map(e=>el('li',{},el('span',{},networkEventText(e)),el('small',{},date(e.occurred_at))))):el('p',{class:'muted'},'Nenhuma mudança deste aparelho entre as mais recentes da rede.'));
+  return el('section',attrs,head,el('div',{class:'profile-grid'},ident,services),el('div',{class:'profile-grid'},found,history));
+}
 // CSP forbids inline style attributes: the usage bar is drawn with SVG geometry.
 function meter(percent,name) {
   const bar=svg('svg',{class:'meter',viewBox:'0 0 100 6',preserveAspectRatio:'none',role:'meter','aria-valuemin':0,'aria-valuemax':100,'aria-valuenow':percent,'aria-label':name});
@@ -474,7 +522,8 @@ function render() {
 window.addEventListener('pagehide',()=>poller.stop());
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&s.scopeOpen){s.scopeOpen=false;render();document.getElementById('scope-toggle')?.focus();}
   else if(event.key==='Escape'&&s.reportOpen){s.reportOpen=false;render();document.getElementById('report-toggle')?.focus();}
-  else if(event.key==='Escape'&&s.drawerOpen&&s.view==='devices')closeDetail();});
+  else if(event.key==='Escape'&&s.drawerOpen&&s.view==='devices')closeDetail();
+  else if(event.key==='Escape'&&s.netDevice&&s.view==='network')closeNetworkDevice();});
 matchMedia('(max-width:600px)').addEventListener('change',()=>{if(s.view==='overview')render();});
 const peer=tabPeer(typeof BroadcastChannel==='function'?new BroadcastChannel('berga-sentinel-tab'):null,sessionStorage);
 async function boot() {

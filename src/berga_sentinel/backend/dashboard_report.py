@@ -51,6 +51,17 @@ POLICY_SOURCE = 'Local/collection-policy'
 ITEM_PATH = re.compile(r'^inventory\.(disks|interfaces)\[(\d+)\]\.(\w+)$')
 
 
+NETWORK_BASIS_NAMES = {'observado': 'Observado', 'a investigar': 'A investigar', 'mudança': 'Mudança recente'}
+
+
+def _network_findings_sentence(meta):
+    counts = {k: v for k, v in (meta.get('finding_counts') or {}).items() if v}
+    if not counts:
+        return ''
+    return (' Achados da rede por severidade: ' + ', '.join(f'{name}: {count}' for name, count in counts.items())
+            + ' (detalhes na seção da rede).')
+
+
 def js_text(value):
     """String(value) as JavaScript writes it, for values interpolated in the same messages."""
     if value is None:
@@ -835,7 +846,8 @@ def render_report(data, *, company, tz, generated):
                            f'{network["metadata"]["device_count"]} dispositivos na última varredura '
                            f'({presence.get("online", 0)} online e {presence.get("no_response", 0)} sem resposta).'
                            + (f' {offline} {"dispositivo visto" if offline == 1 else "dispositivos vistos"} em '
-                              f'varreduras anteriores {"está" if offline == 1 else "estão"} offline agora.' if offline else '')))
+                              f'varreduras anteriores {"está" if offline == 1 else "estão"} offline agora.' if offline else '')
+                           + _network_findings_sentence(network['metadata'])))
     if alerts_by_control:
         story.append(p('Principais pontos de atenção e recomendações', h2))
         attention = [heads('Controle', 'Computadores afetados', 'Recomendação')]
@@ -995,6 +1007,25 @@ def render_report(data, *, company, tz, generated):
         story.append(table(device_rows, [27, 33, 38, 27, 24, 29], styles=styles))
         if network['truncated']:
             story.append(p(f'Lista limitada aos primeiros {MAX_REPORT_NETWORK_DEVICES} dispositivos.', small_muted))
+        net_findings = meta.get('findings') or []
+        story += [Spacer(1, 4 * mm), p('Achados da rede', h2)]
+        if not net_findings:
+            story.append(p('Nenhum achado nos dispositivos que responderam à última varredura. Isso vale só para as '
+                           'portas e protocolos verificados.', small))
+        else:
+            story.append(p('"Observado" é o que o próprio serviço mostrou; "a investigar" é só uma porta aberta, que '
+                           'sozinha não confirma problema; "mudança" vem do histórico dos últimos dias.', small_muted))
+            finding_rows = [heads('Severidade', 'Achado', 'Onde', 'Base', 'O que fazer')]
+            finding_styles = []
+            for index, item in enumerate(net_findings, start=1):
+                where = ' · '.join(x for x in (js_text(item.get('hostname')) if item.get('hostname') else None, item['ip'],
+                                               f'porta {item["port"]}' if item.get('port') else None) if x)
+                finding_rows.append([p(item['severity'], cell_bold), p(item['title'], small), p(where, small),
+                                     p(NETWORK_BASIS_NAMES.get(item['basis'], item['basis']), small),
+                                     p(item['recommendation'], small)])
+                finding_styles.append(('BACKGROUND', (0, index), (0, index),
+                                       tone_fill['alert' if item['severity'] in ('Crítica', 'Alta', 'Média') else 'unknown']))
+            story.append(table(finding_rows, [20, 42, 36, 20, 60], styles=finding_styles))
 
     # Method and limits.
     story += [CondPageBreak(70 * mm), p(f'{section + 1}. Metodologia e limitações', h1)]
