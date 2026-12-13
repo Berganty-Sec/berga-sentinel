@@ -535,3 +535,85 @@ export function networkEventText(e) {
     default: return `${who}: mudança registrada`;
   }
 }
+// Overview: compliance score, exposure, recommendations and changes (Defender/Tenable pattern).
+// The score is approved checks over evaluated checks; checks that could not be verified are
+// counted apart and never turn into failures.
+export const CONTROL_NAMES=Object.freeze({firewall:'Firewall do Windows',defender:'Microsoft Defender',updates:'Windows Update',bitlocker:'BitLocker',uac:'UAC',secure_boot:'Secure Boot',remote_desktop:'Área de Trabalho Remota',smb1:'SMBv1',guest:'Contas internas',antivirus:'Antivírus',local_accounts:'Contas administradoras'});
+const CONTROL_ACTIONS=Object.freeze({firewall:'Ativar o Firewall do Windows em todos os perfis',defender:'Reativar a proteção do Microsoft Defender',updates:'Instalar as atualizações do Windows',bitlocker:'Ligar o BitLocker no disco do sistema',uac:'Reativar o Controle de Conta de Usuário',secure_boot:'Ativar o Secure Boot',remote_desktop:'Restringir a Área de Trabalho Remota',smb1:'Desativar o compartilhamento antigo SMBv1',guest:'Desativar as contas internas Convidado e Administrador',antivirus:'Manter um antivírus ativo e atualizado',local_accounts:'Reduzir as contas administradoras'});
+export function postureCounts(records) {
+  let ok=0,alert=0,unknown=0,computers=0;
+  for(const r of records??[]) { if(!r.analysis)continue; const c=securityControls(r.analysis);ok+=c.ok;alert+=c.alert;unknown+=c.unknown;computers++; }
+  return {ok,alert,unknown,computers,score:ok+alert?Math.round(ok*100/(ok+alert)):null};
+}
+// One step per point of the series: the change from the previous day with a score.
+export function scoreDelta(series) {
+  const scored=(series??[]).filter(d=>d.score!=null);
+  return scored.length>1&&scored.at(-1).date===series.at(-1).date?scored.at(-1).score-scored.at(-2).score:null;
+}
+const exposureRank={'Crítica':'high','Alta':'high','Média':'medium','Baixa':'low','Informativa':'low'};
+export const EXPOSURE_LEVELS=Object.freeze([['high','Alta'],['medium','Média'],['low','Baixa'],['none','Sem achados'],['unanalysed','Sem análise']]);
+export function exposureLevel(record) {
+  if(!record?.analysis)return 'unanalysed';
+  const levels=(record.analysis.findings??[]).map(f=>exposureRank[f.severity]??'low');
+  return ['high','medium','low'].find(l=>levels.includes(l))??'none';
+}
+export function exposureCounts(records) {
+  const counts=Object.fromEntries(EXPOSURE_LEVELS.map(([k])=>[k,0]));
+  for(const r of records??[])counts[exposureLevel(r)]++;
+  return counts;
+}
+export function findingCounts(records) {
+  const counts=Object.fromEntries(severityOrder.map(s=>[s,0]));
+  for(const r of records??[])for(const f of r.analysis?.findings??[])if(f.severity in counts)counts[f.severity]++;
+  return counts;
+}
+const isoDay=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value)?value:null;
+export function daysSince(day,today) {
+  const a=Date.parse(isoDay(day)+'T00:00:00Z'),b=Date.parse(isoDay(today)+'T00:00:00Z');
+  return Number.isFinite(a)&&Number.isFinite(b)?Math.round((b-a)/86400000):null;
+}
+export function openSinceText(entry,today,windowDays) {
+  if(!entry)return 'Sem histórico';
+  const days=daysSince(entry.since,today);
+  if(days==null)return 'Sem histórico';
+  if(entry.before_window)return `Há ${windowDays} dias ou mais`;
+  return days===0?'Nova hoje':days===1?'Aberta desde ontem':`Aberta há ${days} dias`;
+}
+// "Top recommendations": one row per control in attention, the computers it affects, the most
+// severe finding behind it and how many points of the score fixing it would add.
+export function topRecommendations(records,{evaluated=0,openSince=[],today=null,windowDays=7}={}) {
+  const byControl=new Map();
+  for(const r of records??[]) {
+    if(!r.analysis)continue;
+    for(const c of securityControls(r.analysis).controls) if(c.tone==='alert') {
+      const entry=byControl.get(c.id)??{id:c.id,title:CONTROL_ACTIONS[c.id]??c.title,control:c.title,statuses:[],devices:[],severity:null};
+      entry.devices.push(r);entry.statuses.push(c.status);
+      const worst=/gravidade (\S+?)\)/.exec(c.rule??'')?.[1]??null;
+      if(worst&&(entry.severity==null||severityOrder.indexOf(worst)<severityOrder.indexOf(entry.severity)))entry.severity=worst;
+      byControl.set(c.id,entry);
+    }
+  }
+  const rank=s=>s==null?severityOrder.length:severityOrder.indexOf(s);
+  return [...byControl.values()].map(e=>{
+    const ids=new Set(e.devices.map(r=>r.endpoint_id));
+    const since=(openSince??[]).filter(o=>o.control_id===e.id&&ids.has(o.endpoint_id)).sort((a,b)=>a.since<b.since?-1:a.since>b.since?1:0)[0]??null;
+    return {...e,gain:evaluated?Math.round(e.devices.length*1000/evaluated)/10:null,since,sinceText:today?openSinceText(since,today,windowDays):null};
+  }).sort((a,b)=>rank(a.severity)-rank(b.severity)||b.devices.length-a.devices.length||a.title.localeCompare(b.title));
+}
+// Per-computer change of one control between two days, in one sentence.
+export function postureEventText(e,name) {
+  const control=CONTROL_NAMES[e?.control_id]??'Controle';
+  return e?.change==='ok'?`${control} voltou ao normal em ${name}`:`${control} em atenção em ${name}`;
+}
+// The day the score fell the most, with the change that explains it, to annotate the chart.
+export function biggestDrop(series,events) {
+  let found=null;
+  for(let i=1;i<(series??[]).length;i++) {
+    const before=series[i-1].score,after=series[i].score;
+    if(before==null||after==null||after>=before)continue;
+    if(!found||before-after>found.drop)found={index:i,drop:before-after,date:series[i].date};
+  }
+  if(!found)return null;
+  const event=(events??[]).find(e=>e.date===found.date&&e.change==='alert');
+  return {...found,event:event??null};
+}

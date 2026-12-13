@@ -38,7 +38,8 @@ class ASGIInternal:
         self.key = key
         self.last_headers = None
 
-    async def read(self, path, query, session, *, report=False):
+    async def read(self, path, query, session, *, report=False, slow=False):
+        self.last_slow = slow
         from fastapi.responses import Response
         headers = {'X-Berga-Operator-Proxy-Token': self.key, 'X-Berga-Operator-Verified': 'SUCCESS',
             'X-Berga-Operator-Issuer': session['issuer'], 'X-Berga-Operator-Subject': session['subject']}
@@ -415,6 +416,22 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.browser.get(self.path(), params={'company': 'x'})).status_code, 400)
         self.assertEqual((await self.browser.get(report, headers={'Sec-Fetch-Site': 'cross-site'})).status_code, 403)
         other = '/dashboard/v1/clients/' + self.other.client_id + '/report'
+        self.assertEqual((await self.browser.get(other)).status_code, 404)
+
+    async def test_posture_trend_takes_only_its_own_parameters_and_the_longer_budget(self):
+        trend = '/dashboard/v1/clients/' + self.principal.client_id + '/posture'
+        self.assertEqual((await self.browser.get(trend)).status_code, 401)
+        await self.login()
+        response = await self.browser.get(trend, params={'days': '30', 'utc_offset': '-180'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()['items']), 30)
+        self.assertTrue(self.internal.last_slow)
+        for params in ({'limit': 1}, {'cursor': 'x'}, {'company': 'x'}, {'days': '9'}):
+            self.assertEqual((await self.browser.get(trend, params=params)).status_code, 400, params)
+        self.assertEqual((await self.browser.get(self.path(), params={'days': '7'})).status_code, 400)
+        await self.browser.get(self.path())
+        self.assertFalse(self.internal.last_slow)
+        other = '/dashboard/v1/clients/' + self.other.client_id + '/posture'
         self.assertEqual((await self.browser.get(other)).status_code, 404)
 
     async def test_query_callback_duplicate_fields_and_cookie_shadowing_denied(self):

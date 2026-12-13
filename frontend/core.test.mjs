@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {networkEventText,networkCategory,networkKey,networkFilterValues,filterNetworkDevices,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR} from './core.js';
+import {networkEventText,networkCategory,networkKey,networkFilterValues,filterNetworkDevices,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR,postureCounts,scoreDelta,exposureCounts,findingCounts,topRecommendations,openSinceText,postureEventText,biggestDrop} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -462,4 +462,51 @@ test('network categories, filters and keys', () => {
   assert.deepEqual(ips({severity:'none'}),['192.168.0.20','192.168.0.41','192.168.0.50','192.168.0.60']);
   assert.deepEqual(ips({query:'recepcao'}),['192.168.0.10']);
   assert.deepEqual(ips({os:'Não identificado',vendor:'Nokia'}),['192.168.0.1']);
+});
+// Overview score, exposure, recommendations and the trend annotation.
+const withBitlockerOff=(id,extra=[])=>({endpoint_id:id,name:id.toUpperCase(),analysis:{currentness:'current',freshness:'fresh',effective_state:'completed',
+  security_observations:healthy().map(o=>o.field==='security.bitlocker_system_drive'?{...o,value:2}:o).concat(extra),
+  evaluations:[{evidence_kind:'windows.bitlocker.system_drive',rule_id:'r.bitlocker',state:'finding',observations:[]}],
+  findings:[{rule_id:'r.bitlocker',severity:'Alta',title:'BitLocker desligado'}]}});
+const clean=id=>({endpoint_id:id,name:id,analysis:{currentness:'current',freshness:'fresh',effective_state:'completed',security_observations:healthy(),evaluations:[],findings:[]}});
+test('posture counts approved over evaluated checks and keeps unverified apart',()=>{
+  const rows=[withBitlockerOff('a'),clean('b'),{endpoint_id:'c',analysis:null}];
+  const p=postureCounts(rows);
+  assert.equal(p.computers,2);assert.equal(p.ok+p.alert+p.unknown,22);assert.equal(p.alert,1);
+  assert.equal(p.score,Math.round(p.ok*100/(p.ok+p.alert)));
+  assert.equal(postureCounts([]).score,null);
+});
+test('the delta needs a score today and on an earlier day',()=>{
+  assert.equal(scoreDelta([{date:'1',score:80},{date:'2',score:null},{date:'3',score:89}]),9);
+  assert.equal(scoreDelta([{date:'1',score:80},{date:'2',score:null}]),null);
+  assert.equal(scoreDelta([{date:'1',score:80}]),null);
+});
+test('exposure follows the most severe current finding, and missing analysis is its own bucket',()=>{
+  const rows=[withBitlockerOff('a'),clean('b'),{endpoint_id:'c'},{endpoint_id:'d',analysis:{findings:[{severity:'Informativa'}]}}];
+  assert.deepEqual(exposureCounts(rows),{high:1,medium:0,low:1,none:1,unanalysed:1});
+  assert.deepEqual(findingCounts(rows),{'Crítica':0,'Alta':1,'Média':0,'Baixa':0,'Informativa':1});
+});
+test('recommendations group computers per control with severity, gain and age',()=>{
+  const rows=[withBitlockerOff('a'),withBitlockerOff('b'),clean('c')];
+  const list=topRecommendations(rows,{evaluated:40,today:'2026-12-13',windowDays:7,
+    openSince:[{endpoint_id:'a',control_id:'bitlocker',since:'2026-12-11',before_window:false},{endpoint_id:'b',control_id:'bitlocker',since:'2026-12-12',before_window:false}]});
+  assert.equal(list.length,1);
+  const [r]=list;
+  assert.equal(r.title,'Ligar o BitLocker no disco do sistema');assert.equal(r.severity,'Alta');
+  assert.deepEqual(r.devices.map(d=>d.endpoint_id),['a','b']);assert.equal(r.gain,5);
+  assert.equal(r.sinceText,'Aberta há 2 dias');
+  assert.equal(openSinceText({since:'2026-12-13'},'2026-12-13',7),'Nova hoje');
+  assert.equal(openSinceText({since:'2026-12-12'},'2026-12-13',7),'Aberta desde ontem');
+  assert.equal(openSinceText({since:'2026-12-07',before_window:true},'2026-12-13',7),'Há 7 dias ou mais');
+  assert.equal(openSinceText(null,'2026-12-13',7),'Sem histórico');
+  assert.equal(topRecommendations(rows)[0].gain,null);
+});
+test('changes read as one sentence and the steepest fall is annotated with its cause',()=>{
+  assert.equal(postureEventText({control_id:'uac',change:'alert'},'FINANCEIRO-01'),'UAC em atenção em FINANCEIRO-01');
+  assert.equal(postureEventText({control_id:'smb1',change:'ok'},'RECEPCAO'),'SMBv1 voltou ao normal em RECEPCAO');
+  const series=[{date:'d1',score:90},{date:'d2',score:85},{date:'d3',score:null},{date:'d4',score:70},{date:'d5',score:95}];
+  const drop=biggestDrop(series,[{date:'d4',change:'alert',control_id:'uac'}]);
+  assert.equal(drop.date,'d2');assert.equal(drop.event,null);
+  assert.equal(biggestDrop([{date:'a',score:90},{date:'b',score:70}],[{date:'b',change:'alert',control_id:'uac'}]).event.control_id,'uac');
+  assert.equal(biggestDrop([{date:'a',score:70},{date:'b',score:90}],[]),null);
 });

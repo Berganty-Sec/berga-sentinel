@@ -327,6 +327,55 @@ class DashboardReader:
         return self.analyses(context, client_id, endpoint_id, limit=1,
                              reference_time=reference_time, _current=True)
 
+    def _analysis_value(self, db, client_id, endpoint, row, latest_projection, latest_source, reference):
+        """One stored analysis as the dashboard reads it (shared by the history page and the posture trend)."""
+        endpoint_id = endpoint.endpoint_id
+        projection = self._projection(db, endpoint, row['snapshot_id'])
+        if projection is None:
+            raise DashboardNotAvailable('Resource not available')
+        result = CentralRiskAnalyzer._decode(row, projection)
+        policy = AnalysisPolicy(**result.configuration['policy'])
+        freshness = _freshness(projection.started_at, reference, policy)
+        if _freshness(projection.completed_at, reference, policy) == 'future':
+            freshness = 'future'
+        latest_processed = bool(latest_projection and latest_projection.snapshot_id == result.snapshot_id)
+        latest_received = bool(latest_source and latest_source[0] == result.snapshot_id)
+        active_version = result.analysis_id == self.analyzer.analysis_id
+        currentness = (freshness if freshness != 'fresh' else 'superseded' if not latest_processed or not latest_received
+                       else 'historical_version' if not active_version else 'current')
+        effective = result.state if currentness == 'current' or result.state == AnalysisState.FAILED else AnalysisState.NOT_ANALYZABLE
+        field_map = {o.field_path: o.field for o in result.observations}
+        evaluations = []
+        for evaluation in result.evaluations:
+            evaluations.append({'rule_id': evaluation.rule_id, 'state': evaluation.state,
+                'evidence_kind': evaluation.evidence_kind,
+                'observations': [{'field': path, **encode(field_map[path])} for path in evaluation.observation_paths],
+                'evidence': [{'kind': e.kind, 'value': e.value, 'source': e.source,
+                             'observed_at': e.observed_at, 'confidence': e.confidence} for e in evaluation.evidence]})
+        # Every collected Windows security control of this snapshot, rule-backed or
+        # descriptive only (realtime protection, signatures, Windows Update), so the
+        # dashboard can show each control's own state instead of only findings.
+        security_observations = [{'field': path, **encode(field_map[path])}
+                                 for path in sorted(field_map) if path.startswith('security.')]
+        findings = [{'rule_id': f.rule_id, 'evaluation_state': 'finding', 'title': f.title,
+            'severity': f.severity, 'risk_score': f.risk_score, 'confidence': f.confidence,
+            'evidence': f.evidence, 'recommendation': f.recommendation, 'category': f.category,
+            'justification': f.justification, 'risk_justification': f.risk_justification} for f in result.findings]
+        value = {'client_id': client_id, 'endpoint_id': endpoint_id, 'agent_id': endpoint.agent_id,
+            'snapshot_id': result.snapshot_id, 'analysis_id': result.analysis_id,
+            'state': result.state.value, 'effective_state': effective.value, 'freshness': freshness,
+            'currentness': currentness, 'is_latest_processed_snapshot': latest_processed,
+            'is_latest_received_snapshot': latest_received, 'is_current_rule_version': active_version,
+            'rules_version': result.rules_version, 'engine_version': result.engine_version,
+            'configuration': result.configuration, 'reference_at': result.reference_at,
+            'analyzed_at': result.analyzed_at, 'started_at': projection.started_at,
+            'completed_at': projection.completed_at, 'received_at': projection.received_at,
+            'projected_at': projection.projected_at, 'collection_state': projection.collection_state,
+            'error_code': result.error_code, 'findings': findings, 'evaluations': evaluations,
+            'security_observations': security_observations,
+            'scope': 'supported_windows_posture_controls'}
+        return value
+
     def analyses(self, context, client_id, endpoint_id, *, limit=20, cursor=None, reference_time=None, _current=False):
         self._limit(limit)
         reference = _reference(reference_time)
@@ -373,51 +422,8 @@ class DashboardReader:
                     (client_id, endpoint.agent_id, key['snapshot_id'], key['analysis_id'], endpoint_id)).fetchone()
                 if row is None:
                     raise DashboardNotAvailable('Resource not available')
-                projection = self._projection(db, endpoint, row['snapshot_id'])
-                if projection is None:
-                    raise DashboardNotAvailable('Resource not available')
-                result = CentralRiskAnalyzer._decode(row, projection)
-                policy = AnalysisPolicy(**result.configuration['policy'])
-                freshness = _freshness(projection.started_at, reference, policy)
-                if _freshness(projection.completed_at, reference, policy) == 'future':
-                    freshness = 'future'
-                latest_processed = bool(latest_projection and latest_projection.snapshot_id == result.snapshot_id)
-                latest_received = bool(latest_source and latest_source[0] == result.snapshot_id)
-                active_version = result.analysis_id == self.analyzer.analysis_id
-                currentness = (freshness if freshness != 'fresh' else 'superseded' if not latest_processed or not latest_received
-                               else 'historical_version' if not active_version else 'current')
-                effective = result.state if currentness == 'current' or result.state == AnalysisState.FAILED else AnalysisState.NOT_ANALYZABLE
-                field_map = {o.field_path: o.field for o in result.observations}
-                evaluations = []
-                for evaluation in result.evaluations:
-                    evaluations.append({'rule_id': evaluation.rule_id, 'state': evaluation.state,
-                        'evidence_kind': evaluation.evidence_kind,
-                        'observations': [{'field': path, **encode(field_map[path])} for path in evaluation.observation_paths],
-                        'evidence': [{'kind': e.kind, 'value': e.value, 'source': e.source,
-                                     'observed_at': e.observed_at, 'confidence': e.confidence} for e in evaluation.evidence]})
-                # Every collected Windows security control of this snapshot, rule-backed or
-                # descriptive only (realtime protection, signatures, Windows Update), so the
-                # dashboard can show each control's own state instead of only findings.
-                security_observations = [{'field': path, **encode(field_map[path])}
-                                         for path in sorted(field_map) if path.startswith('security.')]
-                findings = [{'rule_id': f.rule_id, 'evaluation_state': 'finding', 'title': f.title,
-                    'severity': f.severity, 'risk_score': f.risk_score, 'confidence': f.confidence,
-                    'evidence': f.evidence, 'recommendation': f.recommendation, 'category': f.category,
-                    'justification': f.justification, 'risk_justification': f.risk_justification} for f in result.findings]
-                value = {'client_id': client_id, 'endpoint_id': endpoint_id, 'agent_id': endpoint.agent_id,
-                    'snapshot_id': result.snapshot_id, 'analysis_id': result.analysis_id,
-                    'state': result.state.value, 'effective_state': effective.value, 'freshness': freshness,
-                    'currentness': currentness, 'is_latest_processed_snapshot': latest_processed,
-                    'is_latest_received_snapshot': latest_received, 'is_current_rule_version': active_version,
-                    'rules_version': result.rules_version, 'engine_version': result.engine_version,
-                    'configuration': result.configuration, 'reference_at': result.reference_at,
-                    'analyzed_at': result.analyzed_at, 'started_at': projection.started_at,
-                    'completed_at': projection.completed_at, 'received_at': projection.received_at,
-                    'projected_at': projection.projected_at, 'collection_state': projection.collection_state,
-                    'error_code': result.error_code, 'findings': findings, 'evaluations': evaluations,
-                    'security_observations': security_observations,
-                    'scope': 'supported_windows_posture_controls'}
-                entries.append(([result.snapshot_id, result.analysis_id], value))
+                value = self._analysis_value(db, client_id, endpoint, row, latest_projection, latest_source, reference)
+                entries.append(([value['snapshot_id'], value['analysis_id']], value))
             return self._page(entries, scope, None, limit, reference,
                               metadata={'order': 'snapshot_id:asc,analysis_id:asc', 'history': not _current, 'selection': 'current' if _current else 'history'})
 

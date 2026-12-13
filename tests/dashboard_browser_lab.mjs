@@ -35,9 +35,9 @@ try {
  await page.goto(gateway);await authenticate();checks++;
  await selectClient(primary);
  await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
- check(await page.getByText('Registrados para o cliente selecionado',{exact:true}).count()===1);
- check(await page.locator('.metric-value').first().innerText()==='10');
- check(await page.getByText('11 acessíveis ao operador em todos os clientes',{exact:true}).count()===1);
+ check(await page.getByRole('heading',{name:'Pontuação de conformidade'}).count()===1);
+ check(/^\d{1,3}$/.test(await page.locator('#score-value').innerText()));
+ check(await page.getByRole('heading',{name:'Evolução da pontuação'}).count()===1);
  check(await page.locator('.worker-disclosure').getAttribute('open')===null);
  check(!(await page.locator('main').innerText()).includes('active_leases'));
  check(await page.getByText('A hora da consulta não é a hora da coleta. CPU e RAM são só descritivos.',{exact:true}).count()===1);
@@ -152,16 +152,12 @@ try {
  check(await page.locator('#nav-overview').evaluate(node=>node.matches(':focus-visible')));
  // Same deterministic synthetic dataset at all three viewport sizes.
  check(await page.locator('.topbar').isVisible());
- check(await page.locator('#metric-findings').innerText()==='3');
- check((await page.locator('#metric-coverage').innerText()).replace(/\s+/g,'')==='1/8');
- check(await page.locator('#severity-bars .bar-count').allTextContents().then(values=>values.join(',')==='0,3,0,0,0'));
- await page.locator('#priority-findings').click();check(await page.locator('.priority-row').count()===2);
- await page.locator('#priority-gaps').click();check(await page.locator('.priority-row').count()===3);
- check(!(await page.locator('.priority-list').innerText()).includes('TEST-PC'));
- await page.locator('#priority-all').click();
- check(await page.locator('.priority-row').count()===3);
- await page.locator('#show-more').click();check(await page.locator('.priority-row').count()===8);
- await page.locator('#show-more').click();check(await page.locator('.priority-row').count()===3);
+ check(await page.locator('#findings-total').innerText()==='3');
+ check((await page.locator('#coverage-analyses').innerText()).replace(/\s+/g,'')==='1/8');
+ check(await page.locator('#exposed tbody tr').count()>=1);
+ await page.locator('#trend-30').click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
+ check(await page.locator('#trend-30').getAttribute('aria-pressed')==='true');
+ await page.locator('#trend-7').click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  check(await page.locator('nav').getByRole('button',{name:'Visão geral'}).getAttribute('aria-current')==='page');
  const samples=[];
  if(output)await mkdir(output,{recursive:true});
@@ -170,9 +166,8 @@ try {
   await page.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0);});
   await page.waitForTimeout(150);
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
-  const counts=await page.locator('.metric-value').allTextContents();
-  check(counts[0]==='10'&&counts[1]==='8'&&counts[2]==='3'&&counts[3].replace(/\s+/g,'')==='1/8');
-  check(await page.locator('.bar-count').allTextContents().then(values=>values.join(',')==='0,3,0,0,0'));
+  const counts=[await page.locator('#findings-total').innerText(),(await page.locator('#coverage-analyses').innerText()).replace(/\s+/g,'')];
+  check(counts[0]==='3'&&counts[1]==='1/8');
   if(name==='mobile') {
    check(await page.locator('#refresh').evaluate(n=>n.getBoundingClientRect().width>=44&&n.getBoundingClientRect().height>=44));
    check(await page.locator('.review-button').first().evaluate(n=>n.getBoundingClientRect().height>=44));

@@ -372,6 +372,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             '/dashboard/v1/clients/{client_id}/worker',
             '/dashboard/v1/clients/{client_id}/network',
             '/dashboard/v1/clients/{client_id}/report',
+            '/dashboard/v1/clients/{client_id}/posture',
         })
         self.assertNotIn('/v1/snapshots', paths)
         for method in ('POST', 'PUT', 'PATCH', 'DELETE'):

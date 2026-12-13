@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from .analysis_storage import require_analysis_schema
 from .dashboard_queries import (DashboardReader, DashboardResponseLimit, InvalidDashboardRequest, ExpiredDashboardCursor,
                                 SCHEMA_VERSION)
+from .dashboard_posture import posture, posture_options
 from .dashboard_report import build_report, report_options
 from .dashboard_storage import DashboardRepository
 from .operator_auth import OperatorProxyAuthentication
@@ -141,6 +142,28 @@ def create_dashboard_app(database_path: Path, *, gateway_secret: str, issuer: st
             return error('data_unavailable', 503)
         return Response(content, media_type='application/pdf',
                         headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+
+    @app.get('/dashboard/v1/clients/{client_id}/posture')
+    async def posture_trend(request: Request, client_id: str):
+        """Daily compliance score of the client's computers (?days=7|30, ?utc_offset=minutes)."""
+        try:
+            parameters = request.query_params
+            if set(parameters) - {'days', 'utc_offset'} or any(len(parameters.getlist(n)) != 1 for n in parameters):
+                raise InvalidDashboardRequest('Invalid posture parameters')
+            days, tz = posture_options(parameters.get('days'), parameters.get('utc_offset'))
+            result = await run_in_threadpool(posture, reader, request.state.operator, client_id,
+                                             days=days, tz=tz, reference_time=clock())
+            if len(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()) > max_response_bytes:
+                raise DashboardResponseLimit('Response exceeds budget')
+            return JSONResponse(result)
+        except DashboardNotAvailable:
+            return error('not_available', 404)
+        except UnauthorizedOperator:
+            return error('authentication_required', 401)
+        except InvalidDashboardRequest:
+            return error('invalid_request', 400)
+        except Exception:
+            return error('data_unavailable', 503)
 
     @app.get('/dashboard/v1/clients/{client_id}/worker')
     async def worker(request: Request, client_id: str):

@@ -1,7 +1,7 @@
-import {networkEventText,networkCategory,networkKey,networkSystem,networkFilterValues,filterNetworkDevices,NETWORK_CATEGORIES,deviceFindingSummary,networkFindingWhere,FINDING_BASIS_TEXT,serviceLines,identificationLines,label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,priorityEntries,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,reportPath,fetchReport,REPORT_PERMISSIONS} from './core.js';
+import {networkEventText,networkCategory,networkKey,networkSystem,networkFilterValues,filterNetworkDevices,NETWORK_CATEGORIES,deviceFindingSummary,networkFindingWhere,FINDING_BASIS_TEXT,serviceLines,identificationLines,label,date,fieldLabel,observationValue,inventoryProfile,windowsSummary,bytes,duration,contactLine,contactSummary,currentAnalysis,overviewMetrics,filterRecords,severityOrder,historyPage,APIError,readJSON,pagePath,Poller,recoverPagination,captureInteraction,restoreInteraction,ago,newestCollection,claimTab,tabPeer,securityControls,reportPath,fetchReport,REPORT_PERMISSIONS,postureCounts,scoreDelta,exposureCounts,findingCounts,topRecommendations,postureEventText,biggestDrop,EXPOSURE_LEVELS,distribution} from './core.js';
 
 const root=document.getElementById('app');
-const s={netFilter:{},netDevice:null,netDrawerShown:false,session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,reportOpen:false,reportBusy:false,reportMessage:null,reportCompany:'',last:null,error:null,busy:true};
+const s={trendDays:7,posture:null,postureKey:null,postureAt:0,netFilter:{},netDevice:null,netDrawerShown:false,session:null,clients:[],total:null,client:null,view:'overview',cursor:null,back:[],records:[],page:null,worker:null,detail:null,currentDetail:null,inventory:null,analyses:null,analysisCursor:null,network:null,networkCursor:null,query:'',filter:'',priorityFilter:'all',historyState:'',historyAfter:'',expanded:false,scopeOpen:false,reportOpen:false,reportBusy:false,reportMessage:null,reportCompany:'',last:null,error:null,busy:true};
 const views={overview:'Visão geral',devices:'Dispositivos',network:'Rede',security:'Segurança',history:'Histórico',session:'Clientes e sessão'};
 function el(tag,attrs={},...children) {
   const node=document.createElement(tag);
@@ -85,6 +85,13 @@ async function refreshOnce(signal) {
     const name=inventory?.items.find(o=>o.field==='identity.hostname' && o.status==='ok')?.value;
     records.push({...endpoint,name:typeof name==='string'?name:null,inventory,analysis:currentAnalysis(analysis?.items ?? []),analysisHasMore:!!analysis?.page.next_cursor});
   }
+  // The trend decodes one analysis per computer and day: read it for the overview only,
+  // and again only after a few minutes or when the period or client changes.
+  const postureKey=`${s.client}|${s.trendDays}`;
+  let posture=s.postureKey===postureKey?s.posture:null,postureAt=s.postureKey===postureKey?s.postureAt:0;
+  if(s.view==='overview'&&perms().includes('endpoints:read')&&(!posture||Date.now()-postureAt>POSTURE_REFRESH_MS)) {
+    posture=await optional(`${base()}/posture?days=${s.trendDays}&utc_offset=${-new Date().getTimezoneOffset()}`,'analyses:read',signal);postureAt=Date.now();
+  }
   const worker=await optional(`${base()}/worker`,'worker:read',signal);
   const network=await optional(pagePath(`${base()}/network`,s.networkCursor,50),'inventory:read',signal);
   let inventory=null,analyses=null,currentDetail=null;
@@ -94,12 +101,13 @@ async function refreshOnce(signal) {
     analyses=await optional(pagePath(`${detailsBase()}/analyses`,s.analysisCursor,5),'analyses:read',signal);
   }
   if (signal.aborted) return;
-  Object.assign(s,{page,records,worker,network,inventory,analyses,currentDetail,last:new Date(),error:null,busy:false});render();
+  Object.assign(s,{page,records,worker,network,inventory,analyses,currentDetail,posture,postureKey,postureAt,last:new Date(),error:null,busy:false});render();
 }
+const POSTURE_REFRESH_MS=5*60*1000;
 const poller=new Poller(refresh,handle);
 function restart({clear=false}={}) {
   poller.stop();s.busy=true;s.error=null;
-  if(clear) Object.assign(s,{records:[],page:null,worker:null,network:null,inventory:null,analyses:null,currentDetail:null,last:null});
+  if(clear) Object.assign(s,{records:[],page:null,worker:null,network:null,inventory:null,analyses:null,currentDetail:null,posture:null,postureKey:null,postureAt:0,last:null});
   render();poller.start();
 }
 function selectClient(value) {
@@ -113,7 +121,7 @@ function selectDetail(value,view=s.view) {
   if(value&&view==='devices')document.getElementById('device-profile')?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
   else window.scrollTo(0,0);
 }
-function nav(view) { s.view=view;s.drawerOpen=false;s.drawerShown=false;s.netDevice=null;s.netDrawerShown=false; render(); }
+function nav(view) { s.view=view;s.drawerOpen=false;s.drawerShown=false;s.netDevice=null;s.netDrawerShown=false; if(view==='overview'&&s.client&&s.postureKey!==`${s.client}|${s.trendDays}`)restart(); else render(); }
 const card=(title,body)=>el('section',{class:'card'},el('h2',{},title),body);
 function table(headers,rows) { for(const row of rows)for(const [index,cell] of [...row.children].entries())cell.dataset.label=headers[index]??''; return el('div',{class:'table-scroll'},el('table',{},el('thead',{},el('tr',{},headers.map(h=>el('th',{scope:'col'},h)))),el('tbody',{},rows))); }
 function timestamps(meta,analysis) {
@@ -121,109 +129,162 @@ function timestamps(meta,analysis) {
     ['Última coleta',meta?.completed_at],['Último recebimento',meta?.received_at],['Última projeção',meta?.projected_at],['Última análise',analysis?.analyzed_at]
   ].map(([title,value])=>el('div',{},el('dt',{},title),el('dd',{},date(value)))));
 }
-const stateNames={completed:'Completa e atual',partial:'Parcial',not_analyzable:'Não analisável',failed:'Falha de processamento',unknown:'Não verificada'};
-const stateTones={completed:'blue',partial:'amber',not_analyzable:'slate',failed:'red',unknown:'dim'};
-// Status tones (evidence states) and a single-hue ordinal ramp for severity; checked with the dataviz palette validator.
-const chartColors={blue:'#4caf7d',amber:'#d9a23a',slate:'#7d8b99',red:'#e0564c',dim:'#3a4857'};
+// Single-hue ordinal ramp for severity; checked with the dataviz palette validator.
 const severityColors=['#ffb889','#f09257','#d66f36','#b4572d','#8f4626'];
 const clientName=()=>s.client?'Cliente '+shortId(s.client):'Nenhum cliente autorizado';
+// Visão geral (Microsoft Defender / Tenable pattern): compliance score and its evolution,
+// exposure by computer, findings, data coverage, top recommendations and recent changes.
+const exposureColors={high:'#e07a43',medium:'#d9a23a',low:'#7d8b99',none:'#4caf7d',unanalysed:'#3a4857'};
+const scoreTone=score=>score==null?'unknown':score>=90?'ok':score>=70?'warn':'alert';
+const scoreWord={ok:'Meta atingida (90 ou mais)',warn:'Abaixo da meta de 90',alert:'Muito abaixo da meta de 90',unknown:'Sem verificações avaliadas'};
+const shortDateTime=value=>{const at=new Date(value);return Number.isFinite(at.getTime())?at.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';};
+const dayText=iso=>{const [y,m,d]=String(iso).split('-');return d&&m?`${d}/${m}`:String(iso);};
 function overview() {
-  const data=overviewMetrics(s.records),available=!!s.page,value=n=>available?n:'—';
-  const panelHead=(title,extra)=>el('div',{class:'panel-heading'},el('h2',{},title),extra);
-  const note=text=>el('div',{class:'panel-footnote'},el('span',{class:'info-icon','aria-hidden':true},'i'),el('span',{},text));
-  const metric=(title,scope,id,number,description,hint)=>el('article',{class:'metric'},el('p',{},title,el('span',{class:'metric-scope'},scope)),el('strong',{class:'metric-value',id},number),el('span',{class:'metric-description'},description),el('small',{},hint));
-  const metrics=el('section',{class:'metric-strip','aria-label':'Resumo do escopo'},
-    metric('Computadores','no cliente','metric-endpoints',s.page?.metadata.total??'—','Registrados para o cliente selecionado',`${s.total??'—'} acessíveis ao operador em todos os clientes`),
-    metric('Precisam de atenção','nesta página','metric-attention',value(data.attention.length),'Com achados ou com dados incompletos','Falta de dados não vira risco inventado'),
-    metric('Achados atuais','nesta página','metric-findings',value(data.findings),'Fundamentados em evidências atuais','Inclui achados válidos de análises parciais'),
-    metric('Análises completas','nesta página','metric-coverage',available?[data.complete,el('span',{class:'denominator'},' / ',data.total)]:'—','Completas e atuais nos controles suportados',available?`${data.unverified} sem conclusão completa e atual`:'Aguardando evidências autorizadas'));
-  const tags=Object.entries(data.severities).filter(([,count])=>count).map(([name,count])=>el('span',{class:'severity-tag '+(name==='Crítica'?'critical-tag':'' )},name,' ',count));
-  if(tags.length){const amount=metrics.children[2].querySelector('.metric-value'),line=el('div',{class:'metric-number-line'});amount.replaceWith(line);line.append(amount,...tags);}
+  const available=!!s.page,posture=s.posture,series=posture?.items??[],meta=posture?.metadata;
+  const page=postureCounts(s.records),last=series.at(-1);
+  const useTrend=!!(last&&last.computers);
+  const score=useTrend?last.score:page.score,counts=useTrend?last:page;
+  const evaluated=counts.ok+counts.alert,delta=useTrend?scoreDelta(series):null;
+  const panel=(cls,title,extra,...body)=>el('article',{class:'surface ov-card '+cls},el('div',{class:'ov-card-head'},el('h2',{},title),extra),...body);
+  const scope=text=>el('span',{class:'scope-label'},text);
+  const networkMeta=s.network?.metadata,networkFindings=networkMeta?.findings??[];
 
-  const donut=svg('svg',{id:'state-donut',viewBox:'0 0 220 220',role:'img','aria-label':available?Object.entries(data.states).map(([key,n])=>`${stateNames[key]??label(key)}: ${n}`).join('; '):'Análises ainda não consultadas'});
-  const radius=78,circumference=2*Math.PI*radius;
-  donut.append(svg('circle',{cx:110,cy:110,r:radius,fill:'none',stroke:'#223040','stroke-width':17}));
-  let offset=0;
-  for(const [key,count] of Object.entries(data.states)) {
-    if(!count)continue;const length=count/data.total*circumference,dash=Math.max(0,length-5);
-    donut.append(svg('circle',{cx:110,cy:110,r:radius,fill:'none',stroke:chartColors[stateTones[key]??'dim'],'stroke-width':17,'stroke-dasharray':`${dash} ${circumference-dash}`,'stroke-dashoffset':-offset,transform:'rotate(-90 110 110)'}));offset+=length;
+  // Score ring and the facts behind it.
+  const tone=scoreTone(score),ring=svg('svg',{viewBox:'0 0 132 132',class:'ov-ring',role:'img','aria-label':score==null?'Sem pontuação':`Pontuação ${score} de 100`});
+  const r=56,c=2*Math.PI*r;
+  ring.append(svg('circle',{cx:66,cy:66,r,class:'ov-ring-track'}));
+  if(score!=null)ring.append(svg('circle',{cx:66,cy:66,r,class:'ov-ring-value tone-'+tone,'stroke-dasharray':`${c*score/100} ${c}`,transform:'rotate(-90 66 66)'}));
+  const deltaText=delta==null?null:delta===0?'Igual a ontem':`${delta>0?'+':''}${delta} desde ontem`;
+  const scoreCard=panel('ov-score','Pontuação de conformidade',scope(useTrend?'no cliente':'nesta página'),
+    el('div',{class:'ov-score-body'},ring,el('div',{class:'ov-score-text'},
+      el('p',{class:'ov-score-number'},el('strong',{id:'score-value'},score??'—'),el('span',{},' / 100')),
+      deltaText?el('p',{class:'ov-delta '+(delta>0?'up':delta<0?'down':'')},deltaText):null,
+      el('p',{class:'ov-score-caption'},evaluated?`${counts.ok} de ${evaluated} verificações aprovadas em ${counts.computers} ${counts.computers===1?'computador':'computadores'}.`:'Nenhuma verificação avaliada ainda.'),
+      el('p',{class:'ov-score-tone tone-'+tone},scoreWord[tone]))),
+    el('dl',{class:'ov-facts'},
+      el('div',{},el('dt',{},'Reprovadas'),el('dd',{id:'score-failed'},available||useTrend?counts.alert:'—')),
+      el('div',{},el('dt',{},'Não verificadas'),el('dd',{id:'score-unknown'},available||useTrend?counts.unknown:'—')),
+      el('div',{},el('dt',{},'Achados na rede'),el('dd',{id:'score-network'},networkMeta?networkFindings.length:'—'))));
+
+  // Daily evolution, with the steepest fall annotated by the change that explains it.
+  const names=new Map(s.records.map(r=>[r.endpoint_id,r.name??'Endpoint '+shortId(r.endpoint_id)]));
+  const nameOf=id=>names.get(id)??'Endpoint '+shortId(id);
+  const tabs=el('div',{class:'ov-tabs',role:'group','aria-label':'Período da evolução'},[7,30].map(days=>el('button',{type:'button',id:'trend-'+days,class:s.trendDays===days?'active':'','aria-pressed':String(s.trendDays===days),onclick:()=>{if(s.trendDays!==days){s.trendDays=days;restart();}}},`${days} dias`)));
+  const scored=series.filter(d=>d.score!=null);
+  let chart;
+  if(!posture)chart=el('p',{class:'empty'},perms().includes('analyses:read')?'Carregando a evolução…':'Sem permissão para ler as análises deste cliente.');
+  else if(!scored.length)chart=el('p',{class:'empty'},`Ainda não há análises nos últimos ${meta.days} dias.`);
+  else {
+    const narrow=matchMedia('(max-width:700px)').matches,W=narrow?400:720,H=230,L=36,R=20,T=16,B=30,low=Math.max(0,Math.min(60,Math.floor((Math.min(...scored.map(d=>d.score))-5)/10)*10));
+    const x=i=>L+i*(W-L-R)/Math.max(1,series.length-1),y=v=>T+(100-v)/(100-low)*(H-T-B);
+    const g=svg('svg',{viewBox:`0 0 ${W} ${H}`,class:'ov-trend-chart',id:'trend-chart',role:'img','aria-label':'Pontuação por dia: '+scored.map(d=>`${dayText(d.date)} ${d.score}`).join(', ')});
+    const defs=svg('defs'),grad=svg('linearGradient',{id:'trend-fill',x1:0,y1:0,x2:0,y2:1});
+    grad.append(svg('stop',{offset:0,'stop-color':'#5b8fd6','stop-opacity':.28}),svg('stop',{offset:1,'stop-color':'#5b8fd6','stop-opacity':0}));defs.append(grad);g.append(defs);
+    for(let t=low;t<=100;t+=10){g.append(svg('line',{x1:L,x2:W-R,y1:y(t),y2:y(t),class:'ov-grid-line'}));const label=svg('text',{x:L-8,y:y(t)+4,class:'ov-axis','text-anchor':'end'});label.textContent=t;g.append(label);}
+    const every=series.length>10?(narrow?10:5):narrow?2:1;
+    series.forEach((d,i)=>{if((series.length-1-i)%every)return;const label=svg('text',{x:x(i),y:H-8,class:'ov-axis','text-anchor':'middle'});label.textContent=dayText(d.date);g.append(label);});
+    // Days without any evaluated computer break the line instead of inventing a value.
+    let run=[];const runs=[];series.forEach((d,i)=>{if(d.score==null){if(run.length)runs.push(run);run=[];}else run.push(i);});if(run.length)runs.push(run);
+    for(const part of runs){const pts=part.map(i=>`${x(i)},${y(series[i].score)}`).join(' ');
+      if(part.length>1)g.append(svg('polygon',{points:`${x(part[0])},${y(low)} ${pts} ${x(part.at(-1))},${y(low)}`,class:'ov-trend-area',fill:'url(#trend-fill)'}));
+      g.append(svg('polyline',{points:pts,class:'ov-trend-line'}));}
+    const drop=biggestDrop(series,meta.events);
+    if(drop?.event){const dx=x(drop.index),text=postureEventText(drop.event,nameOf(drop.event.endpoint_id));
+      g.append(svg('line',{x1:dx,x2:dx,y1:T,y2:H-B,class:'ov-drop-line'}));
+      const width=text.length*6.6+18,left=Math.max(L,dx-width-6>L?dx-width-6:Math.min(dx+6,W-R-width));
+      if(width<=W-L-R){g.append(svg('rect',{x:left,y:T,width,height:22,rx:4,class:'ov-drop-box'}));
+        const label=svg('text',{x:left+9,y:T+15,class:'ov-drop-text'});label.textContent=text;g.append(label);}}
+    series.forEach((d,i)=>{if(d.score==null)return;const point=svg('circle',{cx:x(i),cy:y(d.score),r:i===series.length-1?5:3.5,class:'ov-trend-point'});
+      const tip=svg('title');tip.textContent=`${dayText(d.date)}: ${d.score} (${d.ok} de ${d.ok+d.alert} verificações aprovadas, ${d.computers} ${d.computers===1?'computador':'computadores'})`;point.append(tip);g.append(point);});
+    const lastPoint=series.length-1;if(series[lastPoint].score!=null){const v=svg('text',{x:x(lastPoint),y:y(series[lastPoint].score)-11,class:'ov-last-value','text-anchor':'end'});v.textContent=series[lastPoint].score;g.append(v);}
+    chart=g;
   }
-  const evidence=el('article',{class:'surface evidence-panel'},panelHead('Estado das análises',el('span',{class:'scope-label'},'Página atual')),
-    el('div',{class:'evidence-body'},el('div',{class:'donut-wrap'},donut,el('div',{class:'donut-center'},el('strong',{id:'donut-total'},value(data.total)),el('span',{},'consultados'))),
-    el('div',{class:'state-legend'},Object.entries(data.states).map(([key,n])=>el('div',{class:'legend-row'},el('span',{class:'legend-dot '+(stateTones[key]??'dim'),'aria-hidden':true}),el('span',{},stateNames[key]??label(key)),el('strong',{},value(n)))))),
-    note(available?`${data.complete} de ${data.total} análises completas e atuais. Cobertura não é um score de risco.`:'Sem evidências autorizadas para avaliar a cobertura.'));
-  const ceiling=Math.max(2,Math.ceil(Math.max(1,...Object.values(data.severities))*1.25));
-  const severity=el('div',{id:'severity-bars',class:'severity-bars',role:'img','aria-label':available?Object.entries(data.severities).map(([key,n])=>`${key}: ${n}`).join('; '):'Achados ainda não consultados'},
-    Object.entries(data.severities).map(([name,count],index)=>{
-      const track=el('div',{class:'severity-track'},el('strong',{class:'bar-count'},value(count)));
-      if(count){const height=count/ceiling*96,bar=svg('svg',{viewBox:`0 0 54 ${height}`,height,width:54,'aria-hidden':true,class:'severity-bar-shape'});
-        const color=severityColors[index]??severityColors.at(-1);
-        bar.append(svg('rect',{x:0,y:0,width:54,height,rx:4,fill:color}),svg('rect',{x:0,y:height-4,width:54,height:4,fill:color}));track.append(bar);
-      }else track.append(el('span',{class:'zero-marker','aria-hidden':true}));
-      return el('div',{class:'severity-cell'},track,el('span',{class:'severity-name'},name));
-    }));
-  const posture=el('article',{class:'surface severity-panel'},panelHead('Gravidade dos achados',el('span',{class:'finding-total'},el('strong',{},value(data.findings)),el('span',{},'achados'))),
-    el('div',{class:'severity-chart'},severity),el('p',{class:'severity-legend'},data.findings?`${data.findings} ${data.findings===1?'achado atual':'achados atuais'} nesta página, por gravidade.`:'Nenhum achado atual nesta página.'),
-    note('Somente análises atuais. Zero achados não comprova segurança.'));
+  const trendCard=panel('ov-trend','Evolução da pontuação',tabs,chart,
+    meta?el('p',{class:'ov-note'},meta.truncated?`Mostrando os primeiros ${meta.max_computers} computadores do cliente. `:'','Cada dia usa a última coleta analisada de cada computador até aquele dia.'):null);
 
-  const all=priorityEntries(s.records,data),entries=priorityEntries(s.records,data,s.priorityFilter);
-  const urgent=entries.filter(e=>['Crítica','Alta'].includes(e.highest)||e.record.analysis?.effective_state==='failed');
-  const others=entries.filter(e=>!urgent.includes(e)),limit=Math.max(0,3-urgent.length);
-  const shown=s.expanded?entries:[...urgent,...others.slice(0,limit)];
-  const priorityRow=entry=>{
-    const row=entry.record,old=row.inventory?.metadata.freshness==='stale'||row.analysis?.freshness==='stale';
-    const findings=entry.hasFindings&&row.analysis?row.analysis.findings.length:0;
-    const description=findings?`${findings} ${findings===1?'achado atual':'achados atuais'}, análise ${label(row.analysis.effective_state).toLowerCase()}`:old?'Dados antigos, sem conclusão atual':entry.hasGaps?'Evidências incompletas ou não verificadas':'Análise completa nos controles suportados';
-    const status=entry.highest??(old?'Coleta antiga':entry.hasGaps?'Não verificado':'Controles avaliados');
-    const titles=entry.hasFindings?row.analysis.findings.map(f=>f.title).filter(Boolean):[];
-    const reasons=titles.length?[...titles,...entry.reasons.filter(reason=>!reason.endsWith('de segurança'))]:entry.reasons;
-    const collected=row.inventory?.metadata.completed_at;
-    return el('article',{class:'priority-row '+(entry.hasFindings?'has-findings':old?'old':'gap')},
-      el('div',{class:'device-symbol'},icon('devices')),
-      el('div',{class:'device-identity'},el('h3',{title:row.endpoint_id},row.name??'Endpoint '+shortId(row.endpoint_id)),el('p',{},description)),
-      el('div',{class:'device-reason'},el('span',{class:'reason-label'},entry.hasFindings?'Corrigir':entry.hasGaps?'Conferir a coleta':'Sem pendências'),el('p',{},reasons.join('; '))),
-      el('div',{class:'device-status'},el('span',{class:entry.hasFindings?'severity-tag '+(entry.highest==='Crítica'?'critical-tag':''):'evidence-tag'},status),el('small',{title:date(collected)},collected?'Coleta: '+new Date(collected).toLocaleDateString('pt-BR',{day:'2-digit',month:'short'}):'Sem coleta disponível')),
-      el('button',{type:'button',id:'attention-'+row.endpoint_id,class:'review-button','aria-label':'Revisar '+(row.name??row.endpoint_id),onclick:()=>selectDetail(row.endpoint_id,'devices')},'Revisar'));
-  };
-  const filters=[['all','Toda a página',all.length],['findings','Com achados',all.filter(e=>e.hasFindings).length],['gaps','Com lacunas',all.filter(e=>e.hasGaps).length]];
-  const attention=el('section',{class:'surface attention-center',id:'attention'},
-    el('div',{class:'attention-heading'},el('div',{},el('h2',{},'O que precisa da sua atenção'),el('p',{class:'section-description'},'Primeiro os computadores com achados, depois os que têm dados incompletos.')),
-      el('button',{type:'button',class:'text-button',onclick:()=>nav('devices')},'Ver todos os dispositivos')),
-    el('div',{class:'priority-toolbar'},el('div',{class:'priority-filters',role:'group','aria-label':'Filtrar dispositivos desta página'},filters.map(([key,title,n])=>el('button',{type:'button',id:'priority-'+key,class:'filter '+(s.priorityFilter===key?'active':''),'aria-pressed':String(s.priorityFilter===key),onclick:()=>{s.priorityFilter=key;s.expanded=false;render();}},title,el('span',{},value(n))))),el('span',{class:'priority-caption'},'Sem dados de disponibilidade online')),
-    el('div',{class:'priority-list'},shown.length?shown.map(priorityRow):el('p',{class:'empty'},available?'Nenhum dispositivo corresponde a este filtro da página.':'Ainda não há dados autorizados para avaliar esta página.')),
-    el('div',{class:'priority-footer'},el('span',{},`Mostrando ${shown.length} de ${entries.length} dispositivos desta página`),
-      entries.length>shown.length||s.expanded?el('button',{type:'button',class:'text-button',id:'show-more','aria-expanded':String(s.expanded),onclick:()=>{s.expanded=!s.expanded;render();}},s.expanded?'Mostrar menos':`Mostrar mais ${entries.length-shown.length}`):null));
+  // Computers by exposure (most severe current finding), as in Defender's device exposure distribution.
+  const exposure=exposureCounts(s.records),analysed=s.records.length;
+  const donut=svg('svg',{viewBox:'0 0 140 140',class:'ov-donut',id:'exposure-donut',role:'img','aria-label':EXPOSURE_LEVELS.map(([k,n])=>`${n}: ${exposure[k]}`).join('; ')});
+  const dr=54,dc=2*Math.PI*dr;let off=0;
+  donut.append(svg('circle',{cx:70,cy:70,r:dr,class:'ov-donut-track'}));
+  for(const [k] of EXPOSURE_LEVELS){const n=exposure[k];if(!n||!analysed)continue;const len=dc*n/analysed,gap=analysed>n?3:0;
+    donut.append(svg('circle',{cx:70,cy:70,r:dr,class:'ov-donut-part',stroke:exposureColors[k],'stroke-dasharray':`${Math.max(0,len-gap)} ${dc}`,'stroke-dashoffset':-off,transform:'rotate(-90 70 70)'}));off+=len;}
+  const center=svg('text',{x:70,y:70,class:'ov-donut-number','text-anchor':'middle'});center.textContent=available?analysed:'—';
+  const under=svg('text',{x:70,y:90,class:'ov-donut-caption','text-anchor':'middle'});under.textContent=analysed===1?'computador':'computadores';donut.append(center,under);
+  const legend=rows=>el('ul',{class:'ov-legend'},rows.map(([key,name,n,color])=>el('li',{'data-key':key},el('span',{class:'ov-dot'},svgDot(color)),el('span',{},name),el('strong',{},available?n:'—'))));
+  const exposureCard=panel('ov-exposure','Computadores por exposição',el('button',{type:'button',class:'text-button',onclick:()=>nav('devices')},'Ver todos'),
+    el('div',{class:'ov-split'},donut,legend(EXPOSURE_LEVELS.map(([k,n])=>[k,n,exposure[k],exposureColors[k]]))));
+
+  // Current findings by severity, one segmented bar plus the legend with counts.
+  const findings=findingCounts(s.records),total=Object.values(findings).reduce((a,b)=>a+b,0);
+  const bar=svg('svg',{viewBox:'0 0 100 10',preserveAspectRatio:'none',class:'ov-segments','aria-hidden':true});
+  if(total){let at=0;severityOrder.forEach((name,i)=>{const n=findings[name];if(!n)return;const w=n/total*100;bar.append(svg('rect',{x:at,y:0,width:Math.max(0,w-(at+w<100?.6:0)),height:10,rx:1.5,fill:severityColors[i]}));at+=w;});}
+  else bar.append(svg('rect',{x:0,y:0,width:100,height:10,rx:1.5,class:'ov-segments-empty'}));
+  const findingsCard=panel('ov-findings','Achados atuais',el('strong',{class:'ov-total',id:'findings-total'},available?total:'—'),bar,
+    legend(severityOrder.map((name,i)=>[name,name,findings[name],severityColors[i]])),
+    el('p',{class:'ov-note'},total?'Somente análises atuais desta página.':'Nenhum achado atual. Zero achados não comprova segurança.'));
+
+  // Data coverage: is the picture complete enough to trust it?
+  const contact=contactSummary(s.page?.metadata),states=distribution(s.records),netItems=s.network?.items??[];
+  const identified=netItems.filter(d=>d.device_type).length;
+  const coverageRow=(title,n,of,id)=>el('div',{class:'ov-meter-row'},el('div',{class:'ov-meter-label'},el('span',{},title),el('strong',{id},of?`${n} / ${of}`:'—')),meter(of?Math.round(n*100/of):0,title));
+  const coverageOk=contact&&contact.enabled&&contact.onSchedule===contact.enabled&&states.completed===analysed;
+  const coverageCard=panel('ov-coverage','Cobertura da coleta',available?el('span',{class:coverageOk?'ok-tag':'evidence-tag'},coverageOk?'Em dia':'Incompleta'):null,
+    coverageRow('Computadores enviando no horário',contact?.onSchedule??0,contact?.enabled??0,'coverage-contact'),
+    coverageRow('Análises completas e atuais',states.completed,analysed,'coverage-analyses'),
+    coverageRow('Aparelhos de rede identificados',identified,netItems.length,'coverage-network'));
+
+  // Top recommendations: Windows controls in attention plus the network findings.
+  const today=last?.date??null;
+  const recs=topRecommendations(s.records,{evaluated,openSince:meta?.open_since,today,windowDays:meta?.days??7});
+  const recRows=[...recs.map(rec=>{const who=rec.devices.map(r=>r.name??'Endpoint '+shortId(r.endpoint_id));
+    return el('tr',{},el('td',{},el('strong',{class:'ov-rec-title'},rec.title),el('small',{},rec.statuses[0]+(rec.devices.length>1?` e mais ${rec.devices.length-1}`:''))),
+      el('td',{title:who.join(', ')},who.length>2?`${who[0]} e mais ${who.length-1}`:who.join(', ')),
+      el('td',{},rec.severity?el('span',{class:'severity-tag'+(rec.severity==='Crítica'?' critical-tag':'')},rec.severity):el('span',{class:'evidence-tag'},'Indicativo')),
+      el('td',{class:'ov-gain'},rec.gain!=null?`+${String(rec.gain).replace('.',',')}`:'—'),
+      el('td',{class:'ov-age'},rec.sinceText??'—'),
+      el('td',{},el('button',{type:'button',class:'review-button','aria-label':`Ver ${rec.control} em ${who[0]}`,onclick:()=>selectDetail(rec.devices[0].endpoint_id,'security')},'Ver')));}),
+    ...networkFindings.slice(0,4).map(f=>el('tr',{},el('td',{},el('strong',{class:'ov-rec-title'},f.title),el('small',{},'Rede')),
+      el('td',{},f.hostname??f.ip),el('td',{},badge(f.severity)),el('td',{class:'ov-gain'},'—'),el('td',{class:'ov-age'},FINDING_BASIS_TEXT[f.basis]??f.basis),
+      el('td',{},el('button',{type:'button',class:'review-button','aria-label':`Ver ${f.title}`,onclick:()=>{s.view='network';openNetworkDevice(f.asset??f.ip);}},'Ver'))))];
+  const recCard=el('section',{class:'surface ov-card ov-recs',id:'recommendations','aria-label':'Principais recomendações'},
+    el('div',{class:'ov-card-head'},el('h2',{},'Principais recomendações'),scope(`${recRows.length} ${recRows.length===1?'item':'itens'}`)),
+    recRows.length?table(['Recomendação','Afetados','Gravidade','Ganho','Situação',''],recRows)
+      :el('p',{class:'empty'},available?'Nenhum controle em atenção nos computadores consultados.':'Ainda não há análises para recomendar ajustes.'));
+
+  // Most exposed computers: approved controls and current findings.
+  const ranked=s.records.filter(r=>r.analysis).map(r=>({r,c:securityControls(r.analysis),f:r.analysis.findings??[]}))
+    .sort((a,b)=>b.c.alert-a.c.alert||b.f.length-a.f.length||(a.r.name??'').localeCompare(b.r.name??'')).slice(0,6);
+  const exposedRows=ranked.map(({r,c,f})=>{const evaluatedHere=c.ok+c.alert,worst=f.map(x=>x.severity).sort((a,b)=>severityOrder.indexOf(a)-severityOrder.indexOf(b))[0];
+    const share=svg('svg',{class:'ov-mini-bar',viewBox:'0 0 100 6',preserveAspectRatio:'none','aria-hidden':true});
+    share.append(svg('rect',{x:0,y:0,width:100,height:6,rx:3,class:'ov-mini-track'}),svg('rect',{x:0,y:0,width:evaluatedHere?Math.max(3,c.ok*100/evaluatedHere):0,height:6,rx:3,class:c.alert?'ov-mini-alert':'ov-mini-ok'}));
+    return el('tr',{},el('td',{},el('button',{type:'button',class:'ov-link','aria-label':'Abrir '+(r.name??r.endpoint_id),onclick:()=>selectDetail(r.endpoint_id,'devices')},r.name??'Endpoint '+shortId(r.endpoint_id))),
+      el('td',{},el('div',{class:'ov-approved'},share,el('span',{},`${c.ok}/${evaluatedHere}`))),
+      el('td',{},f.length?el('span',{class:'severity-tag'+(worst==='Crítica'?' critical-tag':'')},`${f.length} ${f.length===1?'achado':'achados'}`):c.unknown?el('span',{class:'evidence-tag'},`${c.unknown} não verificados`):el('span',{class:'ok-tag'},'Nenhum')));});
+  const exposedCard=el('section',{class:'surface ov-card ov-exposed',id:'exposed','aria-label':'Computadores mais expostos'},
+    el('div',{class:'ov-card-head'},el('h2',{},'Computadores mais expostos'),el('button',{type:'button',class:'text-button',onclick:()=>nav('devices')},'Ver todos')),
+    exposedRows.length?table(['Computador','Aprovados','Achados'],exposedRows):el('p',{class:'empty'},'Nenhum computador analisado nesta página.'));
+
+  // Recent changes: Windows controls day by day and the network history.
+  const changes=[...(meta?.events??[]).map(e=>({when:e.date,label:dayText(e.date),text:postureEventText(e,nameOf(e.endpoint_id)),tone:e.change==='ok'?'ok':'alert',tag:e.change==='ok'?'Corrigido':'Novo achado'})),
+    ...(networkMeta?.events??[]).map(e=>({when:String(e.occurred_at??''),label:shortDateTime(e.occurred_at),text:networkEventText(e),tone:'unknown',tag:'Rede'}))]
+    .sort((a,b)=>a.when<b.when?1:a.when>b.when?-1:0).slice(0,6);
+  const eventsCard=el('section',{class:'surface ov-card ov-events',id:'events','aria-label':'Mudanças recentes'},
+    el('div',{class:'ov-card-head'},el('h2',{},'Mudanças recentes'),el('button',{type:'button',class:'text-button',onclick:()=>nav('history')},'Abrir histórico')),
+    changes.length?el('ol',{class:'ov-event-list'},changes.map(e=>el('li',{class:'tone-'+e.tone},el('time',{},e.label),el('span',{class:'ov-event-mark','aria-hidden':true}),el('span',{class:'ov-event-text'},e.text),el('span',{class:e.tone==='ok'?'ok-tag':e.tone==='alert'?'severity-tag':'evidence-tag'},e.tag))))
+      :el('p',{class:'empty'},'Nenhuma mudança nos controles ou na rede no período.'));
+
   const workerNames={pending:'Pendentes',unregistered:'Agentes não registrados',delayed:'Aguardando nova tentativa',active_leases:'Reservas ativas',completed_total:'Processamentos concluídos',partial_total:'Resultados parciais',not_analyzable_total:'Resultados não analisáveis',blocked_total:'Tarefas bloqueadas',exhausted_total:'Limite de tentativas atingido',total_attempts:'Tentativas realizadas',next_delay_seconds:'Próxima tentativa em segundos'};
   const worker=s.worker?el('details',{class:'worker-disclosure','data-disclosure':'worker'},el('summary',{id:'worker-details'},'Fluxo de processamento',el('span',{class:'neutral-count'},s.worker.metrics.pending,' pendentes, ',s.worker.metrics.delayed,' aguardando nova tentativa')),
     el('dl',{class:'facts'},Object.entries(workerNames).map(([key,title])=>el('div',{},el('dt',{},title),el('dd',{},s.worker.metrics[key]??'Não disponível'))))):null;
-  return [metrics,el('section',{class:'analytics','aria-label':'Distribuições da página'},evidence,posture),recommendations(),attention,
+  return [el('section',{class:'ov-row ov-row-top'},scoreCard,trendCard),
+    el('section',{class:'ov-row ov-row-three','aria-label':'Distribuições'},exposureCard,findingsCard,coverageCard),
+    recCard,el('section',{class:'ov-row ov-row-lists'},exposedCard,eventsCard),
     el('footer',{class:'page-footer'},worker??el('span',{},'Métricas do processamento ausentes ou não autorizadas'),el('span',{},'A hora da consulta não é a hora da coleta. CPU e RAM são só descritivos.')),
-    s.records.some(r=>r.analysisHasMore)?el('p',{class:'history-note'},'Históricos podem ter outras páginas. A avaliação atual é consultada separadamente.'):null,
     el('div',{class:'overview-pager'},pager())];
 }
-// "Top recommendations", as in the Defender and Intune consoles: each Windows control
-// that needs attention, with how many of the consulted computers it affects.
-function recommendations() {
-  const checked=s.records.filter(r=>r.analysis).map(r=>({r,controls:securityControls(r.analysis).controls}));
-  const byControl=new Map();
-  for(const {r,controls} of checked)for(const c of controls)if(c.tone==='alert'){
-    const entry=byControl.get(c.id)??{control:c,devices:[]};entry.devices.push(r);byControl.set(c.id,entry);}
-  const list=[...byControl.values()].sort((a,b)=>b.devices.length-a.devices.length||a.control.title.localeCompare(b.control.title));
-  const total=checked.length;
-  const row=({control,devices})=>{
-    const names=devices.map(r=>r.name??'Endpoint '+shortId(r.endpoint_id));
-    const share=svg('svg',{class:'impact',viewBox:'0 0 100 6',preserveAspectRatio:'none','aria-hidden':true});
-    share.append(svg('rect',{class:'impact-track',x:0,y:0,width:100,height:6,rx:3}),svg('rect',{class:'impact-fill',x:0,y:0,width:Math.max(4,devices.length/total*100),height:6,rx:3}));
-    return el('li',{class:'recommendation'},el('span',{class:'recommendation-icon','aria-hidden':true},icon(controlIcons[control.id])),
-      el('div',{class:'recommendation-text'},el('strong',{},control.title),el('span',{},devices.length===1?`${control.status} em ${names[0]}`:`${control.status} em ${names.join(', ')}`)),
-      el('div',{class:'recommendation-impact'},el('span',{},`${devices.length} de ${total} ${total===1?'computador':'computadores'}`),share),
-      el('button',{type:'button',class:'review-button','aria-label':`Ver ${control.title} em ${names[0]}`,onclick:()=>selectDetail(devices[0].endpoint_id,'security')},'Ver'));
-  };
-  return el('section',{class:'surface recommendations-panel','aria-label':'Principais recomendações'},
-    el('div',{class:'panel-heading'},el('div',{},el('h2',{},'Principais recomendações'),el('p',{class:'section-description'},'Controles do Windows que precisam de ajuste, ordenados pelo número de computadores afetados.')),
-      el('span',{class:'scope-label'},`${list.length} ${list.length===1?'recomendação':'recomendações'}`)),
-    list.length?el('ul',{class:'recommendation-list'},list.map(row)):el('p',{class:'empty'},total?'Nenhum controle em atenção nos computadores consultados.':'Ainda não há análises para recomendar ajustes.'));
-}
+// Legend dot as SVG: CSP blocks inline style attributes.
+function svgDot(color) {const dot=svg('svg',{viewBox:'0 0 10 10',width:10,height:10,'aria-hidden':true});dot.append(svg('circle',{cx:5,cy:5,r:4.5,fill:color}));return dot;}
 function shortId(value) { return value?value.slice(0,8)+'…'+value.slice(-4):'não selecionado'; }
 function svg(tag,attrs={}) {const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value));return node;}
 function icon(name) {
@@ -525,6 +586,7 @@ window.addEventListener('keydown',event=>{if(event.key==='Escape'&&s.scopeOpen){
   else if(event.key==='Escape'&&s.drawerOpen&&s.view==='devices')closeDetail();
   else if(event.key==='Escape'&&s.netDevice&&s.view==='network')closeNetworkDevice();});
 matchMedia('(max-width:600px)').addEventListener('change',()=>{if(s.view==='overview')render();});
+matchMedia('(max-width:700px)').addEventListener('change',()=>{if(s.view==='overview')render();});
 const peer=tabPeer(typeof BroadcastChannel==='function'?new BroadcastChannel('berga-sentinel-tab'):null,sessionStorage);
 async function boot() {
   render();
