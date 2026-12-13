@@ -5,6 +5,12 @@ Mudanças do Berga Sentinel por versão. Datas no fuso de São Paulo.
 ## 0.2.0rc1 — em andamento (dezembro de 2026)
 
 ### Adicionado
+- Aba Rede com mapa da rede no padrão Lansweeper/CrowdStrike: blocos por tipo
+  de aparelho que filtram o mapa e a tabela; o gateway no centro e os aparelhos
+  agrupados por tipo, com a situação na borda (achado, online, offline) e
+  marca para os novos nos últimos 7 dias; busca e filtros rápidos; painel
+  lateral do aparelho selecionado; mudanças recentes e serviços expostos por
+  grupo de portas. Sem rota nova: usa a mesma leitura da rede.
 - Nova Visão geral no padrão dos consoles de segurança (Microsoft Defender,
   Tenable): pontuação de conformidade (verificações aprovadas sobre as
   avaliadas; as não verificadas ficam à parte e nunca contam como falha), com a

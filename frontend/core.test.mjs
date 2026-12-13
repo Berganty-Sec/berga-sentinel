@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {networkEventText,networkCategory,networkKey,networkFilterValues,filterNetworkDevices,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR,postureCounts,scoreDelta,exposureCounts,findingCounts,topRecommendations,openSinceText,postureEventText,biggestDrop} from './core.js';
+import {networkEventText,networkCategory,networkKey,networkFilterValues,filterNetworkDevices,deviceFindingSummary,networkFindingWhere,serviceLines,identificationLines,ago,newestCollection,Poller,contactLine,contactSummary,currentAnalysis,distribution,filterRecords,pagePath,readJSON,APIError,overviewMetrics,priorityEntries,recoverPagination,historyPage,inventoryProfile,windowsSummary,adapterType,fieldLabel,observationValue,bytes,duration,label,POLICY_SOURCE,claimTab,tabPeer,TAB_MARKER,securityControls,UPDATE_ATTENTION_DAYS,reportPath,fetchReport,REPORT_PERMISSIONS,captureInteraction,restoreInteraction,INTERACTION_SELECTOR,postureCounts,scoreDelta,exposureCounts,findingCounts,topRecommendations,openSinceText,postureEventText,biggestDrop,networkNodeStatus,isRecentDevice,networkCategoryCounts,exposedServices,networkMapLayout,NETWORK_MAP_GROUPS,networkBaseline} from './core.js';
 import {readFileSync} from 'node:fs';
 test('identifier ordering cannot select superseded or historical analysis',()=>{
  const current={is_latest_processed_snapshot:true,is_latest_received_snapshot:true,is_current_rule_version:true,analyzed_at:'2026-10-10'};
@@ -509,4 +509,52 @@ test('changes read as one sentence and the steepest fall is annotated with its c
   assert.equal(drop.date,'d2');assert.equal(drop.event,null);
   assert.equal(biggestDrop([{date:'a',score:90},{date:'b',score:70}],[{date:'b',change:'alert',control_id:'uac'}]).event.control_id,'uac');
   assert.equal(biggestDrop([{date:'a',score:70},{date:'b',score:90}],[]),null);
+});
+test('network map: node status follows the worst finding, then presence',()=>{
+  assert.equal(networkNodeStatus({findings:[{severity:'Baixa'},{severity:'Alta'}]}),'high');
+  assert.equal(networkNodeStatus({findings:[{severity:'Média'}],presence:'offline'}),'medium');
+  assert.equal(networkNodeStatus({presence:'online'}),'ok');
+  assert.equal(networkNodeStatus({active:true}),'ok');
+  assert.equal(networkNodeStatus({presence:'no_response'}),'offline');
+});
+test('network map: recent means first seen within 7 days of the scan',()=>{
+  const ref='2026-12-13T12:00:00Z';
+  assert.equal(isRecentDevice({first_seen_at:'2026-12-10T00:00:00Z'},ref),true);
+  assert.equal(isRecentDevice({first_seen_at:'2026-12-01T00:00:00Z'},ref),false);
+  assert.equal(isRecentDevice({first_seen_at:'2026-12-14T00:00:00Z'},ref),false);
+  assert.equal(isRecentDevice({},ref),false);
+  const items0=[{first_seen_at:'2026-12-09T10:00:00Z'},{first_seen_at:'2026-12-09T10:20:00Z'},{first_seen_at:'2026-12-12T08:00:00Z'}];
+  const base=networkBaseline(items0);assert.equal(base,'2026-12-09T10:00:00.000Z');
+  assert.deepEqual(items0.map(d=>isRecentDevice(d,ref,base)),[false,false,true]);
+  assert.equal(networkBaseline([]),null);
+  const items=[{ip:'1',first_seen_at:'2026-12-12T00:00:00Z'},{ip:'2',first_seen_at:'2026-11-01T00:00:00Z'}];
+  assert.deepEqual(filterNetworkDevices(items,{recent:true,reference:ref}).map(d=>d.ip),['1']);
+});
+test('network map: counts per type and exposed services by group',()=>{
+  const items=[{device_type:'Roteador',open_ports:[80,53]},{device_type:'Computador Windows',open_ports:[445,135,3306]},
+    {device_type:'Impressora',open_ports:[9100,80]},{device_type:'Celular Android',open_ports:[]}];
+  const counts=networkCategoryCounts(items);
+  assert.deepEqual(Object.keys(counts),[...NETWORK_MAP_GROUPS]);
+  assert.equal(counts['Computador'],1);assert.equal(counts['Celular ou tablet'],1);assert.equal(counts['Outro'],0);
+  const rows=Object.fromEntries(exposedServices(items).map(r=>[r.name,r.devices]));
+  assert.equal(rows['Páginas web (HTTP/HTTPS)'],2);assert.equal(rows['Bancos de dados'],1);assert.equal(rows['Outras portas'],1);
+  assert.equal(rows['Acesso remoto'],undefined);
+});
+test('network map: gateway in the middle, groups around it, nothing overlaps',()=>{
+  const items=[{ip:'192.168.1.1',role:'gateway',device_type:'Roteador'},
+    ...Array.from({length:5},(_,i)=>({ip:`192.168.1.${10+i}`,device_type:'Computador Windows'})),
+    {ip:'192.168.1.30',device_type:'Impressora'},{ip:'192.168.1.40',device_type:'Celular Android'}];
+  const map=networkMapLayout(items);
+  assert.equal(map.gateway.ip,'192.168.1.1');
+  assert.equal(map.nodes.length,7);
+  assert.deepEqual(map.hubs.map(h=>[h.category,h.count]),[['Computador',5],['Impressora',1],['Celular ou tablet',1]]);
+  const pos=new Set(map.nodes.map(n=>`${n.x},${n.y}`));assert.equal(pos.size,7);
+  for(const n of map.nodes)assert.ok(Math.hypot(n.x,n.y)>100,'node too close to the gateway');
+  const [x,y,w,h]=map.viewBox;
+  for(const n of map.nodes)assert.ok(n.x>x&&n.x<x+w&&n.y>y&&n.y<y+h);
+  assert.equal(map.nodes.find(n=>n.d.ip==='192.168.1.30').grouped,false);
+  const pcs=map.hubs[0];assert.ok(pcs.frame);
+  for(const n of map.nodes.filter(n=>n.category==='Computador'))assert.ok(n.x>pcs.frame.x&&n.x<pcs.frame.x+pcs.frame.w&&n.y>pcs.frame.y&&n.y<pcs.frame.y+pcs.frame.h);
+  assert.ok(Math.abs(pcs.x-(pcs.frame.x+pcs.frame.w))<=1||Math.abs(pcs.y-pcs.frame.y)<=1||Math.abs(pcs.y-(pcs.frame.y+pcs.frame.h))<=1,'line ends on the frame edge');
+  assert.deepEqual(networkMapLayout([]).nodes,[]);
 });
