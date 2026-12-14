@@ -10,6 +10,11 @@ instala, em cada computador Windows 10/11 ou Windows Server 64 bits:
 - a tarefa agendada **Berga Sentinel**, que roda como SYSTEM a cada 15 minutos
   e 3 minutos depois de cada boot.
 
+Requisitos: qualquer Windows 10, 11 ou Server 64 bits (x64) que já funcione
+bem. Cada coleta leva uns 20 segundos a cada 15 minutos e quase não aparece no
+uso de CPU. Para a varredura de rede basta um computador por rede, de
+preferência um que fique ligado o dia todo.
+
 Na primeira execução o agente cria a própria chave (CNG, não exportável, nunca
 sai do computador) e deixa o pedido de certificado numa pasta de cadastro. A
 equipe que guarda a CA assina os pedidos em lote; nas execuções seguintes cada

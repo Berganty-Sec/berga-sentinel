@@ -170,6 +170,24 @@ Every change runs **8 CI jobs** on Windows and Ubuntu:
 The full stack also runs in a real lab (Ubuntu server VM with the production CA
 and a Windows 11 endpoint).
 
+## Hardware requirements
+
+| Role | Minimum | Recommended |
+| --- | --- | --- |
+| **Server** (dedicated machine or VM) | Ubuntu Server 24.04 LTS amd64, 2 vCPU, 4 GB RAM, 20 GB disk | 4 vCPU, 8 GB RAM, 40 to 60 GB SSD (estimated to serve around 50 computers) |
+| **Agent** | Windows 10, 11 or Windows Server, 64-bit (x64) | Any machine that already runs well |
+| **Network scan** | One agent per network with `VARREDURA=1` | A computer that stays on all day |
+
+- The server should stay on around the clock, with a fixed IP, internal DNS
+  names and, ideally, a UPS. Keycloak (login) is the largest memory user; the
+  lab VM uses a little over 3 GB of RAM in total.
+- Disk grows with the number of computers and the retention period (90 days by
+  default) plus local backups; leave room above the minimum.
+- Each agent collection takes about 20 seconds every 15 minutes and barely
+  registers in CPU use. The agent ships its own isolated Python, so nothing else
+  needs to be installed on the endpoints.
+- The 50-computer figure is an estimate from the lab, not a load test.
+
 ## Deployment
 
 | Step | Guide |
