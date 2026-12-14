@@ -272,6 +272,7 @@ customer. Changes are listed in the [changelog](CHANGELOG.md).
 | Pilot readiness | [PILOT_READINESS](docs/PILOT_READINESS.md) |
 | Third-party licences | [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md) |
 | Design decisions and project history | [DEVELOPMENT_JOURNEY](docs/DEVELOPMENT_JOURNEY.md) |
+| Full index, including phase contracts, audits and checkpoints | [docs/README](docs/README.md) |
 
 ## Development
 
@@ -289,7 +290,7 @@ must only target an explicitly authorized range.
 
 <div align="center">
 
-© 2026 Berga CyberSec · Proprietary software, licensed under the terms in
+© 2026 Berga CyberSec · Proprietary software — see [LICENSE](LICENSE) and the terms in
 [docs/legal/LICENCA_DE_USO.md](docs/legal/LICENCA_DE_USO.md).
 
 </div>
