@@ -61,7 +61,12 @@ O NGINX escolhe o serviço pelo nome (SNI):
 ## Antes de começar
 
 - Ubuntu Server 24.04 LTS amd64, com `/usr/bin/python3` 3.12. Pelo menos 2 vCPU,
-  4 GB de RAM e 20 GB de disco. Use um servidor só para o Sentinel.
+  4 GB de RAM e 20 GB de disco. Recomendado: 4 vCPU, 8 GB de RAM e 40 a 60 GB de
+  SSD, o que estimamos atender umas 50 máquinas (estimativa do laboratório, não
+  teste de carga). O Keycloak é quem mais usa memória; a VM do laboratório usa
+  pouco mais de 3 GB no total. O disco cresce com o número de máquinas, a
+  retenção (90 dias por padrão) e os backups locais. Use um servidor só para o
+  Sentinel, sempre ligado e, de preferência, com nobreak.
 - IP fixo e os três nomes apontando para ele no DNS interno. Os agentes precisam
   alcançar a porta 443; nenhuma outra porta precisa ficar aberta para a rede,
   além do SSH da administração.
